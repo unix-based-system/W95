@@ -1,0 +1,153 @@
+//<----- linux regression test for framebuffer pixels and the state shared with a host opengl renderer.
+#define GL_GLEXT_PROTOTYPES
+#include <GL/gl.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define W95_IMPLEMENTATION
+#define W95_OPENGL
+#include "w95.h"
+
+#define CHECK(expression) do{ if(!(expression)){ fprintf(stderr, "check failed at line %d: %s\n", __LINE__, #expression); exit(EXIT_FAILURE); } }while(0)
+
+/*========================================================================*/
+static int integer_state(unsigned name){
+    int value = 0;
+    glGetIntegerv(name, &value);
+
+    return value;
+}
+
+static void check_pixel(int x, int y, int red, int green, int blue){
+    uint8_t pixel[4];
+    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    CHECK(pixel[0] == red && pixel[1] == green && pixel[2] == blue);
+}
+
+static void test_render(void){
+    s_w95 *ctx = w95_create(NULL);
+    CHECK(ctx);
+    const size_t base_memory = w95_memory_used(ctx);
+
+    GLuint buffers[2], vao, textures[2], sampler;
+    glGenVertexArrays(1, &vao);
+    glBindVertexArray(vao);
+    glGenBuffers(2, buffers);
+    glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[1]);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffers[0]);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 2);
+    glGenTextures(2, textures);
+    glBindTexture(GL_TEXTURE_2D, textures[0]);
+    glGenSamplers(1, &sampler);
+    glBindSampler(0, sampler);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, textures[1]);
+
+    s_w95_gl *renderer = w95_gl_create(ctx, eglGetProcAddress);
+    CHECK(renderer);
+    const uint8_t green[] = {0, 255, 0, 255};
+    s_w95_texture image = w95_gl_texture(renderer, 1, 1, green);
+    CHECK(image > W95_FONT_TEXTURE);
+    CHECK(integer_state(GL_PIXEL_UNPACK_BUFFER_BINDING) == (int)buffers[0]);
+    CHECK(integer_state(GL_UNPACK_ALIGNMENT) == 8 && integer_state(GL_UNPACK_SKIP_ROWS) == 2);
+    CHECK(integer_state(GL_TEXTURE_BINDING_2D) == (int)textures[1]);
+    CHECK(glGetError() == GL_NO_ERROR);
+
+    glClearColor(1, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(1, 2, 23, 24);
+    glScissor(3, 4, 5, 6);
+    glEnable(GL_SCISSOR_TEST);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glEnable(GL_RASTERIZER_DISCARD);
+    glEnable(GL_CLIP_DISTANCE1);
+    glDisablei(GL_BLEND, 0);
+    glColorMaski(0, 0, 1, 0, 1);
+    glBlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE);
+    glBlendEquationSeparate(GL_FUNC_REVERSE_SUBTRACT, GL_FUNC_SUBTRACT);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+
+    //<----- use a real gui frame to exercise both the atlas brush and an independent texture inside a scissor.
+    w95_begin_frame(ctx, 32, 32, NULL);
+    CHECK(w95_push_clip(ctx, (s_w95_rect){1, 2, 10, 16}));
+    w95_fill(ctx, (s_w95_rect){0, 0, 32, 32}, W95_RGBA(0, 0, 255, 255));
+    w95_picture(ctx, (s_w95_rect){0, 6, 32, 10}, image, 0, 0, 1, 1, W95_RGBA(255, 255, 255, 255));
+    w95_pop_clip(ctx);
+    w95_end_frame(ctx);
+    CHECK(!w95_error(ctx));
+    w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+    check_pixel(12, 57, 0, 0, 255);
+    check_pixel(12, 50, 0, 255, 0);
+    check_pixel(12, 27, 255, 0, 0);
+
+    CHECK(integer_state(GL_CURRENT_PROGRAM) == 0);
+    CHECK(integer_state(GL_VERTEX_ARRAY_BINDING) == (int)vao);
+    CHECK(integer_state(GL_ARRAY_BUFFER_BINDING) == (int)buffers[0]);
+    CHECK(integer_state(GL_ELEMENT_ARRAY_BUFFER_BINDING) == (int)buffers[1]);
+    CHECK(integer_state(GL_ACTIVE_TEXTURE) == GL_TEXTURE3);
+    CHECK(integer_state(GL_TEXTURE_BINDING_2D) == (int)textures[1]);
+    glActiveTexture(GL_TEXTURE0);
+    CHECK(integer_state(GL_TEXTURE_BINDING_2D) == (int)textures[0]);
+    int v[4];
+    glGetIntegeri_v(GL_SAMPLER_BINDING, 0, v);
+    CHECK(v[0] == (int)sampler);
+    glGetIntegerv(GL_POLYGON_MODE, v);
+    CHECK(v[0] == GL_LINE && v[1] == GL_LINE);
+    CHECK(glIsEnabled(GL_SCISSOR_TEST) && glIsEnabled(GL_DEPTH_TEST) && glIsEnabled(GL_CULL_FACE));
+    CHECK(glIsEnabled(GL_RASTERIZER_DISCARD) && glIsEnabled(GL_CLIP_DISTANCE1) && !glIsEnabledi(GL_BLEND, 0));
+    glGetIntegerv(GL_SCISSOR_BOX, v);
+    CHECK(v[0] == 3 && v[1] == 4 && v[2] == 5 && v[3] == 6);
+    glGetIntegerv(GL_VIEWPORT, v);
+    CHECK(v[0] == 1 && v[1] == 2 && v[2] == 23 && v[3] == 24);
+    CHECK(integer_state(GL_BLEND_EQUATION_RGB) == GL_FUNC_REVERSE_SUBTRACT);
+    CHECK(integer_state(GL_BLEND_SRC_RGB) == GL_DST_COLOR);
+    unsigned char mask[4];
+    glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
+    CHECK(!mask[0] && mask[1] && !mask[2] && mask[3]);
+
+    size_t before_release = w95_memory_used(ctx);
+    w95_gl_delete_texture(renderer, image);
+    w95_gl_destroy(renderer);
+    CHECK(w95_memory_used(ctx) < before_release && w95_memory_used(ctx) >= base_memory);
+    w95_destroy(ctx);
+    glDeleteSamplers(1, &sampler);
+    glDeleteTextures(2, textures);
+    glDeleteVertexArrays(1, &vao);
+    glDeleteBuffers(2, buffers);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+/*========================================================================*/
+int main(void){
+    EGLDisplay display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+    CHECK(display != EGL_NO_DISPLAY && eglInitialize(display, NULL, NULL));
+    CHECK(eglBindAPI(EGL_OPENGL_API));
+
+    const EGLint format[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE
+    };
+    EGLConfig config;
+    EGLint count = 0;
+    CHECK(eglChooseConfig(display, format, &config, 1, &count) && count == 1);
+    const EGLint size[] = {EGL_WIDTH, 64, EGL_HEIGHT, 64, EGL_NONE};
+    EGLSurface surface = eglCreatePbufferSurface(display, config, size);
+    CHECK(surface != EGL_NO_SURFACE);
+    const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3, EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE};
+    EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, version);
+    CHECK(context != EGL_NO_CONTEXT && eglMakeCurrent(display, surface, surface, context));
+
+    test_render();
+    printf("Framebuffer and OpenGL state checks passed on %s.\n", glGetString(GL_VERSION));
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(display, context);
+    eglDestroySurface(display, surface);
+    eglTerminate(display);
+
+    return EXIT_SUCCESS;
+}

@@ -1,0 +1,143 @@
+#include "../w95.h"
+#include <assert.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+    char text[32], clipboard[64], notes[24];
+    int choice, list_row, frame, cells, first, tab;
+    bool checked, close_tab;
+    s_w95_column columns[3];
+    s_w95_table_state table;
+} s_widget_test;
+
+static const char *const widget_items[] = {"aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh", "ii", "jj", "kk", "ll"};
+
+static const char *widget_paste(void *user){
+    const s_widget_test *t = user;
+
+    return t->clipboard;
+}
+
+static void widget_copy(void *user, const char *text){
+    s_widget_test *t = user;
+    snprintf(t->clipboard, sizeof(t->clipboard), "%s", text);
+}
+
+static void widget_cell(s_w95 *ctx, int row, int column, void *user){
+    s_widget_test *t = user;
+    (void)column;
+    ++t->cells;
+
+    if(row < t->first){
+        t->first = row;
+    }
+
+    w95_label(ctx, "cell");
+}
+
+static void widget_frame(s_w95 *ctx, s_widget_test *t, s_w95_input input){
+    t->cells = 0;
+    t->first = INT_MAX;
+    input.time = ++t->frame / 60.0;
+    w95_begin_frame(ctx, 640, 480, &input);
+    w95_next_rect(ctx, (s_w95_rect){10, 10, 200, 26});
+    w95_edit(ctx, "name", t->text, sizeof(t->text), false);
+    w95_next_rect(ctx, (s_w95_rect){10, 40, 200, 26});
+    w95_checkbox(ctx, "enabled", &t->checked);
+    w95_next_rect(ctx, (s_w95_rect){10, 74, 200, 26});
+    w95_combo(ctx, "choice", widget_items, 12, &t->choice);
+    w95_next_rect(ctx, (s_w95_rect){220, 10, 140, 100});
+    w95_listbox(ctx, "list", widget_items, 12, &t->list_row);
+    w95_next_rect(ctx, (s_w95_rect){370, 10, 200, 92});
+    w95_edit(ctx, "notes", t->notes, sizeof(t->notes), true);
+    w95_next_rect(ctx, (s_w95_rect){220, 130, 200, 120});
+    s_w95_tab tabs[] = {{"One", 65, NULL}, {"Two", 65, &t->close_tab}};
+
+    if(w95_tabs_begin(ctx, "tabs", tabs, 2, &t->tab, 120)){
+        w95_label(ctx, tabs[t->tab].label);
+        w95_tabs_end(ctx);
+    }
+
+    w95_next_rect(ctx, (s_w95_rect){10, 280, 300, 160});
+    unsigned flags = W95_TABLE_FIXED_HEADER | W95_TABLE_HEADER | W95_TABLE_SORT | W95_TABLE_RESIZE | W95_TABLE_SELECT_ROW | W95_TABLE_ROW_HEADER;
+    w95_table(ctx, "directory", t->columns, 3, 1000000, 18, 160, flags, &t->table, widget_cell, t);
+    w95_end_frame(ctx);
+
+    assert(!w95_error(ctx));
+    assert(t->cells > 8 && t->cells < 40);
+}
+
+static void widget_click(s_w95 *ctx, s_widget_test *t, int x, int y){
+    widget_frame(ctx, t, (s_w95_input){.mx = x, .my = y, .pressed = {true}, .down = {true}});
+    widget_frame(ctx, t, (s_w95_input){.mx = x, .my = y, .released = {true}});
+}
+
+void test_widgets(void){
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx);
+
+    s_widget_test t = {
+        .text = "αbç", .list_row = -1, .close_tab = true,
+        .columns = {{"Name", W95_COL_FIXED, 90, 0}, {"Weight", W95_COL_WEIGHT, 1, 0}, {"N", W95_COL_WEIGHT, 2, 0}},
+        .table = {-1, -1, -1, false}
+    };
+    w95_set_platform(ctx, (s_w95_platform){&t, widget_paste, widget_copy});
+    widget_frame(ctx, &t, (s_w95_input){0});
+    widget_click(ctx, &t, 16, 20);
+    widget_frame(ctx, &t, (s_w95_input){.ctrl = true, .key = {[W95_KEY_A] = true}});
+    widget_frame(ctx, &t, (s_w95_input){.ctrl = true, .key = {[W95_KEY_C] = true}});
+    assert(!strcmp(t.clipboard, "αbç"));
+    widget_frame(ctx, &t, (s_w95_input){.text = "Hello, é"});
+    widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_BACKSPACE] = true}});
+    assert(!strcmp(t.text, "Hello, "));
+    widget_frame(ctx, &t, (s_w95_input){.ctrl = true, .key = {[W95_KEY_V] = true}});
+    assert(!strcmp(t.text, "Hello, αbç"));
+
+    widget_click(ctx, &t, 18, 53);
+    assert(t.checked);
+    widget_click(ctx, &t, 95, 87);
+    widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_DOWN] = true}});
+    widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_DOWN] = true}});
+    widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_ENTER] = true}});
+    assert(t.choice == 2);
+    widget_click(ctx, &t, 95, 87);
+    widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_DOWN] = true}});
+    widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_ESCAPE] = true}});
+    assert(t.choice == 2);
+    widget_click(ctx, &t, 240, 38);
+    assert(t.list_row == 1);
+    widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_END] = true}});
+    assert(t.list_row == 11);
+
+    widget_click(ctx, &t, 386, 20);
+    widget_frame(ctx, &t, (s_w95_input){.text = "a"});
+    widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_ENTER] = true}});
+    widget_frame(ctx, &t, (s_w95_input){.text = "b"});
+    assert(!strcmp(t.notes, "a\nb"));
+    widget_click(ctx, &t, 300, 145);
+    assert(t.tab == 1);
+    widget_click(ctx, &t, 345, 145);
+    assert(!t.close_tab && t.tab == 0);
+
+    widget_click(ctx, &t, 95, 288);
+    assert(t.table.sort_column == 0 && !t.table.descending);
+    widget_click(ctx, &t, 95, 288);
+    assert(t.table.descending);
+    widget_click(ctx, &t, 107, 316);
+    assert(t.table.selected_row == 0 && t.table.selected_column == 0);
+    widget_frame(ctx, &t, (s_w95_input){.mx = 105, .my = 335, .wheel_y = -90});
+    assert(t.first == 270);
+    widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_END] = true}});
+    assert(t.table.selected_row == 999999 && t.first > 999980);
+
+    size_t bytes = w95_memory_used(ctx);
+
+    for(int i = 0; i < 60; ++i){
+        widget_frame(ctx, &t, (s_w95_input){0});
+    }
+
+    assert(bytes == w95_memory_used(ctx));
+    w95_destroy(ctx);
+}

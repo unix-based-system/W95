@@ -1,0 +1,220 @@
+//<----- exercise overlapping surfaces through a second public-header translation unit.
+#include "../w95.h"
+#include <assert.h>
+
+typedef struct {
+    bool left, right, modal;
+    int left_clicks, right_clicks, root_clicks, command, selected;
+    int client_submissions;
+    s_w95_rect left_client, right_client, combo;
+    double time;
+} s_test_desktop;
+
+static const s_w95_menu nested[] = {
+    {.label = "&Exit", .command = 3}
+};
+
+static const s_w95_menu files[] = {
+    {.label = "&New", .command = 1},
+    {.flags = W95_MENU_SEPARATOR},
+    {.label = "&More", .children = nested, .count = 1}
+};
+
+static const s_w95_menu menu[] = {
+    {.label = "&File", .children = files, .count = 3}
+};
+
+static void test_frame(s_w95 *ctx, s_test_desktop *desk, s_w95_input input){
+    static const char *const names[] = {"zero", "one", "two"};
+    desk->time += 0.5;
+    input.time = desk->time;
+    w95_begin_frame(ctx, 500, 350, &input);
+    w95_workspace(ctx, (s_w95_rect){0, 38, 500, 312});
+    desk->command = w95_menu_bar(ctx, (s_w95_rect){0, 0, 500, 20}, menu, 1);
+    w95_next_rect(ctx, (s_w95_rect){0, 20, 70, 18});
+    desk->root_clicks += w95_button(ctx, "root");
+
+    if(w95_begin_window(ctx, "Left", (s_w95_rect){20, 70, 240, 190}, &desk->left, W95_WINDOW_DEFAULT)){
+        desk->left_client = w95_available(ctx);
+        w95_next_rect(ctx, (s_w95_rect){20, 15, 160, 28});
+        desk->left_clicks += w95_button(ctx, "left");
+        desk->combo = w95_available(ctx);
+        w95_combo(ctx, "choice", names, 3, &desk->selected);
+        w95_end_window(ctx);
+    }
+
+    if(w95_begin_window(ctx, "Right", (s_w95_rect){95, 70, 240, 190}, &desk->right, W95_WINDOW_DEFAULT)){
+        ++desk->client_submissions;
+        desk->right_client = w95_available(ctx);
+        w95_next_rect(ctx, (s_w95_rect){0, 15, 100, 28});
+        desk->right_clicks += w95_button(ctx, "right");
+        w95_window_content_size(ctx, 0, 600);
+        w95_end_window(ctx);
+    }
+
+    w95_message_box(ctx, "Modal", "The message", &desk->modal);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+}
+
+static void test_click(s_w95 *ctx, s_test_desktop *desk, int x, int y){
+    test_frame(ctx, desk, (s_w95_input){.mx = x, .my = y, .pressed = {true}, .down = {true}});
+    test_frame(ctx, desk, (s_w95_input){.mx = x, .my = y, .released = {true}});
+}
+
+static void test_drag(s_w95 *ctx, s_test_desktop *desk, int x, int y, int dx, int dy){
+    test_frame(ctx, desk, (s_w95_input){.mx = x, .my = y, .pressed = {true}, .down = {true}});
+    test_frame(ctx, desk, (s_w95_input){.mx = x + dx, .my = y + dy, .down = {true}});
+    test_frame(ctx, desk, (s_w95_input){.mx = x + dx, .my = y + dy, .released = {true}});
+}
+
+static void test_window_geometry(s_w95 *ctx, s_test_desktop *desk){
+    w95_window_raise(ctx, "Right");
+    test_frame(ctx, desk, (s_w95_input){0});
+    s_w95_rect base = desk->right_client;
+    int x = 95, y = 70, w = 240, h = 190;
+    int title_h = w95_style(ctx)->title_h;
+    test_drag(ctx, desk, x + 28, y + title_h / 2, 24, 12);
+    assert(desk->right_client.x == base.x + 24 && desk->right_client.y == base.y + 12);
+    x += 24;
+    y += 12;
+    test_drag(ctx, desk, x + w - 1, y + h - 1, 26, 18);
+    assert(desk->right_client.w == base.w + 26 && desk->right_client.h == base.h + 18);
+    w += 26;
+    int control_w = title_h - 2;
+    int close_x = x + w - 5 - control_w / 2;
+    int max_x = close_x - control_w - 1;
+    int min_x = max_x - control_w;
+    int button_y = y + 3 + title_h / 2;
+
+    test_click(ctx, desk, max_x, button_y);
+    test_frame(ctx, desk, (s_w95_input){0});
+    assert(desk->right_client.x < base.x && desk->right_client.w > base.w + 26);
+    int full_max_x = 500 - 5 - control_w / 2 - control_w - 1;
+    test_click(ctx, desk, full_max_x, 38 + 3 + title_h / 2);
+    test_frame(ctx, desk, (s_w95_input){0});
+    assert(desk->right_client.w == base.w + 26 && desk->right_client.x == base.x + 24);
+
+    test_click(ctx, desk, min_x, button_y);
+    int submissions = desk->client_submissions;
+    test_frame(ctx, desk, (s_w95_input){0});
+    assert(desk->client_submissions == submissions);
+    w95_window_raise(ctx, "Right");
+    test_frame(ctx, desk, (s_w95_input){0});
+    assert(desk->client_submissions == submissions + 1);
+
+    int old_y = desk->right_client.y;
+    test_frame(ctx, desk, (s_w95_input){.mx = x + 20, .my = y + 35, .wheel_y = -1});
+    test_frame(ctx, desk, (s_w95_input){0});
+    assert(desk->right_client.y < old_y);
+    test_click(ctx, desk, close_x, button_y);
+    assert(!desk->right);
+}
+
+static void test_late_raise(s_w95 *ctx){
+    const s_w95_color fills[] = {W95_RGBA(42, 74, 101, 255), W95_RGBA(70, 111, 54, 255)};
+    const char *titles[] = {"Paint A", "Paint B"};
+    w95_begin_frame(ctx, 320, 200, NULL);
+
+    for(int i = 0; i < 2; ++i){
+        if(w95_begin_window(ctx, titles[i], (s_w95_rect){10 + i * 20, 10, 170, 120}, NULL, W95_WINDOW_TITLE | W95_WINDOW_BORDER)){
+            w95_fill(ctx, w95_available(ctx), fills[i]);
+            w95_end_window(ctx);
+        }
+    }
+
+    w95_window_raise(ctx, titles[0]);
+    w95_end_frame(ctx);
+    s_w95_draw_data data = w95_draw_data(ctx);
+    int layer[2] = {0};
+
+    for(size_t i = 0; i < data.command_count; ++i){
+        const s_w95_command *command = &data.commands[i];
+
+        for(size_t j = command->first; j < command->first + command->count; ++j){
+            const s_w95_vertex *v = &data.vertices[data.indices[j]];
+
+            for(int k = 0; k < 2; ++k){
+                if(W95_RGBA(v->r, v->g, v->b, v->a) == fills[k]){
+                    layer[k] = command->layer;
+                }
+            }
+        }
+    }
+
+    assert(layer[1] > 0 && layer[0] > layer[1]);
+    assert(!w95_error(ctx));
+}
+
+static void test_custom_popup(s_w95 *ctx){
+    w95_begin_frame(ctx, 160, 96, NULL);
+    s_w95_id id = w95_id(ctx, "custom popup");
+    s_w95_rect anchor = {125, 68, 32, 20};
+    s_w95_rect actual;
+    w95_popup_open(ctx, id);
+    assert(w95_popup_is_open(ctx, id));
+    assert(w95_popup_begin(ctx, id, anchor, 100, 40, &actual));
+    assert(actual.x == 60 && actual.y == 28 && actual.w == 100 && actual.h == 40);
+
+    if(w95_begin_container(ctx, "items", actual, 2)){
+        w95_button(ctx, "A command");
+        w95_end_container(ctx);
+    }
+
+    w95_popup_close(ctx);
+    w95_popup_end(ctx);
+    assert(!w95_popup_is_open(ctx, id));
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+}
+
+void test_windows(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_test_desktop desk = {.left = true, .right = true};
+    assert(ctx);
+    test_frame(ctx, &desk, (s_w95_input){0});
+    int button_y = desk.left_client.y + 19;
+
+    test_click(ctx, &desk, 110, button_y);
+    assert(desk.right_clicks == 1 && !desk.left_clicks);
+    test_click(ctx, &desk, 55, button_y);
+    test_click(ctx, &desk, 110, button_y);
+    assert(desk.left_clicks == 2 && desk.right_clicks == 1);
+
+    test_click(ctx, &desk, 15, 25);
+    test_frame(ctx, &desk, (s_w95_input){.key = {[W95_KEY_SPACE] = true}});
+    assert(desk.root_clicks == 2);
+    test_frame(ctx, &desk, (s_w95_input){.alt = true, .key = {[W95_KEY_F] = true}});
+    test_frame(ctx, &desk, (s_w95_input){.key = {[W95_KEY_DOWN] = true}});
+    test_frame(ctx, &desk, (s_w95_input){.key = {[W95_KEY_RIGHT] = true}});
+    test_frame(ctx, &desk, (s_w95_input){.key = {[W95_KEY_ENTER] = true}});
+    assert(desk.command == 3);
+    test_click(ctx, &desk, 13, 8);
+    test_click(ctx, &desk, 55, button_y);
+    assert(desk.left_clicks == 2);
+    test_click(ctx, &desk, 13, 8);
+    test_click(ctx, &desk, 25, 29);
+    assert(desk.command == 1 && desk.root_clicks == 2);
+
+    test_click(ctx, &desk, desk.combo.x + 10, desk.combo.y + 4);
+    test_frame(ctx, &desk, (s_w95_input){.key = {[W95_KEY_DOWN] = true}});
+    test_frame(ctx, &desk, (s_w95_input){.key = {[W95_KEY_ENTER] = true}});
+    assert(desk.selected == 1);
+    test_click(ctx, &desk, desk.combo.x + 10, desk.combo.y + 4);
+    test_click(ctx, &desk, 55, button_y);
+    assert(desk.left_clicks == 2);
+
+    desk.modal = true;
+    test_frame(ctx, &desk, (s_w95_input){0});
+    test_click(ctx, &desk, 55, button_y);
+    assert(desk.left_clicks == 2 && desk.modal);
+    test_frame(ctx, &desk, (s_w95_input){.key = {[W95_KEY_ESCAPE] = true}});
+    assert(!desk.modal);
+    test_click(ctx, &desk, 55, button_y);
+    assert(desk.left_clicks == 3);
+
+    test_window_geometry(ctx, &desk);
+    test_late_raise(ctx);
+    test_custom_popup(ctx);
+    w95_destroy(ctx);
+}

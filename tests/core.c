@@ -1,0 +1,166 @@
+#define W95_IMPLEMENTATION
+#include "../w95.h"
+#include "../w95.h"
+
+void test_windows(void);
+void test_widgets(void);
+
+typedef struct { size_t calls, fail_at, live; } s_test_heap;
+
+static void *test_alloc(void *user, size_t size){
+    s_test_heap *heap = user;
+    ++heap->calls;
+
+    if(heap->fail_at && heap->calls >= heap->fail_at){
+        return NULL;
+    }
+
+    void *ptr = malloc(size);
+
+    if(ptr){
+        ++heap->live;
+    }
+
+    return ptr;
+}
+
+static void test_free(void *user, void *ptr){
+    s_test_heap *heap = user;
+    assert(heap->live);
+    --heap->live;
+    free(ptr);
+}
+
+static void test_ids_and_layout(s_w95 *ctx){
+    s_w95_id previous[3] = {0};
+
+    for(int frame = 0; frame < 3; ++frame){
+        w95_begin_frame(ctx, 200, 100, NULL);
+        assert(w95_begin_container(ctx, "Inspector", (s_w95_rect){10, 5, 170, 90}, 4));
+        s_w95_rect r = w95_place(ctx, 30, 22);
+        assert(r.x == 14 && r.y == 9 && r.w == 30);
+        w95_same_line(ctx);
+        r = w95_place(ctx, 40, 18);
+        assert(r.x == 48 && r.y == 9);
+        r = w95_place(ctx, 0, 12);
+        assert(r.x == 14 && r.y == 35 && r.w == 162);
+        s_w95_id ids[3];
+        ids[0] = w95_id(ctx, "Run");
+        ids[1] = w95_id(ctx, "Run");
+        assert(w95_push_id(ctx, "another row"));
+        ids[2] = w95_id(ctx, "Run");
+        w95_pop_id(ctx);
+        assert(ids[0] && ids[0] != ids[1] && ids[1] != ids[2] && ids[2] != ids[0]);
+
+        for(int i = 0; i < 3; ++i){
+            int *value = w95_state(ctx, ids[i], sizeof(*value));
+            assert(value && *value == frame);
+            ++*value;
+
+            if(frame){
+                assert(ids[i] == previous[i]);
+            }
+
+            previous[i] = ids[i];
+        }
+
+        assert(w95_push_clip(ctx, (s_w95_rect){0, 0, 40, 30}));
+        w95_fill(ctx, (s_w95_rect){0, 0, 10, 5}, 0xffffffffu);
+        w95_fill(ctx, (s_w95_rect){9, 4, 20, 15}, 0xffffffffu);
+        w95_triangle(ctx, 14, 8, 25, 25, 14, 25, 0xffffffffu);
+        w95_pop_clip(ctx);
+        w95_end_container(ctx);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+        s_w95_draw_data data = w95_draw_data(ctx);
+        assert(data.command_count == 1 && data.vertex_count == 7 && data.index_count == 9);
+        assert(data.commands[0].clip.x == 10 && data.commands[0].clip.y == 5);
+        assert(data.commands[0].clip.w == 30 && data.commands[0].clip.h == 25);
+
+        for(size_t i = 0; i < data.index_count; ++i){
+            assert(data.indices[i] < data.vertex_count);
+        }
+    }
+}
+
+static void test_wrapped_height(s_w95 *ctx){
+    w95_begin_frame(ctx, 300, 200, NULL);
+    int width = w95_text_width(ctx, "three");
+    w95_next_size(ctx, width, 0);
+    w95_label_ex(ctx, "one two three", W95_LEFT, w95_style(ctx)->text, 0u, true);
+    assert(w95_available(ctx).y == 3 * (W95_FONT_LINE + 1) + w95_style(ctx)->spacing);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+}
+
+static void test_focus(s_w95 *ctx){
+    s_w95_input input = {0};
+
+    for(int step = 0; step < 6; ++step){
+        input.key[W95_KEY_TAB] = step == 1 || step == 2 || step == 4;
+        input.shift = step == 4;
+        input.key[W95_KEY_ENTER] = step == 3 || step == 5;
+        w95_begin_frame(ctx, 200, 100, &input);
+        bool a = w95_button(ctx, "Start##one");
+        w95_set_disabled(ctx, true);
+        assert(!w95_button(ctx, "Start##disabled"));
+        w95_set_disabled(ctx, false);
+        bool b = w95_button(ctx, "Start##two");
+        assert(a == (step == 5) && b == (step == 3));
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+}
+
+static void test_allocation_failures(void){
+    for(size_t fail_at = 1; fail_at < 24; ++fail_at){
+        s_test_heap heap = {.fail_at = fail_at};
+        s_w95_allocator allocator = {&heap, test_alloc, test_free};
+        s_w95 *ctx = w95_create(&allocator);
+
+        if(ctx){
+            for(int pass = 0; pass < 2; ++pass){
+                w95_begin_frame(ctx, 320, 200, NULL);
+                w95_button(ctx, "Button");
+                s_w95_id id = w95_id(ctx, "value");
+
+                if(id){
+                    w95_state(ctx, id, 17);
+                }
+
+                w95_end_frame(ctx);
+
+                if(pass && !heap.fail_at){
+                    assert(!w95_error(ctx));
+                }
+
+                heap.fail_at = 0;
+            }
+
+            w95_destroy(ctx);
+        }
+
+        assert(heap.live == 0);
+    }
+}
+
+int main(void){
+    s_test_heap heap = {0};
+    s_w95_allocator allocator = {&heap, test_alloc, test_free};
+    s_w95 *ctx = w95_create(&allocator);
+    assert(ctx);
+    test_ids_and_layout(ctx);
+    test_wrapped_height(ctx);
+    test_focus(ctx);
+    assert(w95_text_width(ctx, "Wi") > w95_text_width(ctx, "ii"));
+    assert(w95_text_width(ctx, "é") > 0);
+    assert(w95_text_width(ctx, "\xf0\x9f\xa6\x89") == w95_text_width(ctx, "\xff"));
+    w95_destroy(ctx);
+    assert(heap.live == 0);
+    test_allocation_failures();
+    test_windows();
+    test_widgets();
+    puts("All core, window and widget tests passed.");
+
+    return 0;
+}

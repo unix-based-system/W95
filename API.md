@@ -1,0 +1,142 @@
+# W95 API reference
+
+The public declarations appear at the beginning of the header. Functions below take an explicit `s_w95 *ctx` unless they create a context, consume a backend object or operate on geometry alone. Coordinates are integer logical pixels with the origin at the desktop’s upper left. A rectangle includes its left and top edges and ends just before `x + w` and `y + h`. [Public declarations](w95.h)
+
+## Context and frame lifetime
+
+| Call | Contract |
+| --- | --- |
+| `w95_create(allocator)`, `w95_destroy(ctx)` | Pass `NULL` for the standard allocator or supply both `alloc(user, bytes)` and `free(user, ptr)`. Creation returns `NULL` on failure. Keep the allocator’s user data alive through destruction. |
+| `w95_begin_frame(ctx, width, height, input)` | Starts a frame in logical coordinates and copies the input snapshot. Pass `NULL` for an empty snapshot. Submit the current UI again each frame. |
+| `w95_end_frame(ctx)`, `w95_draw_data(ctx)` | End the frame to resolve window and popup ordering, then obtain a borrowed view of its vertices, indices and commands. Consume or copy it before starting the next frame. |
+| `w95_style(ctx)` | Returns the context’s mutable palette and control metrics. Set colors with `W95_RGBA(r, g, b, a)` or a packed `0xRRGGBBAA` value. Use positive dimensions for controls and nonnegative padding and spacing. |
+| `w95_memory_used(ctx)`, `w95_error(ctx)` | Reports bytes tracked by the context allocator and a diagnostic string or `NULL`. Read the diagnostic before the next frame, which clears it. GPU allocations belong to the graphics driver. |
+| `w95_set_platform(ctx, platform)` | Copies clipboard callbacks and their user pointer. The getter supplies a readable NUL-terminated UTF-8 string. The setter copies its string before returning. |
+| `w95_input(ctx)`, `w95_double_clicked(ctx)` | Expose the current input snapshot and the left-button double-click flag. Widgets can consume wheel steps and keys during submission. Combine double-click detection with the target’s own `pressed` state. |
+| `w95_wants_mouse(ctx)`, `w95_wants_keyboard(ctx)` | Query GUI capture after submitting the frame. Use these results to route remaining host input. |
+| `w95_set_cursor(ctx, cursor)`, `w95_cursor(ctx)` | Set or query the requested `e_w95_cursor` for this frame. A custom platform adapter applies it to the host window. |
+
+The application owns widget values, edit buffers, menu descriptions and image handles. The context owns focus, interaction capture, window state, layout stacks and reusable draw buffers. Finish using backend adapters before destroying their context.
+
+Define implementation settings before including the header with `W95_IMPLEMENTATION`. `W95_DEPTH` defaults to 64 for scoped stacks, `W95_MAX_WINDOWS` to 48 for child window slots, and `W95_MENU_DEPTH` to 8 for nested menu panels. `W95_ASSERT(condition)` defaults to the standard C assertion.
+
+## Identities and input
+
+A widget caption such as `"Open##recent"` displays **Open**. The entire string contributes to its identity. Identical labels in the same scope receive distinct IDs in submission order. For reorderable items, use a stable item key with `w95_push_id`, or give each item a distinct hidden suffix.
+
+| Call | Contract |
+| --- | --- |
+| `w95_id(ctx, label)` | Generates a scoped ID and consumes that label’s next occurrence. Generate it once per item per frame, then reuse the result for state, interaction and popup calls. |
+| `w95_push_id(ctx, key)`, `w95_pop_id(ctx)` | Scope a set of child IDs to a stable application key. Pop once per successful push. |
+| `w95_state(ctx, id, size)` | Returns persistent, initially zeroed storage or `NULL` on failure. Use the same nonzero size for a given ID. The context releases these blocks at destruction. |
+| `w95_interact(ctx, id, rect, focusable)` | Routes input through the current clip, window and popup. Returns `hovered`, `pressed`, `held`, `released`, `clicked`, `focused` and `disabled`. Mouse activation requires a captured press followed by a release over the item. Focusable controls also activate with Enter or Space. |
+| `w95_set_disabled(ctx, disabled)` | Applies to subsequently submitted controls. Restore the enclosing value after the disabled controls. Each frame starts enabled. |
+
+Tab and Shift+Tab follow submission order among eligible controls in the active surface. A held item keeps its mouse capture as the pointer leaves its rectangle. This lets a drag continue outside the item while `hovered` still reports whether the pointer is over it.
+
+## Layout, clipping and drawing
+
+| Call | Contract |
+| --- | --- |
+| `w95_available(ctx)`, `w95_place(ctx, width, height)` | Inspect remaining space or reserve the next rectangle in the current layout. Zero width fills the available width. Zero height uses the theme’s control height. |
+| `w95_next_size(ctx, width, height)`, `w95_next_rect(ctx, local)` | Override the next placed item’s dimensions or full rectangle. For a size override, zero width fills the row and zero height keeps the widget’s natural height, including wrapped text. The explicit rectangle is relative to the current container’s padded content origin. |
+| `w95_same_line(ctx)`, `w95_horizontal(ctx, horizontal)` | Place the next item beside the previous one, or set the current container’s ongoing flow direction. |
+| `w95_fraction(ctx, fraction)` | Returns the requested fraction of available width, clamped to the range 0 through 1. |
+| `w95_begin_container(ctx, id, rect, padding)`, `w95_end_container(ctx)` | Opens a fresh layout, ID scope and clip at an **absolute** rectangle. To include the container in parent flow, reserve its rectangle with `w95_place` first. End each successful begin. |
+| `w95_push_clip(ctx, rect)`, `w95_pop_clip(ctx)` | Intersect the current clip with an absolute rectangle. Pop once per successful push, including a push whose intersection is empty. |
+| `w95_intersection(a, b)`, `w95_inset(rect, amount)`, `w95_contains(rect, x, y)` | Intersect, inset or hit-test rectangles. |
+
+Use `w95_fill`, `w95_outline` and `w95_triangle` for solid geometry. A filled rectangle one pixel wide or high forms a vertical or horizontal line. `w95_bevel(ctx, rect, sunken)` draws themed border edges. `w95_focus_ring(ctx, rect)` draws a dotted outline.
+
+`w95_text` and `w95_text_n` draw at the supplied top-left position. `w95_text_width` and `w95_text_width_n` measure with the same glyph advances. The length in the `_n` variants is a byte count. The embedded proportional bitmap font covers printable ASCII, Latin-1 and additional Western characters such as the euro sign. UTF-8 input outside the available glyph set uses a replacement glyph. `W95_FONT_LINE` gives the line height.
+
+`w95_picture(ctx, rect, texture, u0, v0, u1, v1, tint)` draws a textured quad. UVs run from 0 through 1 across an entire texture, with `(0, 0)` at the upper left. Opaque white preserves the image colors. All primitives use the current clip and draw layer.
+
+## MDI windows, menus and popups
+
+Call `w95_workspace(ctx, rect)` each frame before submitting child windows. Reserve space for application menus and status bars when choosing this rectangle. Hit testing starts with the preceding frame’s window geometry. Submit an externally opened modal before interactive siblings on the frame when it first appears so it can take ownership of that input sample. Use a unique full title for each window. A hidden suffix lets two windows share a caption.
+
+- `w95_begin_window(ctx, title, initial, open, flags)` uses absolute initial bounds and retains subsequent movement, resizing and Z-order. Submit sibling windows individually. Submit contents and call `w95_end_window(ctx)` only after a successful begin. A minimized window still draws its title bar. Pass a persistent `bool *open` for a closable window. Close clears the flag.
+- `W95_WINDOW_DEFAULT` enables title, border, move, resize, minimize, maximize, close and both scroll axes. Compose the individual `W95_WINDOW_*` flags to customize these behaviors. Add `W95_WINDOW_MODAL` for a dialog that receives exclusive input. `w95_window_raise(ctx, title)` restores a minimized child and raises it.
+- `w95_window_limits(ctx, title, min_w, min_h, max_w, max_h)` sets size limits, including before first submission. A zero maximum leaves that axis bounded by the workspace. `w95_window_content_size(ctx, w, h)` enlarges the content extent inferred from the current window’s layout.
+- `w95_scrollbar(ctx, label, rect, vertical, &offset, content, page)` draws a standalone scrollbar in an absolute rectangle. Offset, content and page use the same units, such as pixels or rows. It returns true when the offset changes.
+- `w95_menu_bar(ctx, rect, entries, count)` draws an application or window menu and returns a chosen command ID, or zero. Give each leaf a nonzero `command`. Set `children` and `count` for a submenu. `W95_MENU_DISABLED`, `W95_MENU_CHECKED` and `W95_MENU_SEPARATOR` control individual entries. An ampersand before an ASCII letter assigns its mnemonic. `shortcut` displays a hint such as `"Ctrl+O"`. Bind the corresponding application command in the host. Use Alt, arrow keys, Enter and Escape for menu navigation.
+- `w95_popup_open(ctx, id)` opens a custom overlay. From the same parent, submit `w95_popup_begin(ctx, id, anchor, width, height, &actual)` each frame. It chooses a desktop-clamped rectangle above or below the anchor and installs its clip and input routing. Draw the panel and open a container at `actual` for layout. Balance every successful begin with `w95_popup_end(ctx)`, even when an item calls `w95_popup_close(ctx)`. Query the current popup with `w95_popup_is_open(ctx, id)`. Escape and outside clicks dismiss it.
+- `w95_message_box(ctx, title, message, &open)` submits a modal message with an OK button. Set the flag to open it and call each frame. The function clears the flag and returns true on dismissal.
+
+## Controls
+
+The layout overrides above apply to controls that place themselves. Give ID-only controls a nonempty key, for example `"##name"` for a text field beside a separate label. Push buttons report activation. Value controls report a change to the caller’s value.
+
+| Control | Usage |
+| --- | --- |
+| `w95_label`, `w95_label_ex` | Display literal UTF-8 text, including line breaks. The extended form takes `W95_LEFT`, `W95_CENTER` or `W95_RIGHT`, foreground and background colors, and a word-wrap flag. Use background zero for a transparent label. |
+| `w95_image_label`, `w95_image_button` | Supply an `s_w95_image` with a texture handle, logical image width and height, and normalized UV bounds. Set `u1 = v1 = 1` for the full image. The label fits its image proportionally and accepts optional adjacent text, alignment and background. |
+| `w95_button`, `w95_button_ex`, `w95_toggle` | Draw a push button, choose `W95_BUTTON_NORMAL`, `W95_BUTTON_DEFAULT` or `W95_BUTTON_TEXT` for its appearance, or bind a latched button to a `bool`. |
+| `w95_checkbox`, `w95_check3`, `w95_radio` | Bind a two-state check to `bool`, a three-state check to `int` (0 clear, 1 checked, 2 mixed), or a radio choice to a shared integer and a distinct choice value. |
+| `w95_edit(ctx, label, buffer, capacity, multiline)` | Supply a writable, NUL-terminated UTF-8 buffer. Capacity includes the terminator. Supports selection, insertion, deletion, Home/End, Shift+arrows and Ctrl+A/C/X/V. Multiline fields support Enter, vertical navigation and scrolling. |
+| `w95_input_int`, `w95_input_float` | Bind numeric input to an `int *` or `float *`. The editor keeps its text draft and updates the value on a complete, in-range parse. |
+| `w95_listbox`, `w95_combo` | Supply an array of string pointers, count and zero-based selection index. Use `-1` for an empty selection. Arrow, Page Up/Down and Home/End keys move the selection. In an open combo, Enter commits the candidate and Escape dismisses it. |
+| `w95_slider`, `w95_progress` | A horizontal slider edits a float between its minimum and maximum. A progress bar displays a fraction from 0 through 1. |
+| `w95_separator`, `w95_status`, `w95_tooltip` | Place a recessed divider or status text in normal flow. Call the tooltip immediately after the interactive control it describes. It appears after a short hover delay. |
+| `w95_group_begin`, `w95_group_end` | Supply a title and height. An empty title creates a plain recessed group. Place its children in the scoped layout after a successful begin. |
+| `w95_tabs_begin`, `w95_tabs_end` | Supply a stable label, array of `s_w95_tab`, count, selected-index pointer and height. A tab width of zero measures its caption. Set its `open` member to a persistent Boolean pointer for a close button. A successful begin opens the chosen page. Branch on the selection to submit its contents, then end. Overflow arrows expose additional tabs. |
+
+### Tables
+
+`w95_table(ctx, label, columns, column_count, row_count, row_height, height, flags, state, cell, user)` calls `cell(ctx, row, column, user)` for visible data cells using zero-based indices. Each cell has a clipped layout and its own ID scope, so a callback can submit ordinary labels, images, editors or buttons. Render from the application’s current row order. The table iterates the visible row range directly.
+
+- Keep a writable `s_w95_column` array. `W95_COL_FIXED` interprets `size` as pixels. `W95_COL_AUTO` uses the measured header width and an optional minimum in `size`. `W95_COL_WEIGHT` shares surplus width in proportion to positive weights. Dragging a header edge with `W95_TABLE_RESIZE` sets `override_width` in pixels. Clear that member to restore the sizing policy.
+- `W95_TABLE_HEADER` shows column headings. Add `W95_TABLE_FIXED_HEADER` to keep them visible during vertical scrolling. `W95_TABLE_ROW_HEADER` adds row numbers. `W95_TABLE_HLINES`, `W95_TABLE_VLINES` and `W95_TABLE_STRIPED` control the grid and alternating backgrounds. Content that exceeds the viewport gets scrollbars.
+- Initialize `s_w95_table_state` with `selected_row`, `selected_column` and `sort_column` set to `-1`. Enable `W95_TABLE_SELECT_ROW` or `W95_TABLE_SELECT_CELL` to update selection. When the table has focus, arrows, Home/End and Page Up/Down navigate it. A control embedded in a cell can receive focus independently.
+- With `W95_TABLE_HEADER | W95_TABLE_SORT`, activating a heading updates `sort_column` and `descending` and makes `w95_table` return true. Sort your data or index array in response. For a read-only table that needs neither sort state nor selection, pass `NULL` for `state`.
+
+## Implementing a widget
+
+A color swatch can reuse the same capture, keyboard navigation, disabled state and clipping as a standard button. This helper reserves one slot, activates on a click or focused Enter/Space, and uses the context palette for its focus and border treatment.
+
+```c
+#include "w95.h"
+
+static bool palette_swatch(s_w95 *ctx, const char *key, s_w95_color color){
+    const s_w95_style *style = w95_style(ctx);
+    s_w95_rect r = w95_place(ctx, style->control_h, style->control_h);
+    s_w95_id id = w95_id(ctx, key);
+    s_w95_action action = w95_interact(ctx, id, r, true);
+
+    w95_fill(ctx, r, style->face);
+    w95_bevel(ctx, r, action.held && action.hovered);
+    w95_fill(ctx, w95_inset(r, 5), action.disabled ? style->disabled : color);
+
+    if(action.focused){
+        w95_focus_ring(ctx, w95_inset(r, 3));
+    }
+
+    return action.clicked;
+}
+```
+
+Call `palette_swatch(ctx, "teal", W95_RGBA(0, 128, 128, 255))` during submission and update the application’s color when it returns true. A widget with a private edit or drag state can pass the same ID and its state structure’s size to `w95_state`.
+
+## Platform and rendering adapters
+
+The implementation translation unit enables its adapters with `W95_GLFW`, `W95_OPENGL` or the combined `W95_GLFW_OPENGL`. Define the same adapter macros before including the header in code that uses their declarations.
+
+| Adapter | Lifecycle |
+| --- | --- |
+| GLFW input | `w95_glfw_attach(window, ctx)` attaches to a live GLFW window on its main thread. It chains existing input callbacks, preserves the window user pointer and installs clipboard access. Poll or wait for host events, then call `w95_glfw_begin(adapter, integer_scale)` to start the GUI frame. `w95_glfw_cursor(adapter)` applies the requested cursor. Release with `w95_glfw_detach(adapter)`. |
+| OpenGL | With a current desktop OpenGL 3.3 context, call `w95_gl_create(ctx, load_proc)`. Render the completed stream with `w95_gl_render(renderer, draw, framebuffer_width, framebuffer_height)`. `w95_gl_texture(renderer, w, h, rgba)` uploads top-to-bottom RGBA8 rows and returns an opaque handle, or zero on failure. Release each app texture using `w95_gl_delete_texture`, then release the renderer with `w95_gl_destroy` while the GL context is current. |
+| Combined GLFW/OpenGL | `w95_glfw_create(window, ctx)` sets up both adapters. Use `w95_glfw_begin`, submit UI, call `w95_end_frame`, then `w95_glfw_render(adapter)`. The application owns GLFW initialization, window creation, clearing and buffer swaps. Use `w95_glfw_texture` and `w95_glfw_delete_texture` for application images. Call `w95_glfw_destroy` while the GL context is current. |
+
+### Writing a platform adapter
+
+1. Create the host window and accumulate host events into an `s_w95_input`. Map mouse buttons and keys to the library enums. Preserve held state in `down` and `key_down`. Accumulate press/release edges in `pressed` and `released`, and key presses or repeats in `key`. A press and release can both arrive in one frame.
+2. Translate character input to complete UTF-8 sequences in `text`, leaving room for the terminator. Supply current modifiers, wheel steps and monotonic time in seconds. Convert pointer coordinates to the same logical space as the frame. For integer scaling, divide the pointer position in framebuffer pixels by the scale.
+3. Pass the snapshot to `w95_begin_frame`, then clear the host’s transient event fields. Install clipboard callbacks with `w95_set_platform`. After submission, apply `w95_cursor` and query the two capture flags. Deliver focus loss to the next frame by clearing held keys and releasing held buttons.
+
+### Writing a renderer
+
+1. Map `W95_WHITE_TEXTURE` to opaque white. Call `w95_font_atlas(alpha)` once with storage for `W95_FONT_WIDTH * W95_FONT_HEIGHT` bytes. Map `W95_FONT_TEXTURE` to white RGB with that coverage as alpha and sample it with nearest-neighbor filtering. Reserve other handles for application images.
+2. Read `s_w95_draw_data` after `w95_end_frame`. Transform logical positions from its top-left coordinate system into the destination viewport. Upload or borrow its `s_w95_vertex` array and its `uint32_t` index array. Each vertex carries position, UV and four normalized color bytes.
+3. Iterate commands in supplied order. Set the command’s texture and rectangular scissor. Convert clip edges from logical to framebuffer coordinates before applying the host API’s origin convention. Draw indexed triangles beginning at `indices + command.first` for `command.count` **indices**. Multiply the texture sample by interpolated vertex color and composite with straight-alpha source-over blending.
+4. Preserve application graphics state around submission, including the viewport, scissor, bindings and blend state you change. Release backend textures and buffers at teardown. For a conformance check, render overlapping child windows, a clipped text label and a partially transparent image at two framebuffer scales.
