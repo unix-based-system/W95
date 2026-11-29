@@ -52,10 +52,15 @@
 - Use zero initialization, compound literals, and designated initializers as
   nearby code does. Reuse existing constants (`TXT_BUF*`, `MAX_*`, `COUNT_OF`)
   and utility functions instead of duplicating limits or logic.
-- Keep the existing `/*========================================================================*/`
-  function separators and labeled subsystem separators, and preserve required
-  attribution/license notices verbatim. Apart from these exceptions, comments
-  must use `//<-----`; do not use plain `//` or `/* ... */` comments.
+- Put `/*========================================================================*/` on its own line before every
+  function definition, including `void` functions, with exactly one empty line
+  on each side. Place it above any comments that introduce the function. An
+  existing labeled subsystem separator can serve both purposes. Apply this
+  rule to definitions in C source and headers. Prototypes do not require a
+  separator.
+- Preserve required attribution/license notices verbatim. Apart from these
+  notices and separators, comments must use `//<-----`; do not use plain `//`
+  or `/* ... */` comments.
   For multiline explanations, start every line with `//<-----` rather than
   using a block comment or an unmarked continuation line.
   Write all comment prose in lowercase. Preserve the exact case of referenced

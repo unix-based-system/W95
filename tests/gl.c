@@ -13,6 +13,7 @@
 #define CHECK(expression) do{ if(!(expression)){ fprintf(stderr, "check failed at line %d: %s\n", __LINE__, #expression); exit(EXIT_FAILURE); } }while(0)
 
 /*========================================================================*/
+
 static int integer_state(unsigned name){
     int value = 0;
     glGetIntegerv(name, &value);
@@ -20,11 +21,50 @@ static int integer_state(unsigned name){
     return value;
 }
 
+/*========================================================================*/
+
 static void check_pixel(int x, int y, int red, int green, int blue){
     uint8_t pixel[4];
     glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     CHECK(pixel[0] == red && pixel[1] == green && pixel[2] == blue);
 }
+
+/*========================================================================*/
+
+static void test_plot_pixels(s_w95 *ctx, s_w95_gl *renderer){
+    const s_w95_color palette[] = {W95_RGBA(18, 73, 91, 255), W95_RGBA(216, 111, 15, 255)};
+    const double cells[] = {0, 1, 1, NAN};
+    s_w95_axis axis = {.range = {0, 2}, .flags = W95_AXIS_MANUAL | W95_AXIS_NO_GRID | W95_AXIS_NO_LABELS | W95_AXIS_NO_TICKS};
+    s_w95_plot_style *style = w95_plot_style(ctx);
+    s_w95_plot_style saved = *style;
+    style->colormap = (s_w95_colormap){palette, 2, true};
+    style->background = W95_RGBA(231, 246, 222, 255);
+
+    for(int scale = 1; scale <= 2; ++scale){
+        int size = 64 / scale;
+        w95_begin_frame(ctx, size, size, NULL);
+        CHECK(w95_plot_begin(ctx, "Color grid", size, size, W95_PLOT_NO_TITLE | W95_PLOT_NO_LEGEND));
+        w95_plot_axis(ctx, false, 0, axis);
+        w95_plot_axis(ctx, true, 0, axis);
+        CHECK(w95_plot_heatmap(ctx, (s_w95_series){.label = "Cells"}, w95_values(cells, 4), 2, 2, (s_w95_point){0, 0}, (s_w95_point){2, 2}, (s_w95_range){0, 1}, false));
+        w95_plot_end(ctx);
+        w95_end_frame(ctx);
+        CHECK(!w95_error(ctx));
+        w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+
+        for(int i = 0; i < 4; ++i){
+            s_w95_point sample = {0.5 + i % 2, 1.5 - i / 2};
+            double x, y;
+            CHECK(w95_plot_pixels(ctx, sample, &x, &y));
+            s_w95_color ink = isfinite(cells[i]) ? palette[(int)cells[i]] : style->background;
+            check_pixel((int)(x * scale), 63 - (int)(y * scale), ink >> 24, (ink >> 16) & 255, (ink >> 8) & 255);
+        }
+    }
+
+    *style = saved;
+}
+
+/*========================================================================*/
 
 static void test_render(void){
     s_w95 *ctx = w95_create(NULL);
@@ -110,6 +150,7 @@ static void test_render(void){
     glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
     CHECK(!mask[0] && mask[1] && !mask[2] && mask[3]);
 
+    test_plot_pixels(ctx, renderer);
     size_t before_release = w95_memory_used(ctx);
     w95_gl_delete_texture(renderer, image);
     w95_gl_destroy(renderer);
@@ -123,6 +164,7 @@ static void test_render(void){
 }
 
 /*========================================================================*/
+
 int main(void){
     EGLDisplay display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
     CHECK(display != EGL_NO_DISPLAY && eglInitialize(display, NULL, NULL));

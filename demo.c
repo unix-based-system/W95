@@ -2,17 +2,19 @@
 #define W95_IMPLEMENTATION
 #define W95_GLFW_OPENGL
 #include "w95.h"
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { ICON_COMPUTER, ICON_DRIVE, ICON_FOLDER, ICON_DISPLAY, ICON_PAGE, ICON_NETWORK, ICON_COUNT };
-enum { CMD_COMPUTER = 1, CMD_DRIVE, CMD_DISPLAY, CMD_DETAILS, CMD_ABOUT, CMD_EXIT, CMD_TEAL, CMD_GREY, CMD_GRID };
+enum { ICON_COMPUTER, ICON_DRIVE, ICON_FOLDER, ICON_DISPLAY, ICON_PAGE, ICON_NETWORK, ICON_CHART, ICON_COUNT };
+enum { CMD_COMPUTER = 1, CMD_DRIVE, CMD_DISPLAY, CMD_DETAILS, CMD_ABOUT, CMD_EXIT, CMD_TEAL, CMD_GREY, CMD_GRID, CMD_GALLERY };
 enum { FILE_COUNT = 4096 };
 #define COMPUTER_TITLE "My Computer"
 #define DRIVE_TITLE "Local Disk (C:)"
 #define DISPLAY_TITLE "Display Properties"
+#define GALLERY_TITLE "Plot Gallery"
 
 typedef struct {
     char name[32];
@@ -27,6 +29,8 @@ typedef struct {
     char machine[48], note[256];
 } s_demo_settings;
 
+#include "demo_gallery.h"
+
 typedef struct {
     GLFWwindow *window;
     s_w95_texture icons, patterns;
@@ -34,6 +38,7 @@ typedef struct {
     s_w95_column columns[4];
     s_w95_table_state table;
     s_demo_settings applied, staged;
+    s_demo_gallery gallery;
     bool computer, drive, display, about;
     int tab, icon, scale;
     char message[320], status[128];
@@ -47,6 +52,7 @@ static const char *const demo_colors[] = {"Windows Standard", "Storm Grey", "Mar
 static const s_w95_color demo_swatches[] = {0x008080ffu, 0x808080ffu, 0x365880ffu, 0x36715bffu, 0x785978ffu};
 
 /*========================================================================*/
+
 //<----- original 16 by 16 indexed-color artwork. each icon occupies one atlas subregion.
 static const char *const demo_art[ICON_COUNT][16] = {
     {
@@ -79,8 +85,15 @@ static const char *const demo_art[ICON_COUNT][16] = {
         " kWkCCCWsk      ", " kWSSSSSsk      ", "  kkkkkkk       ", "  kWSSssk       ",
         "   kkkkkskkkkk  ", "      k kWCCWsk ", "      k kWCCWsk ", "      k kWSSSsk ",
         "  kkkkWk kkkkk  ", "  bbbWWWbbkWsk  ", "      W   kkkk  ", "                "
+    },{
+        "   kkkkkkkkkk   ", "   kWWWWWWWSWk  ", "   kWWWWWWWsSk  ", "   kWWWWWWWkkk  ",
+        "   kWWWWWWWWWk  ", "   kWWWWWbbWWk  ", "   kWWWWWbbWWk  ", "   kWWbbWbbWWk  ",
+        "   kWWbbWbbWWk  ", "   kWGbbWbbWWk  ", "   kWGbbWbbWWk  ", "   kWkkkkkkWWk  ",
+        "   kWWWWWWWWWk  ", "   kWWWWWWWWWk  ", "   ksssssssssk  ", "   kkkkkkkkkkk  "
     }
 };
+
+/*========================================================================*/
 
 static s_w95_color demo_pixel(char p){
     switch(p){
@@ -96,6 +109,8 @@ static s_w95_color demo_pixel(char p){
         default: return 0u;
     }
 }
+
+/*========================================================================*/
 
 static s_w95_texture demo_atlas(s_w95_glfw *backend){
     uint8_t pixels[16 * ICON_COUNT * 16 * 4];
@@ -116,14 +131,20 @@ static s_w95_texture demo_atlas(s_w95_glfw *backend){
     return w95_glfw_texture(backend, ICON_COUNT * 16, 16, pixels);
 }
 
+/*========================================================================*/
+
 static s_w95_image demo_icon(const s_demo *app, int index, int size){
     return (s_w95_image){app->icons, size, size, (float)index / ICON_COUNT, 0.0f, (float)(index + 1) / ICON_COUNT, 1.0f};
 }
+
+/*========================================================================*/
 
 static void demo_blit(s_w95 *ctx, const s_demo *app, int icon, s_w95_rect r){
     s_w95_image img = demo_icon(app, icon, r.w);
     w95_picture(ctx, r, img.texture, img.u0, img.v0, img.u1, img.v1, 0xffffffffu);
 }
+
+/*========================================================================*/
 
 static void demo_files(s_demo *app){
     static const char *const names[] = {"Desktop", "Program Files", "Windows"};
@@ -149,6 +170,8 @@ static void demo_files(s_demo *app){
     }
 }
 
+/*========================================================================*/
+
 static int demo_compare(const s_demo_file *a, const s_demo_file *b, int column){
     switch(column){
         case 1: return strcmp(demo_kinds[a->kind], demo_kinds[b->kind]);
@@ -157,6 +180,8 @@ static int demo_compare(const s_demo_file *a, const s_demo_file *b, int column){
         default: return strcmp(a->name, b->name);
     }
 }
+
+/*========================================================================*/
 
 static void demo_sort(s_demo *app){
     int selected = app->table.selected_row < 0 ? -1 : app->files[app->table.selected_row].serial;
@@ -189,6 +214,8 @@ static void demo_sort(s_demo *app){
     }
 }
 
+/*========================================================================*/
+
 static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
     switch(cmd){
         case CMD_COMPUTER:
@@ -206,6 +233,10 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
 
             app->display = true;
             w95_window_raise(ctx, DISPLAY_TITLE);
+            break;
+        case CMD_GALLERY:
+            app->gallery.open = true;
+            w95_window_raise(ctx, GALLERY_TITLE);
             break;
         case CMD_DETAILS:
             app->applied.details = !app->applied.details;
@@ -233,6 +264,7 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
 }
 
 /*========================================================================*/
+
 static void demo_chrome(s_w95 *ctx, s_demo *app, int w){
     static const s_w95_menu file_menu[] = {
         {"&Open drive", "Alt+F, O", CMD_DRIVE, 0, NULL, 0}, {"Print...", NULL, 0, W95_MENU_DISABLED, NULL, 0},
@@ -248,12 +280,12 @@ static void demo_chrome(s_w95 *ctx, s_demo *app, int w){
     };
     static const s_w95_menu windows[] = {
         {"&My Computer", "Alt+W, M", CMD_COMPUTER, 0, NULL, 0}, {"&Local Disk (C:)", "Alt+W, L", CMD_DRIVE, 0, NULL, 0},
-        {"&Display Properties", "Alt+W, D", CMD_DISPLAY, 0, NULL, 0}
+        {"&Display Properties", "Alt+W, D", CMD_DISPLAY, 0, NULL, 0}, {"&Plot Gallery", "Alt+W, P", CMD_GALLERY, 0, NULL, 0}
     };
     static const s_w95_menu help[] = {{"&About Desktop Explorer...", "Alt+H, A", CMD_ABOUT, 0, NULL, 0}};
     s_w95_menu bar[] = {
         {"&File", NULL, 0, 0, file_menu, 4}, {"&View", NULL, 0, 0, view, 3},
-        {"&Window", NULL, 0, 0, windows, 3}, {"&Help", NULL, 0, 0, help, 1}
+        {"&Window", NULL, 0, 0, windows, 4}, {"&Help", NULL, 0, 0, help, 1}
     };
     s_w95_style *s = w95_style(ctx);
     s_w95_rect strip = {0, 22, w, 34};
@@ -265,14 +297,16 @@ static void demo_chrome(s_w95 *ctx, s_demo *app, int w){
     demo_command(app, ctx, action);
 
     if(w95_begin_container(ctx, "toolbar", strip, 4)){
-        static const char *const labels[] = {"My Computer", "Local Disk", "Properties"};
-        static const int icons[] = {ICON_COMPUTER, ICON_DRIVE, ICON_DISPLAY};
-        static const char *const hints[] = {"Open My Computer", "Browse drive C:", "Change display properties"};
+        static const char *const labels[] = {"My Computer", "Local Disk", "Properties", "Plot Gallery"};
+        static const int icons[] = {ICON_COMPUTER, ICON_DRIVE, ICON_DISPLAY, ICON_CHART};
+        static const char *const hints[] = {"Open My Computer", "Browse drive C:", "Change display properties", "Open the plot gallery"};
         w95_horizontal(ctx, true);
 
-        for(int i = 0; i < 3; ++i){
+        static const int commands[] = {CMD_COMPUTER, CMD_DRIVE, CMD_DISPLAY, CMD_GALLERY};
+
+        for(int i = 0; i < 4; ++i){
             if(w95_image_button(ctx, labels[i], demo_icon(app, icons[i], 16))){
-                demo_command(app, ctx, i + CMD_COMPUTER);
+                demo_command(app, ctx, commands[i]);
             }
 
             w95_tooltip(ctx, hints[i]);
@@ -281,6 +315,8 @@ static void demo_chrome(s_w95 *ctx, s_demo *app, int w){
         w95_end_container(ctx);
     }
 }
+
+/*========================================================================*/
 
 static void demo_computer(s_w95 *ctx, s_demo *app, int w){
     int width = w < 760 ? 280 : 342;
@@ -340,6 +376,8 @@ static void demo_computer(s_w95 *ctx, s_demo *app, int w){
     w95_end_window(ctx);
 }
 
+/*========================================================================*/
+
 static void demo_cell(s_w95 *ctx, int row, int col, void *user){
     s_demo *app = user;
     s_demo_file *f = &app->files[row];
@@ -364,6 +402,8 @@ static void demo_cell(s_w95 *ctx, int row, int col, void *user){
             break;
     }
 }
+
+/*========================================================================*/
 
 static void demo_drive(s_w95 *ctx, s_demo *app, int w, int h){
     s_w95_rect initial = {w / 16, h / 2 - 14, 566, h / 2 - 19};
@@ -398,8 +438,11 @@ static void demo_drive(s_w95 *ctx, s_demo *app, int w, int h){
 }
 
 /*========================================================================*/
+
 //<----- pack repeated monochrome desktop tiles side by side in a single texture.
 enum { PATTERN_SIZE = 32, PATTERN_COUNT = 9 };
+
+/*========================================================================*/
 
 static s_w95_texture demo_pattern_atlas(s_w95_glfw *backend){
     static const uint8_t masks[PATTERN_COUNT][8] = {
@@ -428,6 +471,8 @@ static s_w95_texture demo_pattern_atlas(s_w95_glfw *backend){
     return w95_glfw_texture(backend, PATTERN_COUNT * PATTERN_SIZE, PATTERN_SIZE, pixels);
 }
 
+/*========================================================================*/
+
 static void demo_wallpaper(s_w95 *ctx, s_w95_rect area, const s_demo_settings *settings, s_w95_texture texture){
     w95_fill(ctx, area, demo_swatches[settings->color]);
 
@@ -448,6 +493,8 @@ static void demo_wallpaper(s_w95 *ctx, s_w95_rect area, const s_demo_settings *s
 
     w95_pop_clip(ctx);
 }
+
+/*========================================================================*/
 
 static void demo_monitor(s_w95 *ctx, const s_demo *app){
     s_w95_style *s = w95_style(ctx);
@@ -490,11 +537,15 @@ static void demo_monitor(s_w95 *ctx, const s_demo *app){
     w95_fill(ctx, (s_w95_rect){frame.x + frame.w - 23, frame.y + 93, 4, 2}, app->staged.preview ? 0x007e20ffu : s->shadow);
 }
 
+/*========================================================================*/
+
 static bool demo_settings_changed(const s_demo_settings *a, const s_demo_settings *b){
     return a->details != b->details || a->grid != b->grid || a->preview != b->preview || a->extra_tab != b->extra_tab || a->stripes != b->stripes ||
            a->pattern != b->pattern || a->color != b->color || a->archive != b->archive || a->spacing != b->spacing ||
            a->intensity != b->intensity || a->zoom != b->zoom || strcmp(a->machine, b->machine) || strcmp(a->note, b->note);
 }
+
+/*========================================================================*/
 
 static void demo_properties(s_w95 *ctx, s_demo *app, int w){
     s_demo_settings *settings = &app->staged;
@@ -625,6 +676,8 @@ static void demo_properties(s_w95 *ctx, s_demo *app, int w){
     w95_end_window(ctx);
 }
 
+/*========================================================================*/
+
 static void demo_frame(s_w95 *ctx, s_demo *app, int w, int h){
     s_w95_style *s = w95_style(ctx);
     int bottom = h - 27;
@@ -636,6 +689,7 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int w, int h){
     demo_computer(ctx, app, w);
     demo_drive(ctx, app, w, h);
     demo_properties(ctx, app, w);
+    demo_gallery(ctx, &app->gallery, workspace, app->icons, (float)ICON_CHART / ICON_COUNT, app->fps, app->render_ms);
     w95_fill(ctx, (s_w95_rect){0, bottom, w, 27}, s->face);
     w95_fill(ctx, (s_w95_rect){0, bottom, w, 1}, s->highlight);
     int sidebar = w > 480 ? 155 : 85;
@@ -654,21 +708,29 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int w, int h){
     w95_status(ctx, app->applied.machine);
 }
 
+/*========================================================================*/
+
 static void demo_glfw_error(int code, const char *description){
     fprintf(stderr, "GLFW error %d: %s\n", code, description);
 }
 
+/*========================================================================*/
+
 int main(int argc, char **argv){
-    bool smoke = false;
+    bool smoke = false, gallery_open = false, gallery_smoke = false;
     int requested_scale = 0;
 
     for(int i = 1; i < argc; ++i){
         if(!strcmp(argv[i], "--smoke")){
             smoke = true;
+        }else if(!strcmp(argv[i], "--gallery")){
+            gallery_open = true;
+        }else if(!strcmp(argv[i], "--gallery-smoke")){
+            smoke = gallery_open = gallery_smoke = true;
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
             requested_scale = argv[++i][0] - '0';
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke] [--gallery] [--gallery-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -728,12 +790,13 @@ int main(int argc, char **argv){
     snprintf(app->status, sizeof(app->status), "Ready");
     app->staged = app->applied;
     demo_files(app);
+    app->gallery.open = gallery_open;
     int frames = 0;
     double last_frame = glfwGetTime();
     result = EXIT_SUCCESS;
 
     while(!glfwWindowShouldClose(window)){
-        if(!smoke && frames > 0 && !app->applied.details && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS){
+        if(!smoke && frames > 0 && !app->applied.details && !gallery_animating(&app->gallery) && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS){
             glfwWaitEventsTimeout(0.1);
         }else{
             glfwPollEvents();
@@ -746,6 +809,13 @@ int main(int argc, char **argv){
             app->scale = (int)fminf(8.0f, fmaxf(1.0f, fmaxf(horizontal, vertical) + 0.5f));
         }
 #endif
+        if(gallery_smoke){
+            if(!gallery_smoke_frame(&app->gallery, window, frames, &app->scale)){
+                printf("Rendered all plot gallery examples at both test scales.\n");
+                break;
+            }
+        }
+
         double start = glfwGetTime();
         w95_glfw_begin(backend, app->scale);
         s_w95_rect desktop = w95_available(ctx);
@@ -758,12 +828,19 @@ int main(int argc, char **argv){
         app->render_ms = (end - rendered_at) * 1000.0;
         app->last = w95_draw_data(ctx);
 
-        if(start > last_frame){
+        if(frames > 0 && start > last_frame){
             double sample = 1.0 / (start - last_frame);
-            app->fps = frames ? 0.9 * app->fps + 0.1 * sample : sample;
+            app->fps = frames == 1 ? sample : 0.9 * app->fps + 0.1 * sample;
         }
 
         last_frame = start;
+
+        if(gallery_smoke && !gallery_smoke_rendered(&app->gallery)){
+            fprintf(stderr, "Empty plot in %s / %s at scale %d.\n", gallery_titles[app->gallery.page],
+                    gallery_examples[app->gallery.page].names[app->gallery.example[app->gallery.page]], app->scale);
+            result = EXIT_FAILURE;
+            break;
+        }
 
         if(w95_error(ctx) || (smoke && (glGetError() != GL_NO_ERROR || !app->last.command_count))){
             fprintf(stderr, "Frame failed: %s\n", w95_error(ctx) ? w95_error(ctx) : "OpenGL smoke check");
@@ -774,7 +851,7 @@ int main(int argc, char **argv){
         glfwSwapBuffers(window);
         ++frames;
 
-        if(smoke && frames == 3){
+        if(smoke && !gallery_smoke && frames == 3){
             printf("Rendered %zu batches, %zu vertices, %zu indices.\n", app->last.command_count, app->last.vertex_count, app->last.index_count);
             break;
         }
@@ -784,6 +861,10 @@ cleanup:
     if(app && backend){
         w95_glfw_delete_texture(backend, app->patterns);
         w95_glfw_delete_texture(backend, app->icons);
+    }
+
+    if(app){
+        free(app->gallery.large);
     }
 
     free(app);

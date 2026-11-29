@@ -20,6 +20,7 @@ Run `build/demo --scale 2` for two physical pixels per logical pixel. The initia
 - **My Computer** displays original pixel icons from a single texture atlas. Double-click Local Disk or Control Panel to bring its window forward. The Window menu reopens closed windows.
 - **Local Disk (C:)** contains 4,096 generated records. Click a heading to sort, drag its edge to resize the column, or scroll through the directory. Archive checkboxes are ordinary controls embedded in cells.
 - **Display Properties** has a desktop preview, a scrollable pattern list, and a scheme selector. The other tabs demonstrate numeric fields, a slider and progress bar, checkboxes, radio buttons, a toggle, disabled controls, and single-line and multiline editors. Apply commits changes while keeping the window open.
+- **Window → Plot Gallery** opens ten tabs covering signal, statistical, financial and engineering plots, live data, interaction, subplots, performance and style. Start directly in the gallery with `build/demo --gallery`. The Performance tab lets you compare 1,000 through 1,000,000 samples, switch downsampling on and off, and zoom into a slice.
 - **View → Diagnostics** shows frame rate, CPU time for GUI construction and render submission, draw batches, vertices, indices, and allocator-tracked GUI memory. The file catalog and settings live in memory for the session.
 
 ## Integrate the header
@@ -77,13 +78,34 @@ Release application textures, destroy the adapter with `w95_glfw_destroy`, then 
 
 The API reference covers identity scopes, input ownership, theme settings, layout, the widget families, and the draw format. It includes a custom widget that works through the public API and instructions for implementing platform and rendering backends. [API reference and extension guide](API.md)
 
+## Draw a plot
+
+![The Plot Gallery showing aligned daily candlestick prices and traded volume](docs/plots.png)
+
+Submit a plot anywhere a widget can occupy a layout slot. A width of zero fills the available row. This example uses the sample indices as X coordinates and lets both axes fit the data.
+
+```c
+void show_temperature(s_w95 *ctx){
+    static const double readings[] = {18.4, 19.1, 21.7, 20.8, 19.6};
+
+    if(w95_plot_begin(ctx, "Temperature", 0, 200, W95_PLOT_CROSSHAIR | W95_PLOT_TOOLTIPS)){
+        w95_plot_axis(ctx, true, 0, (s_w95_axis){.label = "Degrees C"});
+        w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Probe A", .marker = W95_MARKER_CIRCLE}, w95_xy(NULL, readings, 5), (s_w95_plot_options){0});
+        w95_plot_end(ctx);
+    }
+}
+```
+
+Drag to pan, turn the wheel to zoom at the pointer, Shift-drag to zoom to a rectangle, or double-click to fit. Click a legend entry to toggle a series. The plot uses the ordinary draw buffer and works with a custom renderer. See the [plotting API and custom series example](API.md#plotting) and the [feature comparison with ImPlot](docs/implot-comparison.md).
+
 ## Verification
 
 | Target | What it exercises |
 | --- | --- |
-| `make test` | Backend-independent tests across three C translation units. Covers input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
-| `make test-gl` | Surfaceless Mesa/EGL framebuffer readback, texture upload, integer scaling, and restoration of host OpenGL state. Also requires EGL development headers, available as `libegl-dev` on Debian and Ubuntu. |
+| `make test` | Backend-independent GUI and plotting tests. Covers transforms, fitting, tick generation, clipping, histogram boundaries, strides, ring offsets, peak-preserving downsampling, subplot layout, input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
+| `make test-gl` | Surfaceless Mesa/EGL framebuffer readback, texture upload, heatmap cell colors and missing samples at two scales, and restoration of host OpenGL state. Also requires EGL development headers, available as `libegl-dev` on Debian and Ubuntu. |
 | `make smoke` | Creates a hidden GLFW window on a desktop display, renders three complete demo frames, checks for errors, and exits. |
+| `make gallery-smoke` | Opens a hidden GLFW window, exercises the gallery examples at two window sizes and GUI scales, and checks the emitted geometry and OpenGL status. |
 
 The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the strict build in a fresh output directory, run `make BUILD=build/strict CFLAGS='-O2 -Werror' all test test-gl`. The core and demo also compile to Windows objects with MinGW-w64. Runtime verification covers Linux.
 

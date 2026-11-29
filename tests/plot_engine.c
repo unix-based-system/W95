@@ -1,0 +1,272 @@
+#include "../w95.h"
+#include <assert.h>
+#include <float.h>
+#include <math.h>
+#include <string.h>
+
+typedef struct {
+    s_w95_point point;
+    int fit_calls, draws;
+    bool valid;
+    double x, y;
+    s_w95_point inverse;
+} s_probe;
+
+/*========================================================================*/
+
+static void probe_item(s_w95 *ctx, const s_w95_series *series, const void *payload, bool fit){
+    s_probe *probe = *(s_probe *const *)payload;
+    assert(!strcmp(series->label, "trace"));
+
+    if(fit){
+        ++probe->fit_calls;
+        w95_plot_fit_point(ctx, (s_w95_point){NAN, 100000});
+        w95_plot_fit_point(ctx, (s_w95_point){INFINITY, 3});
+        w95_plot_fit_point(ctx, probe->point);
+    }else{
+        ++probe->draws;
+        probe->valid = w95_plot_pixels(ctx, probe->point, &probe->x, &probe->y);
+
+        if(probe->valid){
+            assert(w95_plot_coords(ctx, probe->x, probe->y, &probe->inverse));
+        }
+    }
+}
+
+/*========================================================================*/
+
+static s_w95_rect probe_frame(s_w95 *ctx, s_probe *probe, s_w95_axis x, s_w95_axis y, s_w95_input input, int width, int height){
+    w95_begin_frame(ctx, width, height, &input);
+    assert(w95_plot_begin(ctx, "Scope", width, height, W95_PLOT_NO_LEGEND));
+    w95_plot_axis(ctx, false, 0, x);
+    w95_plot_axis(ctx, true, 0, y);
+    char label[16] = "trace";
+    assert(w95_plot_register(ctx, (s_w95_series){.label = label}, probe_item, &probe, sizeof(probe)));
+    strcpy(label, "overwritten");
+    w95_plot_end(ctx);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+
+    return w95_plot_area(ctx);
+}
+
+/*========================================================================*/
+
+static double cube(double v, void *user){
+    (void)user;
+    return v * v * v;
+}
+
+/*========================================================================*/
+
+static double cube_root(double v, void *user){
+    (void)user;
+    return cbrt(v);
+}
+
+/*========================================================================*/
+
+static void test_plot_math(s_w95 *ctx){
+    s_probe probe = {.point = {2, 0.25}};
+    s_w95_axis linear = {.flags = W95_AXIS_MANUAL, .range = {-4, 4}};
+    s_w95_axis custom = {.scale = W95_SCALE_CUSTOM, .forward = cube, .inverse = cube_root, .flags = W95_AXIS_MANUAL, .range = {-4, 4}};
+    s_w95_axis log_axis = {.scale = W95_SCALE_LOG, .range = {0.125, 16}, .flags = W95_AXIS_MANUAL | W95_AXIS_INVERT};
+    s_w95_axis symlog = {.scale = W95_SCALE_SYMLOG, .range = {-10, 10}, .flags = W95_AXIS_MANUAL};
+    s_w95_rect area = probe_frame(ctx, &probe, custom, log_axis, (s_w95_input){0}, 600, 400);
+    assert(probe.valid && !probe.fit_calls);
+    assert(fabs(probe.inverse.x - 2.0) < 1e-12 && fabs(probe.inverse.y - 0.25) < 1e-12);
+    assert(probe.y < area.y + area.h / 2);
+    probe.point.x = -2;
+    probe_frame(ctx, &probe, symlog, linear, (s_w95_input){0}, 220, 100);
+    assert(probe.valid && fabs(probe.inverse.x + 2.0) < 1e-12);
+    probe_frame(ctx, &probe, log_axis, linear, (s_w95_input){0}, 40, 40);
+    assert(!probe.valid);
+
+    probe.point = (s_w95_point){1e-260, 17};
+    probe_frame(ctx, &probe, (s_w95_axis){0}, (s_w95_axis){0}, (s_w95_input){0}, 400, 250);
+    s_w95_range x = w95_plot_range(ctx, false, 0), y = w95_plot_range(ctx, true, 0);
+    assert(x.min < probe.point.x && x.max > probe.point.x);
+    assert(y.min > 10 && y.max < 20 && probe.fit_calls == 1);
+    probe.point = (s_w95_point){-1e308, 1700000000.000001};
+    linear.range = (s_w95_range){-DBL_MAX, DBL_MAX};
+    s_w95_axis time = {.flags = W95_AXIS_MANUAL, .scale = W95_SCALE_TIME, .range = {1700000000.0, 1700000000.000006}};
+    probe_frame(ctx, &probe, linear, time, (s_w95_input){0}, 480, 260);
+    assert(probe.valid && fabs(probe.inverse.x / probe.point.x - 1) < 1e-14 && probe.inverse.y == probe.point.y);
+
+    double ticks[16];
+    size_t n = w95_plot_ticks((s_w95_axis){0}, (s_w95_range){0, 10}, 5, ticks, 16);
+    assert(n == 6 && ticks[1] == 2 && ticks[5] == 10);
+    n = w95_plot_ticks(log_axis, (s_w95_range){1, 1000}, 5, ticks, 16);
+    assert(n == 4 && ticks[1] == 10 && ticks[2] == 100);
+    n = w95_plot_ticks(custom, (s_w95_range){-2, 2}, 5, ticks, 16);
+    assert(n > 1 && ticks[0] < 0 && ticks[n - 1] > 0);
+    n = w95_plot_ticks((s_w95_axis){.tick_count = 4}, (s_w95_range){0.5, 2.5}, 4, ticks, 16);
+    assert(n == 2 && ticks[0] == 1 && ticks[1] == 2);
+}
+
+/*========================================================================*/
+
+static void test_plot_navigation(s_w95 *ctx){
+    s_probe probe = {.point = {0.5, 0.5}};
+    s_w95_axis x = {.range = {0, 10}, .flags = W95_AXIS_MANUAL};
+    s_w95_axis y = {.range = {0, 10}, .flags = W95_AXIS_MANUAL | W95_AXIS_LOCK};
+    s_w95_rect area = probe_frame(ctx, &probe, x, y, (s_w95_input){0}, 400, 220);
+    int mx = area.x + area.w / 2, my = area.y + area.h / 2;
+    s_w95_input wheel = {.mx = mx, .my = my, .wheel_y = 1, .ctrl = true};
+    probe_frame(ctx, &probe, x, y, wheel, 400, 220);
+    s_w95_range zoom = w95_plot_range(ctx, false, 0);
+    assert(fabs(zoom.max - zoom.min - 8) < 1e-12);
+    assert(w95_plot_range(ctx, true, 0).min == 0 && w95_plot_range(ctx, true, 0).max == 10);
+    s_w95_input drag = {.mx = mx, .my = my, .time = 2.0, .shift = true, .down = {true}, .pressed = {true}};
+    probe_frame(ctx, &probe, x, y, drag, 400, 220);
+    drag.mx += 55;
+    drag.my += 25;
+    drag.down[0] = drag.pressed[0] = false;
+    drag.released[0] = true;
+    probe_frame(ctx, &probe, x, y, drag, 400, 220);
+    s_w95_point a, b;
+    assert(w95_plot_selection(ctx, &a, &b));
+    assert(b.x > a.x && b.x - a.x < 8);
+
+    drag = (s_w95_input){.mx = mx, .my = my, .time = 3.0, .shift = true, .down = {true}, .pressed = {true}};
+    probe_frame(ctx, &probe, x, y, drag, 400, 220);
+    drag.pressed[0] = false;
+    drag.mx += 60;
+    drag.key[W95_KEY_ESCAPE] = true;
+    probe_frame(ctx, &probe, x, y, drag, 400, 220);
+    drag.key[W95_KEY_ESCAPE] = false;
+    drag.down[0] = false;
+    drag.released[0] = true;
+    probe_frame(ctx, &probe, x, y, drag, 400, 220);
+    assert(w95_plot_range(ctx, false, 0).min == a.x && w95_plot_range(ctx, false, 0).max == b.x);
+
+    s_w95_plot_bindings *bindings = w95_plot_bindings(ctx);
+    bindings->pan_button = W95_MOUSE_MIDDLE;
+    drag = (s_w95_input){.mx = mx, .my = my, .down = {[W95_MOUSE_MIDDLE] = true}, .pressed = {[W95_MOUSE_MIDDLE] = true}};
+    probe_frame(ctx, &probe, x, y, drag, 400, 220);
+    drag.pressed[W95_MOUSE_MIDDLE] = false;
+    drag.mx = mx + 35;
+    probe_frame(ctx, &probe, x, y, drag, 400, 220);
+    assert(w95_plot_range(ctx, false, 0).min < a.x);
+    bindings->pan_button = W95_MOUSE_LEFT;
+}
+
+/*========================================================================*/
+
+static void test_plot_controls(s_w95 *ctx){
+    const double xs[] = {1, 3, 50}, ys[] = {1, 3, 90};
+    s_w95_axis x = {.range = {0, 4}, .flags = W95_AXIS_MANUAL | W95_AXIS_LOCK_MIN};
+    s_w95_axis y = {.flags = W95_AXIS_RANGE_FIT};
+    s_w95_point pick = {0};
+
+    for(int frame = 0; frame < 6; ++frame){
+        s_w95_input input = {0};
+        unsigned flags = W95_PLOT_NO_LEGEND | W95_PLOT_NEAREST;
+
+        if(frame){
+            double px, py;
+            assert(w95_plot_pixels(ctx, (s_w95_point){1, 1}, &px, &py));
+            input.mx = (int)lround(px);
+            input.my = (int)lround(py);
+        }
+
+        if(frame == 4 || frame == 5){
+            input.wheel_y = 1;
+            input.ctrl = true;
+            flags |= frame == 5 ? W95_PLOT_NO_INPUT : 0;
+        }
+
+        w95_begin_frame(ctx, 450, 280, &input);
+        assert(w95_plot_begin(ctx, "Control scope", 450, 280, flags));
+        w95_plot_axis(ctx, false, 0, x);
+        w95_plot_axis(ctx, true, 0, y);
+        assert(w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Samples", .key = "sensor"}, w95_xy(xs, ys, 3), (s_w95_plot_options){0}));
+
+        if(frame == 2){
+            assert(w95_plot_set_visible(ctx, "sensor", false));
+        }else if(frame == 3){
+            assert(!w95_plot_is_visible(ctx, "sensor"));
+            assert(w95_plot_set_visible(ctx, "sensor", true));
+        }
+
+        assert(w95_plot_is_visible(ctx, "sensor") == (frame != 2));
+        w95_plot_end(ctx);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+        assert(w95_plot_range(ctx, true, 0).max < 4);
+
+        if(frame == 1){
+            const char *name = NULL;
+            assert(w95_plot_pick(ctx, &pick, &name) && !strcmp(name, "Samples"));
+            assert(pick.x == 1 && pick.y == 1);
+        }else if(frame == 2){
+            assert(!w95_plot_pick(ctx, NULL, NULL));
+        }
+
+        s_w95_range xr = w95_plot_range(ctx, false, 0);
+
+        if(frame >= 4){
+            assert(fabs(xr.min) < 1e-10 && fabs(xr.max - 3.4) < 0.01);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void test_drag_tools(s_w95 *ctx){
+    for(int kind = W95_DRAG_POINT; kind <= W95_DRAG_RECT; ++kind){
+        s_w95_point a = {2, 4}, b = {7, 6};
+        s_w95_point start = kind == W95_DRAG_RECT ? b : a;
+        double px = 0, py = 0;
+        s_w95_input input = {0};
+
+        for(int frame = 0; frame < 4; ++frame){
+            if(frame == 1){
+                input = (s_w95_input){.mx = (int)round(px), .my = (int)round(py), .time = 20 + kind, .down = {true}, .pressed = {true}};
+            }else if(frame == 2){
+                input.mx += 24;
+                input.my -= 18;
+                input.pressed[0] = false;
+            }else if(frame == 3){
+                input.down[0] = false;
+                input.released[0] = true;
+            }
+
+            w95_begin_frame(ctx, 400, 240, &input);
+            assert(w95_plot_begin(ctx, "Drag test", 390, 230, W95_PLOT_NO_LEGEND));
+            s_w95_axis axis = {.range = {0, 10}, .flags = W95_AXIS_MANUAL};
+            w95_plot_axis(ctx, false, 0, axis);
+            w95_plot_axis(ctx, true, 0, axis);
+            w95_plot_drag(ctx, "Handle", kind, &a, kind == W95_DRAG_RECT ? &b : NULL, W95_RGBA(27, 72, 8, 255));
+            w95_plot_end(ctx);
+            s_w95_range viewport = w95_plot_range(ctx, false, 0);
+            assert(viewport.min == 0 && viewport.max == 10);
+
+            if(frame == 0){
+                assert(w95_plot_pixels(ctx, start, &px, &py));
+            }
+
+            w95_end_frame(ctx);
+            assert(!w95_error(ctx));
+        }
+
+        if(kind == W95_DRAG_RECT){
+            assert(a.x == 2 && a.y == 4 && b.x > 7 && b.y > 6);
+        }else{
+            assert(kind == W95_DRAG_Y ? a.x == 2 : a.x > 2);
+            assert(kind == W95_DRAG_X ? a.y == 4 : a.y > 4);
+        }
+    }
+}
+
+/*========================================================================*/
+
+void test_plot_engine(void){
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx);
+    test_plot_math(ctx);
+    test_plot_navigation(ctx);
+    test_drag_tools(ctx);
+    test_plot_controls(ctx);
+    w95_destroy(ctx);
+}

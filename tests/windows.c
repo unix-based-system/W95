@@ -24,6 +24,8 @@ static const s_w95_menu menu[] = {
     {.label = "&File", .children = files, .count = 3}
 };
 
+/*========================================================================*/
+
 static void test_frame(s_w95 *ctx, s_test_desktop *desk, s_w95_input input){
     static const char *const names[] = {"zero", "one", "two"};
     desk->time += 0.5;
@@ -57,16 +59,22 @@ static void test_frame(s_w95 *ctx, s_test_desktop *desk, s_w95_input input){
     assert(!w95_error(ctx));
 }
 
+/*========================================================================*/
+
 static void test_click(s_w95 *ctx, s_test_desktop *desk, int x, int y){
     test_frame(ctx, desk, (s_w95_input){.mx = x, .my = y, .pressed = {true}, .down = {true}});
     test_frame(ctx, desk, (s_w95_input){.mx = x, .my = y, .released = {true}});
 }
+
+/*========================================================================*/
 
 static void test_drag(s_w95 *ctx, s_test_desktop *desk, int x, int y, int dx, int dy){
     test_frame(ctx, desk, (s_w95_input){.mx = x, .my = y, .pressed = {true}, .down = {true}});
     test_frame(ctx, desk, (s_w95_input){.mx = x + dx, .my = y + dy, .down = {true}});
     test_frame(ctx, desk, (s_w95_input){.mx = x + dx, .my = y + dy, .released = {true}});
 }
+
+/*========================================================================*/
 
 static void test_window_geometry(s_w95 *ctx, s_test_desktop *desk){
     w95_window_raise(ctx, "Right");
@@ -111,6 +119,8 @@ static void test_window_geometry(s_w95 *ctx, s_test_desktop *desk){
     assert(!desk->right);
 }
 
+/*========================================================================*/
+
 static void test_late_raise(s_w95 *ctx){
     const s_w95_color fills[] = {W95_RGBA(42, 74, 101, 255), W95_RGBA(70, 111, 54, 255)};
     const char *titles[] = {"Paint A", "Paint B"};
@@ -146,6 +156,8 @@ static void test_late_raise(s_w95 *ctx){
     assert(!w95_error(ctx));
 }
 
+/*========================================================================*/
+
 static void test_custom_popup(s_w95 *ctx){
     w95_begin_frame(ctx, 160, 96, NULL);
     s_w95_id id = w95_id(ctx, "custom popup");
@@ -167,6 +179,8 @@ static void test_custom_popup(s_w95 *ctx){
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 }
+
+/*========================================================================*/
 
 void test_windows(void){
     s_w95 *ctx = w95_create(NULL);

@@ -4,8 +4,13 @@
 
 void test_windows(void);
 void test_widgets(void);
+void test_series(void);
+void test_plot_engine(void);
+void test_plot_layout(void);
 
 typedef struct { size_t calls, fail_at, live; } s_test_heap;
+
+/*========================================================================*/
 
 static void *test_alloc(void *user, size_t size){
     s_test_heap *heap = user;
@@ -24,12 +29,16 @@ static void *test_alloc(void *user, size_t size){
     return ptr;
 }
 
+/*========================================================================*/
+
 static void test_free(void *user, void *ptr){
     s_test_heap *heap = user;
     assert(heap->live);
     --heap->live;
     free(ptr);
 }
+
+/*========================================================================*/
 
 static void test_ids_and_layout(s_w95 *ctx){
     s_w95_id previous[3] = {0};
@@ -83,6 +92,8 @@ static void test_ids_and_layout(s_w95 *ctx){
     }
 }
 
+/*========================================================================*/
+
 static void test_wrapped_height(s_w95 *ctx){
     w95_begin_frame(ctx, 300, 200, NULL);
     int width = w95_text_width(ctx, "three");
@@ -92,6 +103,8 @@ static void test_wrapped_height(s_w95 *ctx){
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 }
+
+/*========================================================================*/
 
 static void test_focus(s_w95 *ctx){
     s_w95_input input = {0};
@@ -112,14 +125,35 @@ static void test_focus(s_w95 *ctx){
     }
 }
 
+/*========================================================================*/
+
+static void allocation_plot(s_w95 *ctx){
+    static const double samples[] = {-1, 2, 5, 7};
+    const s_w95_series styles[] = {{.label = "Low", .order = 2}, {.label = "High", .order = 1}};
+    s_w95_xy group[] = {w95_xy(NULL, samples, 4), w95_xy(NULL, samples, 3)};
+
+    if(w95_subplots_begin(ctx, "Plot allocation", 1, 1, 170, 2, NULL, NULL, W95_SUBPLOT_LEGEND)){
+        if(w95_subplot_cell(ctx, 0, 0) && w95_plot_begin(ctx, "Samples", 0, 140, 0)){
+            w95_plot_bar_groups(ctx, styles, group, 2, 0.75, true, false);
+            w95_plot_histogram(ctx, (s_w95_series){.label = "Counts"}, w95_values(samples, 4), 4, (s_w95_range){-2, 8}, 0);
+            w95_plot_end(ctx);
+        }
+
+        w95_subplots_end(ctx);
+    }
+}
+
+/*========================================================================*/
+
 static void test_allocation_failures(void){
-    for(size_t fail_at = 1; fail_at < 24; ++fail_at){
+    for(size_t fail_at = 1; fail_at < 64; ++fail_at){
         s_test_heap heap = {.fail_at = fail_at};
         s_w95_allocator allocator = {&heap, test_alloc, test_free};
         s_w95 *ctx = w95_create(&allocator);
 
         if(ctx){
-            for(int pass = 0; pass < 2; ++pass){
+            for(int pass = 0; pass < 4; ++pass){
+                size_t before = heap.calls;
                 w95_begin_frame(ctx, 320, 200, NULL);
                 w95_button(ctx, "Button");
                 s_w95_id id = w95_id(ctx, "value");
@@ -128,7 +162,12 @@ static void test_allocation_failures(void){
                     w95_state(ctx, id, 17);
                 }
 
+                allocation_plot(ctx);
                 w95_end_frame(ctx);
+
+                if(pass == 3){
+                    assert(heap.calls == before);
+                }
 
                 if(pass && !heap.fail_at){
                     assert(!w95_error(ctx));
@@ -143,6 +182,8 @@ static void test_allocation_failures(void){
         assert(heap.live == 0);
     }
 }
+
+/*========================================================================*/
 
 int main(void){
     s_test_heap heap = {0};
@@ -160,7 +201,10 @@ int main(void){
     test_allocation_failures();
     test_windows();
     test_widgets();
-    puts("All core, window and widget tests passed.");
+    test_series();
+    test_plot_engine();
+    test_plot_layout();
+    puts("All core, window, widget and plotting tests passed.");
 
     return 0;
 }

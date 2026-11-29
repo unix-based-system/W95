@@ -14,16 +14,22 @@ typedef struct {
 
 static const char *const widget_items[] = {"aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh", "ii", "jj", "kk", "ll"};
 
+/*========================================================================*/
+
 static const char *widget_paste(void *user){
     const s_widget_test *t = user;
 
     return t->clipboard;
 }
 
+/*========================================================================*/
+
 static void widget_copy(void *user, const char *text){
     s_widget_test *t = user;
     snprintf(t->clipboard, sizeof(t->clipboard), "%s", text);
 }
+
+/*========================================================================*/
 
 static void widget_cell(s_w95 *ctx, int row, int column, void *user){
     s_widget_test *t = user;
@@ -36,6 +42,8 @@ static void widget_cell(s_w95 *ctx, int row, int column, void *user){
 
     w95_label(ctx, "cell");
 }
+
+/*========================================================================*/
 
 static void widget_frame(s_w95 *ctx, s_widget_test *t, s_w95_input input){
     t->cells = 0;
@@ -69,10 +77,14 @@ static void widget_frame(s_w95 *ctx, s_widget_test *t, s_w95_input input){
     assert(t->cells > 8 && t->cells < 40);
 }
 
+/*========================================================================*/
+
 static void widget_click(s_w95 *ctx, s_widget_test *t, int x, int y){
     widget_frame(ctx, t, (s_w95_input){.mx = x, .my = y, .pressed = {true}, .down = {true}});
     widget_frame(ctx, t, (s_w95_input){.mx = x, .my = y, .released = {true}});
 }
+
+/*========================================================================*/
 
 void test_widgets(void){
     s_w95 *ctx = w95_create(NULL);

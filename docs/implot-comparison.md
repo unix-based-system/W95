@@ -1,0 +1,41 @@
+# Plotting feature comparison
+
+The reference is ImPlot **1.2 WIP**, commit `72de27832d1e6299bcc930ce01073d899d420392`. The review covered the public declarations and flags, the implementation of setup and interaction, the plot item implementations, and the examples in the demo. The w95 implementation is original C99 and ships in `w95.h`. [Reference header](https://github.com/epezent/implot/blob/72de27832d1e6299bcc930ce01073d899d420392/implot.h) · [Core](https://github.com/epezent/implot/blob/72de27832d1e6299bcc930ce01073d899d420392/implot.cpp) · [Items](https://github.com/epezent/implot/blob/72de27832d1e6299bcc930ce01073d899d420392/implot_items.cpp) · [Demo](https://github.com/epezent/implot/blob/72de27832d1e6299bcc930ce01073d899d420392/implot_demo.cpp) · [Upstream documentation](https://github.com/epezent/implot/blob/72de27832d1e6299bcc930ce01073d899d420392/README.md)
+
+## Plot item checklist
+
+| Reference item family | w95 coverage | How to exercise it |
+| --- | --- | --- |
+| Line, scatter, stairs and shaded | Connected, paired-segment and looped paths, point markers, pre/post steps, filled steps, a baseline or two curves. Optional NaN skipping and marker overhang. | Standard → Mixed traces and Computed envelope |
+| Bars and bar groups | Vertical, horizontal, grouped and stacked, including separate positive/negative stacks. | Standard → Grouped columns and Horizontal bars |
+| Error bars, stems and infinite lines | Horizontal and vertical orientations, symmetric/asymmetric errors and finite-position references across the viewport. | Standard → Stems and error bars and Horizontal uncertainty |
+| Bubbles and polygons | Plot-space radii, convex fills and ear clipping for simple concave polygons. Paths with holes or self-intersections require application triangulation. | Specialized tab |
+| Pie | Normalized or fractional slices, optional slice labels and borders, hover explosion, optional redistribution when a slice is hidden, and configurable angle. An inner radius gives a donut. | Statistical tab |
+| Heatmap | Row-major and column-major grids, configurable domains/ranges/colormaps and an optional cell label formatter. | Statistical tab |
+| Histogram and histogram 2D | Explicit or statistical bin counts, full-data binning, density, cumulative 1D, horizontal 1D, outlier handling and two-dimensional count/density maps. The 2D API consumes paired observations and builds bin storage internally. | Statistical tab |
+| Digital, image, text and dummy | Logic lanes, application textures with UV selection and tint, text including vertical orientation and pixel offsets, and legend-only items. Items can share any plot. | Specialized and Standard tabs |
+
+## Engine and interaction checklist
+
+| Reference capability | Coverage in w95 |
+| --- | --- |
+| Typed sources and item specification | Signed/unsigned integers and float/double, implicit or explicit X, byte stride, circular offset, active count/capacity and user getters. XY items can use a style callback. The engine supports draw order, per-item colors, fills, thickness, marker sizes, axes and legend visibility. Separate marker outline/fill properties and ImPlot’s C++ per-property array overloads have no direct equivalent. |
+| Axes and transforms | Three X and three Y axes, inversion, top/bottom/left/right placement, linked limits, endpoint locking, constrained zoom, auto-fit including orthogonal range fitting, manual ranges and equal aspect. Linear, log, symmetric log, UTC time, categories and paired custom transforms are supported. Calendar-aware month/year tick alignment, local time zones, minor tick tiers and calendar/time picker widgets are outside the current API. |
+| Tick text | Explicit ticks and labels, numeric precision, scientific notation, formatting callbacks and rotated Y-axis titles. Explicit tick lists replace automatically generated ticks. |
+| Mouse and keyboard | Cursor-centered wheel zoom, pan, rectangular zoom, independent axis targeting, double-click/focused-key fit, crosshair, mouse coordinates and nearest-sample tooltips. The button/modifier mapping covers pan, menu, box selection and axis restriction. The fit and selection-cancel keys are configurable. Separate mouse buttons for starting and canceling a selection and a configurable wheel zoom rate have no direct equivalents. |
+| Selection, tags, custom drawing and drag tools | Query ranges, coordinates and the latest selection, and register custom fit/draw callbacks. Points, X/Y lines and rectangles can be dragged. Plot annotations and axis tags use the existing bitmap font. Per-tool click/hover output flags, arbitrary annotation offsets/clamp modes, and ImGui drag-and-drop payload exchange are outside this interface. |
+| Plot menus and legends | Native popup for fit, crosshair and tooltip controls. Click legend entries to toggle visibility, scroll long lists and choose a corner. Subplots can use one horizontal legend. Alphabetical/reversed legend layout options, separate external legend windows and per-axis context-menu editors are absent. |
+| Subplots and alignment | Row and column grids with proportions, resize handles, common margins, shared primary axes, optional shared legend and crosshairs. Specify cell coordinates explicitly. Independent row/column linking patterns use application-owned axis ranges. Aligning unrelated plots through a named alignment group is unsupported. |
+| Color and styling tools | Three built-in palettes cover categorical, sequential and diverging use. Applications can supply any palette, discretize it, sample colors and draw a labeled color scale. Dashed/dotted strokes and optional stroke-edge antialiasing use the normal triangle pipeline. The full ImPlot palette catalog, style stack/editor, color-map slider/button widgets and inline icon helpers are outside the compact core. |
+| ImGui-specific integration and utilities | w95 provides context ownership, input routing, clipboard support in its ordinary editors, ID scopes, menus and draw buffers. There is no ImGui context bridge, ImPlot binary/API compatibility, legend payload drag/drop, or ImPlot tool/metrics window. The gallery has native plot metrics and style controls. |
+
+## Additional w95 items
+
+| Application | Items |
+| --- | --- |
+| Financial and statistical | OHLC candlesticks, volume, box-and-whisker summaries and donut charts |
+| Engineering and quality | Control and specification limits, Pareto bars and a cumulative curve |
+| Compact and radial | Sparklines, polar curves and radar profiles |
+| Large and live datasets | Ring-buffer streaming, binary search on ascending X, and optional first/minimum/maximum/last line envelopes per pixel column |
+
+For repeatable checks, run `make test`, `make test-gl` and `make gallery-smoke`. The gallery smoke test exercises examples at 960 × 652 with scale 1 and 1152 × 832 with scale 2. Use `build/demo --gallery` to try the controls. [API, lifetimes and examples](../API.md#plotting) · [Gallery source](../demo_gallery.h)

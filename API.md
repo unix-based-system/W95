@@ -91,6 +91,120 @@ The layout overrides above apply to controls that place themselves. Give ID-only
 - Initialize `s_w95_table_state` with `selected_row`, `selected_column` and `sort_column` set to `-1`. Enable `W95_TABLE_SELECT_ROW` or `W95_TABLE_SELECT_CELL` to update selection. When the table has focus, arrows, Home/End and Page Up/Down navigate it. A control embedded in a cell can receive focus independently.
 - With `W95_TABLE_HEADER | W95_TABLE_SORT`, activating a heading updates `sort_column` and `descending` and makes `w95_table` return true. Sort your data or index array in response. For a read-only table that needs neither sort state nor selection, pass `NULL` for `state`.
 
+## Plotting
+
+Start a plot with `w95_plot_begin(ctx, label, width, height, flags)`. It consumes one layout slot and returns false if clipped away. Submit axes and items, then call `w95_plot_end` once for each successful begin. A plot can share a row, table cell, group, tab, or scrolling MDI client with ordinary widgets. In a scrollable table pass `W95_TABLE_CHILD_WHEEL` to give the cell widget first use of the wheel. Unconsumed wheel input scrolls the table for the following frame. A series label identifies the item and supplies its legend text. Set the optional `s_w95_series.key` to keep identity stable when the display name changes. Use labels such as `"Pressure##inlet"` and `"Pressure##outlet"` or push an application ID to distinguish equal display names. Supply stable identifiers across frames.
+
+### Sources and lifetimes
+
+`w95_xy(x, y, n)` borrows double arrays. Pass NULL for X to use indices. Set `x_start` and `x_step` to change origin and spacing (zero step selects 1). For other layouts construct `s_w95_values` directly. The following views read two fields from a wrapped array without an intermediate copy.
+
+```c
+typedef struct { double seconds; float volts; } s_reading;
+
+static s_w95_xy reading_view(const s_reading *ring, size_t count, size_t capacity, size_t oldest){
+    if(!count){
+        return (s_w95_xy){0};
+    }
+
+    return (s_w95_xy){
+        .x = {.data = &ring[0].seconds, .count = count, .stride = sizeof(*ring), .offset = oldest, .capacity = capacity, .type = W95_F64},
+        .y = {.data = &ring[0].volts, .count = count, .stride = sizeof(*ring), .offset = oldest, .capacity = capacity, .type = W95_F32}
+    };
+}
+```
+
+- Supported element types are `W95_F32`, `W95_F64`, and signed or unsigned 8-, 16-, 32-, and 64-bit integers. Stride is measured in **bytes** and defaults to the element size. Offset is measured in **elements** and wraps modulo `capacity`, which defaults to `count`. Set `count` to the number of active elements and `capacity` to the number of physical slots when only part of a ring is populated.
+- For a computed source, set `get` to a `w95_value_fn` and put its user pointer in `data`. The getter receives the wrapped physical index. Getters can be visited several times in a frame. Keep them deterministic during submission. `w95_value_at` and `w95_xy_at` expose the same reading rules.
+- Keep borrowed data, tick strings, application pointers, group descriptors, plot title and texture resources valid through `w95_plot_end`. The engine copies a registered item’s series label, identity key and payload bytes. It borrows any pointers contained in that payload. The renderer must also retain textures until it consumes the draw buffer. Update streaming data between frames or synchronize a producer with the render thread.
+- Samples transform in double precision. Integers above 2⁵³ can lose unit precision on conversion. When plotting nanosecond differences near a large epoch, subtract the origin in integer arithmetic first and use a formatter to restore the date. Nonfinite values break connected paths by default. Set `W95_DATA_SKIP_NAN` to deliberately bridge NaNs. Logarithmic axes admit only positive values.
+
+### Configuring axes and items
+
+`w95_plot_axis(ctx, vertical, index, axis)` configures X or Y axis 0, 1 or 2. Axes 0/0 are enabled by default. A series selects its pair with `.x_axis` and `.y_axis`. Use `w95_plot_axes` to select a pair for drag tools, tags, or coordinate queries.
+
+| Axis setting | Effect |
+| --- | --- |
+| `scale` | Linear, base-10 logarithmic, symmetric log, UTC Unix time in seconds, category index, or custom. Supply mutually inverse, increasing `forward` and `inverse` callbacks for a custom scale. Use the inversion flag to reverse its direction. |
+| `range`, `flags` | Auto-fit follows finite, visible-series data until navigation freezes the viewport. `W95_AXIS_MANUAL` supplies an initial or changed range. Add `W95_AXIS_LOCK` to prevent interactive movement. `W95_AXIS_LOCK_MIN` and `W95_AXIS_LOCK_MAX` fix individual ends. `W95_AXIS_RANGE_FIT` restricts point-based fitting to the visible span of the perpendicular axis when that axis has fixed limits. Equal endpoints are expanded where representable. |
+| `limits`, `min_span`, `max_span` | Bound the viewport extent and zoom. Zero-initialized constraints leave the range unconstrained. |
+| `ticks`, `tick_labels`, `tick_count` | Use explicit positions, custom names, or a set of labels indexed from zero. `w95_plot_ticks` generates tick locations into a caller-owned bounded array. |
+| `precision`, `format`, `user` | Configure numeric digits, set `W95_AXIS_SCIENTIFIC`, or provide a formatter that writes to the supplied buffer. |
+| Axis presentation | Use `W95_AXIS_OPPOSITE` for top/right placement, `W95_AXIS_INVERT` to reverse, or independently hide grid, ticks, and labels. `W95_PLOT_EQUAL` preserves equal primary-axis scale in transformed coordinates. |
+| `link` | Pass the same writable `s_w95_range` to share a viewport. An already valid linked range supplies the initial limits. Changes reach plots drawn earlier in submission order on their next frame. |
+
+An `s_w95_series` controls the legend name/ID, stroke and fill color, opacity, line pattern, thickness, marker and size, axes, drawing order and flags. Zero-initialization selects defaults. Colors use the library’s packed RGBA format. Supply a fill with a zero alpha channel and nonzero RGB for a transparent fill. Lower `order` values draw first and equal values retain submission order. `W95_SERIES_HIDDEN` sets initial visibility. After submitting an item, use `w95_plot_set_visible` or `w95_plot_is_visible` with its key (the full label by default) to write or read the retained state. `W95_SERIES_NO_FIT` and `W95_SERIES_NO_LEGEND` independently exclude an item from fitting or legend display.
+
+### Built-in items
+
+Use `w95_plot_series(ctx, kind, series, xy, options)` for the following items. Extra columns in `options.a` through `.d` are ordinary numeric views.
+
+| Kind | Input and variants |
+| --- | --- |
+| `W95_LINE`, `W95_SCATTER`, `W95_STAIRS` | XY samples. Lines support markers, separate segments, closed loops and baseline fills. `W95_DATA_MARKER_OVERHANG` lets boundary markers extend into the plot frame. Stairs support pre- and post-step. The `style_at` callback can choose stroke, fill or markers per sample on supported XY paths and glyphs. |
+| `W95_SHADED` | Y supplies the first boundary. Use `.a` for a second curve sharing its X coordinates, or set a constant `baseline`. |
+| `W95_BARS`, `W95_VOLUME`, `W95_STEMS` | Centers and heights, a configurable baseline, and optional horizontal orientation. Bar width is in data units. |
+| `W95_ERRORS`, `W95_REFERENCE` | Error bars use `.a` for a symmetric error or `.a/.b` for negative/positive distances. For reference lines, supply the scalar positions in Y and set `W95_DATA_HORIZONTAL` for horizontal lines. |
+| `W95_BUBBLES`, `W95_POLYGON` | Bubble radii come from `.a` in plot units. Submit ordered vertices for polygons and set `W95_DATA_CONCAVE` for a simple concave polygon. |
+| `W95_DIGITAL` | X is sample time. Y supplies logic levels in a screen-space lane. Width sets logical pixels per level. A zero baseline stacks visible channels automatically. A positive baseline supplies a bottom offset in logical pixels. |
+| `W95_CANDLES`, `W95_BOXES` | Candles use Y for open, `.a/.b/.c` for high/low/close, and an optional `down_color`. Boxes use Y for the median, `.a/.b` for quartiles and `.c/.d` for whiskers. Supply precomputed five-number summaries. |
+| `W95_POLAR`, `W95_RADAR` | Polar samples use radians in X and radius in Y. Radar samples use Y for the value on each equally spaced spoke. Use equal axes for circular geometry and `W95_DATA_FILL` for a filled profile. The gallery builds radial grids and spoke labels with a custom series. |
+
+| Other entry points | Inputs and behavior |
+| --- | --- |
+| `w95_plot_bar_groups` | Supply one style and XY view per group. Choose horizontal or vertical orientation and grouped or stacked placement. Align category indices across groups. Positive and negative stacks accumulate independently. |
+| `w95_plot_histogram`, `w95_plot_histogram2d` | Choose explicit bin counts, Sturges, square-root, Rice or Scott rules. Supply a domain or leave it zeroed for the sample extent. The 1D flags select cumulative counts, normalized density and horizontal bars. The 2D result is a density or count heatmap. `w95_hist_bin` includes the upper endpoint in the final bin. |
+| `w95_plot_heatmap` | Specify row/column counts, data-space bounds and the color-value range. Set column-major for a column-major source. `w95_plot_heatmap_ex` optionally labels cells using `s_w95_value_labels`. |
+| `w95_plot_pie` | Supply a style per slice, weights, center, outer radius, inner radius and starting angle in radians. A positive inner radius produces a donut. `w95_plot_pie_ex` adds label formatting and flags for fractional values, ignoring hidden slices, hover explosion and slice borders. |
+| `w95_plot_control`, `w95_plot_pareto` | Combine measurements with center, control and specification lines, or draw descending bars and a cumulative curve. Style the Pareto series separately and use a secondary percentage axis as needed. |
+| `w95_plot_image`, `w95_plot_text`, `w95_plot_dummy` | Place a GUI texture with UV bounds, a text anchor or a legend-only entry in a plot. `w95_plot_text_ex` adds pixel offsets and vertical text. |
+| `w95_sparkline`, `w95_summarize` | Draw a compact stand-alone line plot, or compute finite count, extrema, arithmetic mean and sample standard deviation from a numeric view. |
+
+### Interaction and layout
+
+Default gestures are left-drag to pan, wheel to zoom at the pointer, Shift-drag to select and zoom, Ctrl for X only, and Alt for Y only. The axis strip targets that axis. Double-click the plot or press F with the plot focused to fit. Right-click for fitting, crosshair and tooltip controls. Edit the context’s `s_w95_plot_bindings` to change pan/menu buttons, selection and axis modifiers, or the fit and cancel keys. Escape cancels an active box selection.
+
+Use `W95_PLOT_CROSSHAIR`, `W95_PLOT_COORDS` and `W95_PLOT_TOOLTIPS` to enable pointer feedback. To query the nearest sample without drawing a tooltip, enable `W95_PLOT_NEAREST`. After plot end, `w95_plot_pick` returns the point and its series label within twelve logical pixels. The label is valid until the next plot begins. Turn input, title or legend off with the corresponding `W95_PLOT_NO_*` flags. Use `w95_plot_drag` with `W95_DRAG_POINT`, `W95_DRAG_X`, `W95_DRAG_Y` or `W95_DRAG_RECT`. Supply two writable corners for a rectangle and one point for the other tools. Updated values are available after plot end. The drag helper’s return reports a change from the previous submission. `w95_plot_annotation` and `w95_plot_tag` add plot text and axis labels. Read the selection, visible ranges, mouse data position, logical pixel area and metrics immediately after ending the plot of interest. Each completed plot replaces the context’s current results.
+
+Use `w95_subplots_begin` to reserve a grid. Supply nonnegative spacing, row and column counts and optional weight arrays. Positive weights divide space proportionally. For each cell, call `w95_subplot_cell` and then submit a normal plot. Finish with `w95_subplots_end`. Cells have independent ID scopes. Flags enable draggable dividers, shared primary axes, synchronized crosshairs, and one combined legend. Resizing writes back to supplied weight arrays. NULL weights use equal or internally retained sizes. A shared legend merges items with the same key. Linked auto-fit and margin alignment collect the needs of all cells and settle on the following frame.
+
+### Rendering, memory and custom items
+
+The context allocates a reusable item queue, aligned payload buffer and statistical scratch space. Each distinct ID can also consume retained GUI state. Draw vertices and indices share the GUI buffers, scissor rectangles, font texture and batch ordering. Allocate stable IDs for streaming channels and change the source or offset each frame.
+
+For ascending finite X values, set `W95_DATA_SORTED` to allow binary searches during drawing. Leave it off for unordered or discontinuously ordered X. Set `W95_DATA_LOD` on dense line series to retain first, last, minimum and maximum samples per logical pixel column, in source order. Peaks and gaps survive decimation. This reduces generated geometry. Reading the visible samples still takes time proportional to their count. Auto-fit and statistics can require full passes. Use a manual viewport on both axes for a zoomed million-point trace when the application already knows its limits. A per-sample style callback disables line decimation.
+
+`w95_plot_metrics` gives item-processing and visible-sample counters and plot vertex, index and draw-command deltas. A fit visit and a drawing visit can both count a sample. The gallery reports plot construction time and the CPU time spent submitting the whole frame to the renderer. Measure GPU completion separately when profiling a backend. GUI allocator bytes are available from `w95_memory_used`. The Performance tab also accounts for its sample buffer.
+
+`w95_plot_style(ctx)` controls frame padding, background, axis/grid ink, marker size, line thickness, optional stroke antialiasing, tick length, selection color, legend corner, categorical palette and scalar colormap. Use a built-in categorical, sequential or diverging ramp, or borrow an array of RGBA colors through `s_w95_colormap`. Set `discrete` for steps between stops. Retain the color array while the style references it. Sample with `w95_plot_color`, select series ink with `w95_plot_palette`, and display a labeled scale with `w95_color_scale`. To scope changes, copy the style and restore it after ending the plot.
+
+A custom item has one callback. The engine selects the series’ axes before invoking it. Report finite extents on a fit pass. On a draw pass the data area is already clipped, and the shared primitives transform coordinates and batch their geometry. This example registers a horizontal interval with a marker at its endpoint.
+
+```c
+typedef struct { s_w95_point start, end; } s_interval;
+
+static void draw_interval(s_w95 *ctx, const s_w95_series *series, const void *payload, bool fit){
+    const s_interval *span = payload;
+
+    if(fit){
+        w95_plot_fit_point(ctx, span->start);
+        w95_plot_fit_point(ctx, span->end);
+        return;
+    }
+
+    w95_plot_segment(ctx, span->start, span->end, series->color, series->thickness, series->pattern);
+    w95_plot_marker(ctx, span->end, series->color, series->marker_size, W95_MARKER_DIAMOND);
+    w95_plot_nearest(ctx, span->end);
+}
+
+static void submit_interval(s_w95 *ctx){
+    s_interval span = {{0.2, 0.7}, {0.8, 0.7}};
+    w95_plot_register(ctx, (s_w95_series){.label = "Exposure"}, draw_interval, &span, sizeof(span));
+}
+```
+
+Call `submit_interval` inside a successful plot begin. Use `w95_plot_fit_value` for single-axis contributions, `w95_plot_triangle` and `w95_plot_rectangle` for fills, or `w95_plot_pixels` and `w95_plot_coords` to mix custom GUI drawing with plot geometry. These pixels are logical GUI pixels. The platform adapter applies framebuffer scaling. `w95_plot_scratch(ctx, bytes)` provides aligned temporary storage shared by callbacks. Check for NULL on allocation failure and consume it before requesting another scratch block. The gallery’s polar graticule is a working custom item. [Gallery implementation](demo_gallery.h)
+
 ## Implementing a widget
 
 A color swatch can reuse the same capture, keyboard navigation, disabled state and clipping as a standard button. This helper reserves one slot, activates on a click or focused Enter/Space, and uses the context palette for its focus and border treatment.
