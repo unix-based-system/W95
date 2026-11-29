@@ -7,7 +7,7 @@
 typedef struct {
     char text[32], clipboard[64], notes[24];
     int choice, list_row, frame, cells, first, tab;
-    bool checked, close_tab;
+    bool checked, close_tab, masked;
     s_w95_column columns[3];
     s_w95_table_state table;
 } s_widget_test;
@@ -51,7 +51,11 @@ static void widget_frame(s_w95 *ctx, s_widget_test *t, s_w95_input input){
     input.time = ++t->frame / 60.0;
     w95_begin_frame(ctx, 640, 480, &input);
     w95_next_rect(ctx, (s_w95_rect){10, 10, 200, 26});
-    w95_edit(ctx, "name", t->text, sizeof(t->text), false);
+    if(t->masked){
+        w95_password(ctx, "name", t->text, sizeof(t->text));
+    }else{
+        w95_edit(ctx, "name", t->text, sizeof(t->text), false);
+    }
     w95_next_rect(ctx, (s_w95_rect){10, 40, 200, 26});
     w95_checkbox(ctx, "enabled", &t->checked);
     w95_next_rect(ctx, (s_w95_rect){10, 74, 200, 26});
@@ -86,7 +90,30 @@ static void widget_click(s_w95 *ctx, s_widget_test *t, int x, int y){
 
 /*========================================================================*/
 
+static void test_password_render(void){
+    s_w95 *a = w95_create(NULL);
+    s_w95 *b = w95_create(NULL);
+    char first[] = "aéW";
+    char second[] = "iii";
+    assert(a && b);
+    w95_begin_frame(a, 220, 60, NULL);
+    w95_password(a, "secret", first, sizeof(first));
+    w95_end_frame(a);
+    w95_begin_frame(b, 220, 60, NULL);
+    w95_password(b, "secret", second, sizeof(second));
+    w95_end_frame(b);
+    s_w95_draw_data x = w95_draw_data(a);
+    s_w95_draw_data y = w95_draw_data(b);
+    assert(x.vertex_count && x.vertex_count == y.vertex_count);
+    assert(!memcmp(x.vertices, y.vertices, x.vertex_count * sizeof(*x.vertices)));
+    w95_destroy(a);
+    w95_destroy(b);
+}
+
+/*========================================================================*/
+
 void test_widgets(void){
+    test_password_render();
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
 
@@ -106,6 +133,15 @@ void test_widgets(void){
     assert(!strcmp(t.text, "Hello, "));
     widget_frame(ctx, &t, (s_w95_input){.ctrl = true, .key = {[W95_KEY_V] = true}});
     assert(!strcmp(t.text, "Hello, αbç"));
+
+    t.masked = true;
+    widget_frame(ctx, &t, (s_w95_input){.ctrl = true, .key = {[W95_KEY_A] = true}});
+    widget_frame(ctx, &t, (s_w95_input){.ctrl = true, .key = {[W95_KEY_C] = true}});
+    widget_frame(ctx, &t, (s_w95_input){.ctrl = true, .key = {[W95_KEY_X] = true}});
+    assert(!strcmp(t.text, "Hello, αbç") && !strcmp(t.clipboard, "αbç"));
+    widget_frame(ctx, &t, (s_w95_input){.ctrl = true, .key = {[W95_KEY_V] = true}});
+    assert(!strcmp(t.text, "αbç"));
+    t.masked = false;
 
     widget_click(ctx, &t, 18, 53);
     assert(t.checked);

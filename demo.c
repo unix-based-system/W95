@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum { ICON_COMPUTER, ICON_DRIVE, ICON_FOLDER, ICON_DISPLAY, ICON_PAGE, ICON_NETWORK, ICON_CHART, ICON_COUNT };
-enum { CMD_COMPUTER = 1, CMD_DRIVE, CMD_DISPLAY, CMD_DETAILS, CMD_ABOUT, CMD_EXIT, CMD_TEAL, CMD_GREY, CMD_GRID, CMD_GALLERY };
+enum { CMD_COMPUTER = 1, CMD_DRIVE, CMD_DISPLAY, CMD_DETAILS, CMD_ABOUT, CMD_EXIT, CMD_TEAL, CMD_GREY, CMD_GRID, CMD_GALLERY, CMD_CASCADE, CMD_TILE_H, CMD_TILE_V, CMD_RESTORE };
 enum { FILE_COUNT = 4096 };
 #define COMPUTER_TITLE "My Computer"
 #define DRIVE_TITLE "Local Disk (C:)"
@@ -41,7 +41,7 @@ typedef struct {
     s_demo_gallery gallery;
     bool computer, drive, display, about;
     int tab, icon, scale;
-    char message[320], status[128];
+    char message[320], status[128], password[48];
     double fps, gui_ms, render_ms;
     s_w95_draw_data last;
 } s_demo;
@@ -238,6 +238,18 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
             app->gallery.open = true;
             w95_window_raise(ctx, GALLERY_TITLE);
             break;
+        case CMD_CASCADE:
+            w95_window_arrange(ctx, W95_CASCADE);
+            break;
+        case CMD_TILE_H:
+            w95_window_arrange(ctx, W95_TILE_HORIZONTAL);
+            break;
+        case CMD_TILE_V:
+            w95_window_arrange(ctx, W95_TILE_VERTICAL);
+            break;
+        case CMD_RESTORE:
+            w95_window_arrange(ctx, W95_RESTORE_ALL);
+            break;
         case CMD_DETAILS:
             app->applied.details = !app->applied.details;
             app->staged.details = app->applied.details;
@@ -280,12 +292,14 @@ static void demo_chrome(s_w95 *ctx, s_demo *app, int w){
     };
     static const s_w95_menu windows[] = {
         {"&My Computer", "Alt+W, M", CMD_COMPUTER, 0, NULL, 0}, {"&Local Disk (C:)", "Alt+W, L", CMD_DRIVE, 0, NULL, 0},
-        {"&Display Properties", "Alt+W, D", CMD_DISPLAY, 0, NULL, 0}, {"&Plot Gallery", "Alt+W, P", CMD_GALLERY, 0, NULL, 0}
+        {"&Display Properties", "Alt+W, D", CMD_DISPLAY, 0, NULL, 0}, {"&Plot Gallery", "Alt+W, P", CMD_GALLERY, 0, NULL, 0},
+        {.flags = W95_MENU_SEPARATOR}, {.label = "&Cascade", .command = CMD_CASCADE}, {.label = "Tile &horizontally", .command = CMD_TILE_H},
+        {.label = "Tile &vertically", .command = CMD_TILE_V}, {.label = "&Restore all", .command = CMD_RESTORE}
     };
     static const s_w95_menu help[] = {{"&About Desktop Explorer...", "Alt+H, A", CMD_ABOUT, 0, NULL, 0}};
     s_w95_menu bar[] = {
         {"&File", NULL, 0, 0, file_menu, 4}, {"&View", NULL, 0, 0, view, 3},
-        {"&Window", NULL, 0, 0, windows, 4}, {"&Help", NULL, 0, 0, help, 1}
+        {"&Window", NULL, 0, 0, windows, (int)(sizeof(windows) / sizeof(windows[0]))}, {"&Help", NULL, 0, 0, help, 1}
     };
     s_w95_style *s = w95_style(ctx);
     s_w95_rect strip = {0, 22, w, 34};
@@ -614,6 +628,8 @@ static void demo_properties(s_w95 *ctx, s_demo *app, int w){
                 w95_group_end(ctx);
             }
 
+            w95_label(ctx, "Masked input sample");
+            w95_password(ctx, "##password", app->password, sizeof(app->password));
             w95_label(ctx, "Pattern spacing (1 to 32 pixels)");
 
             if(w95_input_int(ctx, "##spacing", &settings->spacing)){

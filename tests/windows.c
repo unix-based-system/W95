@@ -182,6 +182,38 @@ static void test_custom_popup(s_w95 *ctx){
 
 /*========================================================================*/
 
+static void test_window_placement(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_test_desktop desk = {.left = true, .right = true};
+    s_w95_window_placement left, right;
+    const s_w95_window_placement saved = {{35, 55, 170, 150}, false, false};
+
+    assert(ctx && !w95_window_get_placement(ctx, "Left", &left));
+    assert(w95_window_set_placement(ctx, "Left", saved));
+    test_frame(ctx, &desk, (s_w95_input){0});
+    assert(w95_window_get_placement(ctx, "Left", &left));
+    assert(left.bounds.x == saved.bounds.x && left.bounds.h == saved.bounds.h);
+    w95_window_arrange(ctx, W95_TILE_HORIZONTAL);
+    assert(w95_window_get_placement(ctx, "Right", &right));
+    assert(w95_window_get_placement(ctx, "Left", &left));
+    assert(left.bounds.y == 38 && left.bounds.h == 156 && right.bounds.y == 194);
+    w95_window_arrange(ctx, W95_TILE_VERTICAL);
+    assert(w95_window_get_placement(ctx, "Right", &right));
+    assert(right.bounds.x == 250 && right.bounds.w == 250);
+    assert(w95_window_is_active(ctx, "Right"));
+    w95_window_arrange(ctx, W95_MAXIMIZE_ACTIVE);
+    assert(w95_window_get_placement(ctx, "Right", &right) && right.maximized);
+    right.minimized = true;
+    assert(w95_window_set_placement(ctx, "Right", right));
+    w95_window_arrange(ctx, W95_CASCADE);
+    assert(w95_window_get_placement(ctx, "Right", &right) && right.minimized && right.maximized);
+    w95_window_arrange(ctx, W95_RESTORE_ALL);
+    assert(w95_window_get_placement(ctx, "Right", &right) && !right.minimized && !right.maximized);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 void test_windows(void){
     s_w95 *ctx = w95_create(NULL);
     s_test_desktop desk = {.left = true, .right = true};
@@ -231,4 +263,5 @@ void test_windows(void){
     test_late_raise(ctx);
     test_custom_popup(ctx);
     w95_destroy(ctx);
+    test_window_placement();
 }

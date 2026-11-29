@@ -165,6 +165,13 @@ typedef struct s_w95_menu {
     int count;
 } s_w95_menu;
 
+typedef struct {
+    s_w95_rect bounds;
+    bool minimized, maximized;
+} s_w95_window_placement;
+
+typedef enum { W95_CASCADE, W95_TILE_HORIZONTAL, W95_TILE_VERTICAL, W95_RESTORE_ALL, W95_MAXIMIZE_ACTIVE } e_w95_arrangement;
+
 //<----- set the workspace before submitting its child windows each frame.
 void w95_workspace(s_w95 *ctx, s_w95_rect rect);
 //<----- initial bounds are in desktop coordinates. call end only when begin returns true.
@@ -176,6 +183,10 @@ void w95_window_limits(s_w95 *ctx, const char *title, int min_w, int min_h, int 
 void w95_window_content_size(s_w95 *ctx, int w, int h);
 //<----- restore a minimized window and bring it to the foreground.
 void w95_window_raise(s_w95 *ctx, const char *title);
+bool w95_window_get_placement(s_w95 *ctx, const char *title, s_w95_window_placement *placement);
+bool w95_window_set_placement(s_w95 *ctx, const char *title, s_w95_window_placement placement);
+bool w95_window_is_active(const s_w95 *ctx, const char *title);
+void w95_window_arrange(s_w95 *ctx, e_w95_arrangement arrangement);
 //<----- content and page are in the same units as offset. returns true on change.
 bool w95_scrollbar(s_w95 *ctx, const char *label, s_w95_rect rect, bool vertical, int *offset, int content, int page);
 //<----- custom popups use a stable widget id. open on activation, then submit begin each frame.
@@ -217,6 +228,7 @@ void w95_status(s_w95 *ctx, const char *text);
 void w95_tooltip(s_w95 *ctx, const char *text);
 bool w95_slider(s_w95 *ctx, const char *label, float *value, float minimum, float maximum);
 bool w95_edit(s_w95 *ctx, const char *label, char *buffer, size_t capacity, bool multiline);
+bool w95_password(s_w95 *ctx, const char *label, char *buffer, size_t capacity);
 bool w95_input_int(s_w95 *ctx, const char *label, int *value);
 bool w95_input_float(s_w95 *ctx, const char *label, float *value);
 bool w95_listbox(s_w95 *ctx, const char *label, const char *const *items, int count, int *selected);
@@ -537,7 +549,7 @@ typedef struct {
     unsigned flags;
     int min_w, min_h, max_w, max_h;
     int content_w, content_h, scroll_x, scroll_y;
-    bool initialized, minimized, maximized, title_active;
+    bool initialized, has_placement, minimized, maximized, title_active;
 } s_w95_window_state;
 
 typedef struct {
@@ -2456,6 +2468,118 @@ void w95_window_raise(s_w95 *ctx, const char *title){
 
 /*========================================================================*/
 
+bool w95_window_get_placement(s_w95 *ctx, const char *title, s_w95_window_placement *placement){
+    if(!title || !placement){
+        return false;
+    }
+
+    int slot = w95_window_slot(ctx, w95_window_id(title), false);
+
+    if(slot < 0){
+        return false;
+    }
+
+    const s_w95_window_state *win = &ctx->wm.windows[slot];
+
+    if(!win->initialized && !win->has_placement){
+        return false;
+    }
+
+    *placement = (s_w95_window_placement){win->bounds, win->minimized, win->maximized};
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_window_set_placement(s_w95 *ctx, const char *title, s_w95_window_placement placement){
+    if(!title || placement.bounds.w < 1 || placement.bounds.h < 1){
+        return false;
+    }
+
+    int slot = w95_window_slot(ctx, w95_window_id(title), true);
+
+    if(slot < 0){
+        return false;
+    }
+
+    s_w95_window_state *win = &ctx->wm.windows[slot];
+    win->bounds = placement.bounds;
+    win->minimized = placement.minimized;
+    win->maximized = placement.maximized;
+    win->has_placement = true;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_window_is_active(const s_w95 *ctx, const char *title){
+    return title && ctx->wm.front == w95_window_id(title);
+}
+
+/*========================================================================*/
+
+void w95_window_arrange(s_w95 *ctx, e_w95_arrangement arrangement){
+    s_w95_wm *wm = &ctx->wm;
+    s_w95_rect area = wm->workspace;
+    int slots[W95_MAX_WINDOWS], count = 0;
+
+    if(wm->modal || !area.w || !area.h){
+        return;
+    }
+
+    for(int rank = 0; rank < wm->count; ++rank){
+        int slot = wm->order[rank];
+        s_w95_window_state *win = &wm->windows[slot];
+
+        if(!win->initialized || !win->seen || win->seen + 1 < wm->frame || (win->flags & W95_WINDOW_MODAL)){
+            continue;
+        }
+
+        if(arrangement == W95_RESTORE_ALL){
+            win->minimized = win->maximized = false;
+        }else if(arrangement == W95_MAXIMIZE_ACTIVE){
+            if(win->id == wm->front && (win->flags & W95_WINDOW_MAXIMIZE)){
+                win->minimized = false;
+                win->maximized = true;
+            }
+        }else if(!win->minimized && (win->flags & W95_WINDOW_MOVE) && (win->flags & W95_WINDOW_RESIZE)){
+            slots[count++] = slot;
+        }
+    }
+
+    for(int i = 0; i < count; ++i){
+        s_w95_window_state *win = &wm->windows[slots[i]];
+        s_w95_rect bounds = area;
+
+        if(arrangement == W95_CASCADE){
+            int layers = w95_max(1, w95_min(8, w95_min(w95_min(area.w, area.h) / 64, count)));
+            int step = ctx->style.title_h + 4;
+            int offset = (i % layers) * step;
+            bounds.x += offset;
+            bounds.y += offset;
+            bounds.w -= (layers - 1) * step;
+            bounds.h -= (layers - 1) * step;
+        }else if(arrangement == W95_TILE_HORIZONTAL){
+            int start = (int)((int64_t)area.h * i / count);
+            bounds.y += start;
+            bounds.h = (int)((int64_t)area.h * (i + 1) / count) - start;
+        }else if(arrangement == W95_TILE_VERTICAL){
+            int start = (int)((int64_t)area.w * i / count);
+            bounds.x += start;
+            bounds.w = (int)((int64_t)area.w * (i + 1) / count) - start;
+        }else{
+            continue;
+        }
+
+        win->maximized = false;
+        win->bounds = bounds;
+    }
+}
+
+/*========================================================================*/
+
 void w95_window_content_size(s_w95 *ctx, int width, int height){
     ctx->wm.content_w = w95_max(ctx->wm.content_w, width);
     ctx->wm.content_h = w95_max(ctx->wm.content_h, height);
@@ -2790,7 +2914,10 @@ bool w95_begin_window(s_w95 *ctx, const char *title, s_w95_rect initial, bool *o
     bool appearing = !win->initialized || win->seen + 1 != wm->frame;
 
     if(!win->initialized){
-        win->bounds = initial;
+        if(!win->has_placement){
+            win->bounds = initial;
+        }
+
         win->initialized = true;
 
         if(!win->min_w){
@@ -4575,7 +4702,7 @@ static void w95_edit_move(s_w95 *ctx, const char *buf, size_t n, s_w95_edit_view
 
 /*========================================================================*/
 
-static bool w95_edit_keys(s_w95 *ctx, char *buf, size_t capacity, size_t *len, s_w95_edit_view *v, bool multiline){
+static bool w95_edit_keys(s_w95 *ctx, char *buf, size_t capacity, size_t *len, s_w95_edit_view *v, bool multiline, bool masked){
     const bool *key = ctx->input.key;
     w95_edit_move(ctx, buf, *len, v);
 
@@ -4583,7 +4710,7 @@ static bool w95_edit_keys(s_w95 *ctx, char *buf, size_t capacity, size_t *len, s
         if(key[W95_KEY_A]){
             v->anchor = 0;
             v->caret = *len;
-        }else if((key[W95_KEY_C] || key[W95_KEY_X]) && ctx->platform.set_clipboard && v->anchor != v->caret){
+        }else if(!masked && (key[W95_KEY_C] || key[W95_KEY_X]) && ctx->platform.set_clipboard && v->anchor != v->caret){
             size_t lo = v->caret < v->anchor ? v->caret : v->anchor;
             size_t hi = v->caret > v->anchor ? v->caret : v->anchor;
             char save = buf[hi];
@@ -4676,7 +4803,66 @@ static void w95_edit_draw(s_w95 *ctx, s_w95_rect r, const char *buf, size_t n, s
 
 /*========================================================================*/
 
-static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, char *buf, size_t capacity, bool multiline, bool *focused){
+static int w95_password_width(const char *buf, size_t bytes, int advance){
+    int64_t width = 0;
+
+    for(size_t i = 0; i < bytes; i = w95_widget_next(buf, bytes, i)){
+        width += advance;
+    }
+
+    return w95_coord(width);
+}
+
+/*========================================================================*/
+
+static size_t w95_password_pick(const char *buf, size_t bytes, int advance, int x){
+    size_t pos = 0;
+
+    while(pos < bytes && x >= (advance + 1) / 2){
+        pos = w95_widget_next(buf, bytes, pos);
+        x -= advance;
+    }
+
+    return pos;
+}
+
+/*========================================================================*/
+
+static void w95_password_draw(s_w95 *ctx, s_w95_rect r, const char *buf, size_t bytes, const s_w95_edit_view *v, s_w95_action a, int advance){
+    if(!w95_push_clip(ctx, r)){
+        return;
+    }
+
+    int x = r.x - v->x_scroll;
+    int y = r.y + (r.h - W95_FONT_LINE) / 2;
+    size_t lo = v->caret < v->anchor ? v->caret : v->anchor;
+    size_t hi = v->caret > v->anchor ? v->caret : v->anchor;
+
+    for(size_t i = 0; i < bytes && x < r.x + r.w; i = w95_widget_next(buf, bytes, i)){
+        bool selected = a.focused && i >= lo && i < hi;
+
+        if(x + advance > r.x){
+            if(selected){
+                w95_fill(ctx, (s_w95_rect){x, y, advance, W95_FONT_LINE}, ctx->style.selection);
+            }
+
+            w95_text(ctx, x, y, "*", selected ? ctx->style.selection_text : a.disabled ? ctx->style.disabled : ctx->style.text);
+        }
+
+        x += advance;
+    }
+
+    if(a.focused && !a.disabled){
+        x = r.x - v->x_scroll + w95_password_width(buf, v->caret, advance);
+        w95_fill(ctx, (s_w95_rect){x, y, 1, W95_FONT_LINE}, ctx->style.text);
+    }
+
+    w95_pop_clip(ctx);
+}
+
+/*========================================================================*/
+
+static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, char *buf, size_t capacity, bool multiline, bool masked, bool *focused){
     s_w95_edit_view *v = w95_state(ctx, id, sizeof(*v));
     if(!v || !buf || !capacity){
         return false;
@@ -4720,6 +4906,7 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, char *buf, size_t capacity,
     }
 
     size_t previous = v->caret;
+    int advance = masked ? w95_max(1, w95_text_width(ctx, "*")) : 0;
     if(a.hovered){
         w95_set_cursor(ctx, W95_CURSOR_TEXT);
     }
@@ -4727,7 +4914,8 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, char *buf, size_t capacity,
     if(a.pressed || a.held){
         int row = multiline ? w95_clamp(v->first_line + (ctx->input.my - r.y) / line_h, 0, lines - 1) : 0;
         size_t start = w95_edit_find_line(buf, n, row);
-        size_t pos = w95_edit_pick_x(ctx, buf, n, start, ctx->input.mx - r.x + v->x_scroll);
+        int x = ctx->input.mx - r.x + v->x_scroll;
+        size_t pos = masked ? w95_password_pick(buf, n, advance, x) : w95_edit_pick_x(ctx, buf, n, start, x);
 
         if(a.pressed && ctx->double_click){
             size_t left = pos, right = pos;
@@ -4751,18 +4939,23 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, char *buf, size_t capacity,
         }
     }
 
-    bool changed = a.focused && !a.disabled && w95_edit_keys(ctx, buf, capacity, &n, v, multiline);
+    bool changed = a.focused && !a.disabled && w95_edit_keys(ctx, buf, capacity, &n, v, multiline, masked);
 
     if(a.focused && (a.pressed || changed || previous != v->caret)){
         size_t start = w95_edit_line_start(buf, v->caret);
-        int x = w95_text_width_n(ctx, buf + start, v->caret - start);
+        int x = masked ? w95_password_width(buf, v->caret, advance) : w95_text_width_n(ctx, buf + start, v->caret - start);
         v->x_scroll = w95_clamp(v->x_scroll, w95_max(0, x - r.w + 2), x);
         int row = multiline ? w95_edit_count_lines(buf, start) - 1 : 0;
         lines = multiline ? w95_edit_count_lines(buf, n) : 1;
         w95_widget_reveal(&v->first_line, row, page, lines);
     }
 
-    w95_edit_draw(ctx, r, buf, n, v, a, multiline);
+    if(masked){
+        w95_password_draw(ctx, r, buf, n, v, a, advance);
+    }else{
+        w95_edit_draw(ctx, r, buf, n, v, a, multiline);
+    }
+
     return changed;
 }
 
@@ -4771,7 +4964,15 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, char *buf, size_t capacity,
 bool w95_edit(s_w95 *ctx, const char *label, char *buffer, size_t capacity, bool multiline){
     bool focused = false;
 
-    return w95_widget_edit(ctx, w95_id(ctx, label), buffer, capacity, multiline, &focused);
+    return w95_widget_edit(ctx, w95_id(ctx, label), buffer, capacity, multiline, false, &focused);
+}
+
+/*========================================================================*/
+
+bool w95_password(s_w95 *ctx, const char *label, char *buffer, size_t capacity){
+    bool focused = false;
+
+    return w95_widget_edit(ctx, w95_id(ctx, label), buffer, capacity, false, true, &focused);
 }
 
 typedef struct {
@@ -4797,7 +4998,7 @@ static bool w95_widget_number(s_w95 *ctx, const char *label, int *integer, float
         }
     }
 
-    bool changed = w95_widget_edit(ctx, id, v->text, sizeof(v->text), false, &v->editing);
+    bool changed = w95_widget_edit(ctx, id, v->text, sizeof(v->text), false, false, &v->editing);
     if(!changed){
         return false;
     }
