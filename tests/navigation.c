@@ -1,12 +1,17 @@
 #include "../w95.h"
 #include <assert.h>
 
-typedef struct {
+typedef struct{
     s_w95_tree_node nodes[7];
-    int selected, size;
-    s_w95_rect first, second;
+    int selected;
+    int size;
+    s_w95_rect first;
+    s_w95_rect second;
     double time;
-    bool horizontal_bar, disabled, tree_changed, split_changed;
+    bool horizontal_bar;
+    bool disabled;
+    bool tree_changed;
+    bool split_changed;
 } s_navigation_test;
 
 /*========================================================================*/

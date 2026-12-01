@@ -1,6 +1,8 @@
-typedef struct {
+typedef struct{
     s_w95_tree_node nodes[9];
-    int selected, width, height;
+    int selected;
+    int width;
+    int height;
     bool stacked;
 } s_demo_widget_tree;
 

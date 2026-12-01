@@ -8,47 +8,116 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { ICON_COMPUTER, ICON_DRIVE, ICON_FOLDER, ICON_DISPLAY, ICON_PAGE, ICON_NETWORK, ICON_CHART, ICON_COUNT };
-enum { CMD_COMPUTER = 1, CMD_DRIVE, CMD_DISPLAY, CMD_DETAILS, CMD_ABOUT, CMD_EXIT, CMD_TEAL, CMD_GREY, CMD_GRID, CMD_GALLERY, CMD_WIDGETS, CMD_CASCADE, CMD_TILE_H, CMD_TILE_V, CMD_RESTORE };
-enum { FILE_COUNT = 4096 };
+enum{
+    ICON_COMPUTER,
+    ICON_DRIVE,
+    ICON_FOLDER,
+    ICON_DISPLAY,
+    ICON_PAGE,
+    ICON_NETWORK,
+    ICON_CHART,
+    ICON_COUNT
+};
+
+enum{
+    CMD_COMPUTER = 1,
+    CMD_DRIVE,
+    CMD_DISPLAY,
+    CMD_DETAILS,
+    CMD_ABOUT,
+    CMD_EXIT,
+    CMD_TEAL,
+    CMD_GREY,
+    CMD_MARINE,
+    CMD_GRID,
+    CMD_GALLERY,
+    CMD_WIDGETS,
+    CMD_CASCADE,
+    CMD_TILE_H,
+    CMD_TILE_V,
+    CMD_RESTORE
+};
+
+enum{
+    FILE_COUNT = 4096
+};
 #define COMPUTER_TITLE "My Computer"
 #define DRIVE_TITLE "Local Disk (C:)"
 #define DISPLAY_TITLE "Display Properties"
 #define GALLERY_TITLE "Plot Gallery"
 
-typedef struct {
+typedef struct{
     char name[32];
-    int kind, kb;
+    int kind;
+    int kb;
     bool archived;
 } s_demo_file;
 
-typedef struct {
-    bool details, grid, preview, extra_tab, stripes, window_shadows;
-    int pattern, color, archive, spacing;
+typedef struct{
+    bool details;
+    bool grid;
+    bool preview;
+    bool extra_tab;
+    bool stripes;
+    bool window_shadows;
+    int pattern;
+    int color;
+    int archive;
+    int spacing;
     s_w95_color custom_color;
-    float intensity, zoom;
-    char machine[48], note[256];
+    float intensity;
+    float zoom;
+    char machine[48];
+    char note[256];
 } s_demo_settings;
+
+/*========================================================================*/
+
+//<----- start each demo window inside the workspace, including on small logical desktops.
+static s_w95_rect demo_window_initial(s_w95_rect area, s_w95_rect bounds){
+    bounds.w = (int)fmax(0, fmin(bounds.w, area.w));
+    bounds.h = (int)fmax(0, fmin(bounds.h, area.h));
+    bounds.x = (int)fmax(area.x, fmin(bounds.x, area.x + area.w - bounds.w));
+    bounds.y = (int)fmax(area.y, fmin(bounds.y, area.y + area.h - bounds.h));
+
+    return bounds;
+}
 
 #include "demo_gallery.h"
 #include "demo_widgets.h"
 
-typedef struct {
+typedef struct{
     GLFWwindow *window;
-    s_w95_texture icons, patterns;
+    s_w95_texture icons;
+    s_w95_texture patterns;
     s_demo_file files[FILE_COUNT];
-    int file_rows[FILE_COUNT], file_count;
+    int file_rows[FILE_COUNT];
+    int file_count;
+    uint8_t icon_selection[(FILE_COUNT + 7) / 8];
+    int drive_view;
+    int selected_icons;
     s_w95_tree_node folders[4];
-    int folder, folder_width;
+    int folder;
+    int folder_width;
     s_w95_column columns[4];
     s_w95_table_state table;
-    s_demo_settings applied, staged;
+    s_demo_settings applied;
+    s_demo_settings staged;
     s_demo_gallery gallery;
     s_demo_widgets widgets;
-    bool computer, drive, display, about;
-    int tab, icon, scale;
-    char message[320], status[128], password[48];
-    double fps, gui_ms, render_ms;
+    bool computer;
+    bool drive;
+    bool display;
+    bool about;
+    int tab;
+    int icon;
+    int scale;
+    char message[320];
+    char status[128];
+    char password[48];
+    double fps;
+    double gui_ms;
+    double render_ms;
     s_w95_draw_data last;
 } s_demo;
 
@@ -56,7 +125,13 @@ static const char *const demo_kinds[] = {"File folder", "Text document", "Bitmap
 static const char *const demo_patterns[] = {"(None)", "Brick", "Crosshatch", "Dots", "Grid", "Tiles", "Weave", "Wide stripes", "Diagonal", "Fine mesh"};
 static const char *const demo_colors[] = {"Windows Standard", "Storm Grey", "Marine Blue", "Spruce", "Plum", "Custom"};
 static const s_w95_color demo_swatches[] = {0x008080ffu, 0x808080ffu, 0x365880ffu, 0x36715bffu, 0x785978ffu};
-enum { DEMO_CUSTOM_COLOR = sizeof(demo_swatches) / sizeof(demo_swatches[0]) };
+
+enum{
+    DEMO_TEAL,
+    DEMO_GREY,
+    DEMO_MARINE_BLUE,
+    DEMO_CUSTOM_COLOR = sizeof(demo_swatches) / sizeof(demo_swatches[0])
+};
 
 /*========================================================================*/
 
@@ -233,6 +308,8 @@ static void demo_sort(s_demo *app){
 static void demo_filter_folder(s_demo *app){
     static const int folder_for_kind[] = {0, 1, 3, 2};
     app->file_count = 0;
+    memset(app->icon_selection, 0, sizeof(app->icon_selection));
+    app->selected_icons = 0;
     app->table.selected_row = app->table.selected_column = -1;
 
     for(int i = 0; i < FILE_COUNT; ++i){
@@ -296,7 +373,8 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
             break;
         case CMD_TEAL:
         case CMD_GREY:
-            app->applied.color = cmd == CMD_GREY;
+        case CMD_MARINE:
+            app->applied.color = cmd - CMD_TEAL;
             app->staged.color = app->applied.color;
             break;
         case CMD_ABOUT:
@@ -319,11 +397,12 @@ static void demo_chrome(s_w95 *ctx, s_demo *app, int w){
         {NULL, NULL, 0, W95_MENU_SEPARATOR, NULL, 0}, {"E&xit", "Alt+F, X", CMD_EXIT, 0, NULL, 0}
     };
     s_w95_menu colors[] = {
-        {"&Teal", "Alt+V, C, T", CMD_TEAL, app->applied.color == 0 ? W95_MENU_CHECKED : 0, NULL, 0},
-        {"&Grey", "Alt+V, C, G", CMD_GREY, app->applied.color == 1 ? W95_MENU_CHECKED : 0, NULL, 0}
+        {"&Teal", "Alt+V, C, T", CMD_TEAL, app->applied.color == DEMO_TEAL ? W95_MENU_CHECKED : 0, NULL, 0},
+        {"&Grey", "Alt+V, C, G", CMD_GREY, app->applied.color == DEMO_GREY ? W95_MENU_CHECKED : 0, NULL, 0},
+        {"&Marine Blue", "Alt+V, C, M", CMD_MARINE, app->applied.color == DEMO_MARINE_BLUE ? W95_MENU_CHECKED : 0, NULL, 0}
     };
     s_w95_menu view[] = {
-        {"Desktop &color", NULL, 0, 0, colors, 2}, {"&Grid lines", "Alt+V, G", CMD_GRID, app->applied.grid ? W95_MENU_CHECKED : 0, NULL, 0},
+        {"Desktop &color", NULL, 0, 0, colors, (int)(sizeof(colors) / sizeof(colors[0]))}, {"&Grid lines", "Alt+V, G", CMD_GRID, app->applied.grid ? W95_MENU_CHECKED : 0, NULL, 0},
         {"&Diagnostics", "Alt+V, D", CMD_DETAILS, app->applied.details ? W95_MENU_CHECKED : 0, NULL, 0}
     };
     static const s_w95_menu windows[] = {
@@ -339,47 +418,42 @@ static void demo_chrome(s_w95 *ctx, s_demo *app, int w){
         {"&Window", NULL, 0, 0, windows, (int)(sizeof(windows) / sizeof(windows[0]))}, {"&Help", NULL, 0, 0, help, 1}
     };
     s_w95_style *s = w95_style(ctx);
-    s_w95_rect strip = {0, 22, w, 34};
-    w95_fill(ctx, strip, s->face);
-    w95_fill(ctx, (s_w95_rect){0, 22, w, 1}, s->highlight);
-    w95_fill(ctx, (s_w95_rect){0, 55, w, 1}, s->shadow);
     w95_fill(ctx, (s_w95_rect){0, 0, w, 22}, s->face);
     int action = w95_menu_bar(ctx, (s_w95_rect){2, 0, w - 4, 22}, bar, 4);
     demo_command(app, ctx, action);
 
-    if(w95_begin_container(ctx, "toolbar", strip, 4)){
-        static const char *const labels[] = {"My Computer", "Local Disk", "Properties", "Plot Gallery", "Widget Gallery"};
-        static const int icons[] = {ICON_COMPUTER, ICON_DRIVE, ICON_DISPLAY, ICON_CHART, ICON_PAGE};
-        static const char *const hints[] = {"Open My Computer", "Browse drive C:", "Change display properties", "Open the plot gallery", "Try widgets and change their properties"};
-        w95_horizontal(ctx, true);
-
-        static const int commands[] = {CMD_COMPUTER, CMD_DRIVE, CMD_DISPLAY, CMD_GALLERY, CMD_WIDGETS};
-
-        for(size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i){
-            if(w95_image_button(ctx, labels[i], demo_icon(app, icons[i], 16))){
-                demo_command(app, ctx, commands[i]);
-            }
-
-            w95_tooltip(ctx, hints[i]);
-        }
-
-        w95_end_container(ctx);
-    }
+    const s_w95_tool tools[] = {
+        {.action = {.label = "My Computer", .command = CMD_COMPUTER}, .image = demo_icon(app, ICON_COMPUTER, 16), .tooltip = "Open My Computer"},
+        {.action = {.label = "Local Disk", .command = CMD_DRIVE}, .image = demo_icon(app, ICON_DRIVE, 16), .tooltip = "Browse drive C:"},
+        {.action = {.label = "Properties", .command = CMD_DISPLAY, .children = view, .count = 3}, .image = demo_icon(app, ICON_DISPLAY, 16), .tooltip = "Change display properties"},
+        {.action = {.flags = W95_MENU_SEPARATOR}},
+        {.action = {.label = "Plot Gallery", .command = CMD_GALLERY}, .image = demo_icon(app, ICON_CHART, 16), .tooltip = "Open the plot gallery"},
+        {.action = {.label = "Widget Gallery", .command = CMD_WIDGETS}, .image = demo_icon(app, ICON_PAGE, 16), .tooltip = "Try widgets and change their properties"},
+        {.action = {.flags = W95_MENU_SEPARATOR}},
+        {.action = {.label = "Diagnostics", .command = CMD_DETAILS, .flags = app->applied.details ? W95_MENU_CHECKED : 0u}}
+    };
+    demo_command(app, ctx, w95_toolbar(ctx, "Desktop toolbar", (s_w95_rect){0, 22, w, 34}, tools, (int)(sizeof(tools) / sizeof(tools[0]))));
 }
 
 /*========================================================================*/
 
-static void demo_computer(s_w95 *ctx, s_demo *app, int w){
-    int width = w < 760 ? 280 : 342;
+static void demo_computer(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
+    int width = workspace.w < 760 ? 280 : 342;
+    s_w95_rect initial = demo_window_initial(workspace, (s_w95_rect){22, 81, width, 239});
 
-    if(!w95_begin_window(ctx, COMPUTER_TITLE, (s_w95_rect){22, 81, width, 239}, &app->computer, W95_WINDOW_DEFAULT)){
+    if(!w95_begin_window(ctx, COMPUTER_TITLE, initial, &app->computer, W95_WINDOW_DEFAULT)){
         return;
     }
 
     s_w95_style *s = w95_style(ctx);
     static const int icons[] = {ICON_DRIVE, ICON_FOLDER, ICON_DISPLAY, ICON_NETWORK, ICON_PAGE, ICON_COMPUTER};
     static const char *const names[] = {"Local Disk (C:)", "Documents", "Control Panel", "Network", "Readme.txt", "System"};
-    enum { ICON_OPEN = 1, ICON_INFO };
+
+    enum{
+        ICON_OPEN = 1,
+        ICON_INFO
+    };
+
     static const s_w95_menu actions[] = {{.label = "&Open", .command = ICON_OPEN}, {.label = "&Properties", .command = ICON_INFO}};
     static const char *const types[] = {"Local disk", "File folder", "Settings folder", "Network folder", "Text document", "System settings"};
     s_w95_rect panel = w95_place(ctx, 0, 163);
@@ -468,17 +542,87 @@ static void demo_cell(s_w95 *ctx, int row, int col, void *user){
 
 /*========================================================================*/
 
-static void demo_drive(s_w95 *ctx, s_demo *app, int w, int h){
-    s_w95_rect initial = {w / 16, h / 2 - 14, 566, h / 2 - 19};
+static s_w95_icon demo_file_icon(int index, void *user){
+    const s_demo *app = user;
+    const s_demo_file *file = &app->files[app->file_rows[index]];
+
+    return (s_w95_icon){file->name, demo_icon(app, file->kind ? ICON_PAGE : ICON_FOLDER, 32)};
+}
+
+/*========================================================================*/
+
+static void demo_drive_icons(s_w95 *ctx, s_demo *app, int height){
+    int activated;
+
+    if(w95_icon_view(ctx, app->folders[app->folder].label, app->file_count, 96, 60, height, &app->table.selected_row, app->icon_selection, &activated, demo_file_icon, app)){
+        app->selected_icons = 0;
+
+        for(int i = 0; i < app->file_count; ++i){
+            app->selected_icons += (app->icon_selection[i / 8] >> (i % 8)) & 1u;
+        }
+    }
+
+    if(activated >= 0){
+        int file_index = app->file_rows[activated];
+        const s_demo_file *file = &app->files[file_index];
+
+        if(!file->kind){
+            app->folder = file_index + 1;
+            app->folders[0].expanded = true;
+            demo_filter_folder(app);
+        }else{
+            snprintf(app->message, sizeof(app->message), "%s\n\n%s, %d KB", file->name, demo_kinds[file->kind], file->kb);
+            app->about = true;
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void demo_drive(s_w95 *ctx, s_demo *app, s_w95_rect workspace, int h){
+    s_w95_rect initial = demo_window_initial(workspace, (s_w95_rect){workspace.w / 16, h / 2 - 14, 566, h / 2 - 19});
 
     if(!w95_begin_window(ctx, DRIVE_TITLE, initial, &app->drive, W95_WINDOW_DEFAULT)){
         return;
     }
 
     s_w95_style *s = w95_style(ctx);
-    char path[80];
-    snprintf(path, sizeof(path), "C:\\%s", app->folder ? app->folders[app->folder].label : "");
-    w95_image_label(ctx, demo_icon(app, ICON_DRIVE, 16), path, W95_LEFT, 0u);
+    const char *locations[] = {"C:\\", app->folders[1].label, app->folders[2].label, app->folders[3].label};
+    static const int directories[] = {0, 1, 2, 3};
+    s_w95_breadcrumb path[] = {
+        {.label = locations[0], .directory = 0, .siblings = locations, .sibling_ids = directories, .sibling_count = 4},
+        {.label = locations[app->folder], .directory = app->folder, .siblings = locations + 1, .sibling_ids = directories + 1, .sibling_count = 3}
+    };
+    int width = w95_available(ctx).w;
+
+    if(width > 148){
+        w95_next_size(ctx, width - 104 - s->spacing, s->control_h);
+    }
+
+    int directory = w95_breadcrumb_bar(ctx, "Drive location", path, app->folder ? 2 : 1);
+
+    if(directory >= 0 && directory != app->folder){
+        app->folder = directory;
+        app->folders[0].expanded = true;
+        demo_filter_folder(app);
+    }
+
+    if(width > 148){
+        w95_same_line(ctx);
+    }
+
+    static const char *const views[] = {"Details", "Large Icons"};
+
+    if(w95_combo(ctx, "##drive-view", views, 2, &app->drive_view) && app->drive_view){
+        int row = app->table.selected_row;
+        memset(app->icon_selection, 0, sizeof(app->icon_selection));
+        app->selected_icons = row >= 0;
+
+        if(row >= 0){
+            app->icon_selection[row / 8] = (uint8_t)(1u << (row % 8));
+        }
+    }
+
     s_w95_rect available = w95_available(ctx);
     int height = available.h - s->control_h - s->spacing;
     s_w95_rect panel = w95_place(ctx, 0, height > 80 ? height : 80);
@@ -511,7 +655,9 @@ static void demo_drive(s_w95 *ctx, s_demo *app, int w, int h){
         bool show_archive = app->applied.archive == 1 || (app->applied.archive == 2 && files.w >= 460);
         const char *table_id = app->folders[app->folder].label;
 
-        if(w95_table(ctx, table_id, app->columns, show_archive ? 4 : 3, app->file_count, 22, files.h, flags, &app->table, demo_cell, app)){
+        if(app->drive_view){
+            demo_drive_icons(ctx, app, files.h);
+        }else if(w95_table(ctx, table_id, app->columns, show_archive ? 4 : 3, app->file_count, 22, files.h, flags, &app->table, demo_cell, app)){
             demo_sort(app);
         }
 
@@ -519,8 +665,15 @@ static void demo_drive(s_w95 *ctx, s_demo *app, int w, int h){
     }
 
     char status[96];
-    const char *selected = app->table.selected_row >= 0 ? app->files[app->file_rows[app->table.selected_row]].name : app->folders[app->folder].label;
-    snprintf(status, sizeof(status), "%d object(s)     %s", app->file_count, selected);
+    int current = app->table.selected_row;
+
+    if(app->drive_view && (app->selected_icons != 1 || current < 0 || !(app->icon_selection[current / 8] & (1u << (current % 8))))){
+        snprintf(status, sizeof(status), "%d object(s)     %d selected", app->file_count, app->selected_icons);
+    }else{
+        const char *selected = current >= 0 ? app->files[app->file_rows[current]].name : app->folders[app->folder].label;
+        snprintf(status, sizeof(status), "%d object(s)     %s", app->file_count, selected);
+    }
+
     w95_status(ctx, status);
     w95_end_window(ctx);
 }
@@ -528,7 +681,10 @@ static void demo_drive(s_w95 *ctx, s_demo *app, int w, int h){
 /*========================================================================*/
 
 //<----- pack repeated monochrome desktop tiles side by side in a single texture.
-enum { PATTERN_SIZE = 32, PATTERN_COUNT = 9 };
+enum{
+    PATTERN_SIZE = 32,
+    PATTERN_COUNT = 9
+};
 
 /*========================================================================*/
 
@@ -641,10 +797,10 @@ static bool demo_settings_changed(const s_demo_settings *a, const s_demo_setting
 
 /*========================================================================*/
 
-static void demo_properties(s_w95 *ctx, s_demo *app, int w){
+static void demo_properties(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
     s_demo_settings *settings = &app->staged;
-    int width = w < 760 ? 327 : 382;
-    s_w95_rect initial = {w - width - 33, 99, width, 461};
+    int width = workspace.w < 760 ? 327 : 382;
+    s_w95_rect initial = demo_window_initial(workspace, (s_w95_rect){workspace.w - width - 33, 99, width, 461});
 
     if(!w95_begin_window(ctx, DISPLAY_TITLE, initial, &app->display, W95_WINDOW_DEFAULT)){
         if(!app->display){
@@ -798,18 +954,23 @@ static void demo_properties(s_w95 *ctx, s_demo *app, int w){
 
 static void demo_frame(s_w95 *ctx, s_demo *app, int w, int h){
     s_w95_style *s = w95_style(ctx);
-    int bottom = h - 27;
-    s_w95_rect workspace = {0, 56, w, bottom > 56 ? bottom - 56 : 0};
+    int bottom = h > 27 ? h - 27 : 0;
+    int task_height = s->control_h + 4;
+    int task_y = bottom > task_height ? bottom - task_height : 0;
+    s_w95_rect workspace = {0, 56, w, task_y > 56 ? task_y - 56 : 0};
+    s->desktop = demo_desktop_color(&app->applied);
     s->window_shadows = app->applied.window_shadows;
     w95_workspace(ctx, workspace);
     demo_wallpaper(ctx, workspace, &app->applied, app->patterns);
+    demo_widget_file_dialog(ctx, &app->widgets.files, demo_icon(app, ICON_FOLDER, 24), demo_icon(app, ICON_PAGE, 24));
     w95_message_box(ctx, "Desktop Explorer", app->message, &app->about);
     demo_chrome(ctx, app, w);
-    demo_computer(ctx, app, w);
-    demo_drive(ctx, app, w, h);
-    demo_properties(ctx, app, w);
+    demo_computer(ctx, app, workspace);
+    demo_drive(ctx, app, workspace, h);
+    demo_properties(ctx, app, workspace);
     demo_gallery(ctx, &app->gallery, workspace, app->icons, (float)ICON_CHART / ICON_COUNT, app->fps, app->render_ms);
     demo_widgets(ctx, &app->widgets, workspace, demo_icon(app, ICON_COMPUTER, 16));
+    w95_task_strip(ctx, "Open windows", (s_w95_rect){0, task_y, w, bottom - task_y});
     w95_fill(ctx, (s_w95_rect){0, bottom, w, 27}, s->face);
     w95_fill(ctx, (s_w95_rect){0, bottom, w, 1}, s->highlight);
     int sidebar = w > 480 ? 155 : 85;
@@ -920,8 +1081,9 @@ int main(int argc, char **argv){
         goto cleanup;
     }
 
+    w95_style(ctx)->window_overflow = true;
     app->computer = app->drive = app->display = true;
-    app->applied = (s_demo_settings){.custom_color = demo_swatches[0], .preview = true, .extra_tab = true, .archive = 2, .spacing = 3, .intensity = 0.45f, .zoom = 1.0f,
+    app->applied = (s_demo_settings){.color = DEMO_MARINE_BLUE, .custom_color = w95_style(ctx)->desktop, .preview = true, .extra_tab = true, .archive = 2, .spacing = 3, .intensity = 0.45f, .zoom = 1.0f,
                                      .window_shadows = w95_style(ctx)->window_shadows};
     app->scale = requested_scale ? requested_scale : 1;
     app->icon = -1;

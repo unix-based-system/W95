@@ -176,7 +176,11 @@ static void test_plot_window_wheel(s_w95 *ctx){
     assert(areas[1].y == before.y);
 }
 
-typedef struct { int first; s_w95_rect plot; s_w95_range range; } s_plot_table;
+typedef struct{
+    int first;
+    s_w95_rect plot;
+    s_w95_range range;
+} s_plot_table;
 
 /*========================================================================*/
 

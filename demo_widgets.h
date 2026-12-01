@@ -25,7 +25,7 @@ static void demo_widget_flag(s_w95 *ctx, const char *label, unsigned *flags, uns
     }
 }
 
-static const struct {
+static const struct{
     const char *menu_label;
     e_w95_light color;
 } demo_light_colors[] = {
@@ -33,7 +33,9 @@ static const struct {
     {"&Green", W95_LIGHT_GREEN}, {"&Blue", W95_LIGHT_BLUE}, {"&Indigo", W95_LIGHT_INDIGO}, {"&Violet", W95_LIGHT_VIOLET}
 };
 
-enum { DEMO_LIGHT_COUNT = sizeof(demo_light_colors) / sizeof(demo_light_colors[0]) };
+enum{
+    DEMO_LIGHT_COUNT = sizeof(demo_light_colors) / sizeof(demo_light_colors[0])
+};
 
 /*========================================================================*/
 
@@ -63,17 +65,55 @@ static void demo_light_selector(s_w95 *ctx, e_w95_light *color, bool list){
 #include "demo_widget_controls.h"
 #include "demo_widget_data.h"
 #include "demo_widget_tree.h"
+#include "demo_widget_editors.h"
+#include "demo_widget_meters.h"
+#include "demo_widget_views.h"
+#include "demo_widget_files.h"
 
 #define WIDGETS_TITLE "Widget Gallery"
 #define SAMPLE_WINDOW_TITLE "Sample Window"
 
-enum { WIDGET_DISPLAY, WIDGET_BUTTONS, WIDGET_LAYOUT, WIDGET_INPUTS, WIDGET_LISTS, WIDGET_TABLES, WIDGET_MENUS, WIDGET_WINDOWS, WIDGET_NAVIGATION };
+#include "demo_widget_properties.h"
+#include "demo_widget_commands.h"
+#include "demo_widget_logs.h"
 
-typedef struct {
+enum{
+    WIDGET_DISPLAY,
+    WIDGET_BUTTONS,
+    WIDGET_LAYOUT,
+    WIDGET_INPUTS,
+    WIDGET_LISTS,
+    WIDGET_TABLES,
+    WIDGET_MENUS,
+    WIDGET_WINDOWS,
+    WIDGET_NAVIGATION,
+    WIDGET_EDITORS,
+    WIDGET_METERS,
+    WIDGET_VIEWS,
+    WIDGET_FILES,
+    WIDGET_PROPERTIES,
+    WIDGET_COMMANDS,
+    WIDGET_LOGS,
+    WIDGET_FAMILY_COUNT
+};
+
+typedef struct{
     s_demo_widget_controls controls;
     s_demo_widget_data data;
     s_demo_widget_tree tree;
-    bool open, sample_open, message_open, confirm_open, command_enabled, light_on;
+    s_demo_widget_editors editors;
+    s_demo_widget_meters meters;
+    s_demo_widget_views views;
+    s_demo_widget_files files;
+    s_demo_widget_properties properties;
+    s_demo_widget_commands commands;
+    s_demo_widget_logs logs;
+    bool open;
+    bool sample_open;
+    bool message_open;
+    bool confirm_open;
+    bool command_enabled;
+    bool light_on;
     e_w95_light light_color;
     e_w95_dialog_result light_choice;
     unsigned window_flags;
@@ -88,12 +128,24 @@ static void demo_widgets_init(s_demo_widgets *g){
     demo_widget_controls_init(&g->controls);
     demo_widget_data_init(&g->data);
     demo_widget_tree_init(&g->tree);
+    demo_widget_editors_init(&g->editors);
+    demo_widget_meters_init(&g->meters);
+    demo_widget_views_init(&g->views);
+    demo_widget_files_init(&g->files);
+    demo_widget_properties_init(&g->properties);
+    demo_widget_commands_init(&g->commands);
+    demo_widget_logs_init(&g->logs);
 }
 
 /*========================================================================*/
 
 static void demo_widget_menus(s_w95 *ctx, s_demo_widgets *g){
-    enum { SHOW_MESSAGE = 1, TOGGLE_LIGHT, FIRST_LIGHT_COLOR };
+    enum{
+        SHOW_MESSAGE = 1,
+        TOGGLE_LIGHT,
+        FIRST_LIGHT_COLOR
+    };
+
     s_w95_menu colors[DEMO_LIGHT_COUNT];
 
     for(int i = 0; i < DEMO_LIGHT_COUNT; ++i){
@@ -200,7 +252,7 @@ static void demo_widget_menus(s_w95 *ctx, s_demo_widgets *g){
 /*========================================================================*/
 
 static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
-    static const struct {
+    static const struct{
         const char *label;
         unsigned flag;
     } options[] = {
@@ -210,6 +262,7 @@ static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
         {"Close button", W95_WINDOW_CLOSE}, {"Modal", W95_WINDOW_MODAL},
         {"Horizontal scrollbar", W95_WINDOW_SCROLL_X}, {"Vertical scrollbar", W95_WINDOW_SCROLL_Y}
     };
+
     int column = w95_fraction(ctx, 0.5f);
     w95_label(ctx, "Sample window properties");
 
@@ -233,7 +286,7 @@ static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
 /*========================================================================*/
 
 static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_w95_image image){
-    static const char *const families[] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters"};
+    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs"};
     int width = workspace.w < 570 ? workspace.w : 570;
     int height = workspace.h < 536 ? workspace.h : 536;
     s_w95_rect initial = {workspace.x + (workspace.w - width) / 2, workspace.y + (workspace.h - height) / 2, width, height};
@@ -272,6 +325,27 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
                 case WIDGET_NAVIGATION:
                     demo_widget_tree(ctx, &g->tree);
                     break;
+                case WIDGET_EDITORS:
+                    demo_widget_editors(ctx, &g->editors);
+                    break;
+                case WIDGET_METERS:
+                    demo_widget_meters(ctx, &g->meters);
+                    break;
+                case WIDGET_VIEWS:
+                    demo_widget_views(ctx, &g->views, image);
+                    break;
+                case WIDGET_FILES:
+                    demo_widget_files(ctx, &g->files);
+                    break;
+                case WIDGET_PROPERTIES:
+                    demo_widget_properties(ctx, &g->properties, &g->window_flags, &g->sample_open);
+                    break;
+                case WIDGET_COMMANDS:
+                    demo_widget_command_bars(ctx, &g->commands, image);
+                    break;
+                case WIDGET_LOGS:
+                    demo_widget_logs(ctx, &g->logs);
+                    break;
             }
 
             w95_pop_id(ctx);
@@ -287,12 +361,12 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
         return;
     }
 
-    s_w95_rect sample = {initial.x + width / 2, initial.y + height / 3, 250, 140};
+    s_w95_rect sample = demo_window_initial(workspace, (s_w95_rect){initial.x + width / 2, initial.y + height / 3, 250, 140});
 
     if(w95_begin_window(ctx, SAMPLE_WINDOW_TITLE, sample, &g->sample_open, g->window_flags)){
         s_w95_rect client = w95_window_client(ctx);
         char size[64];
-        snprintf(size, sizeof(size), "Visible client: %d x %d pixels", client.w, client.h);
+        snprintf(size, sizeof(size), "Client size: %d x %d pixels", client.w, client.h);
         w95_label(ctx, size);
 
         if(w95_button(ctx, "Dismiss")){

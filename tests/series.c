@@ -15,7 +15,9 @@ static double series_value(const void *opaque, size_t index){
 /*========================================================================*/
 
 static void test_views(void){
-    struct { uint8_t raw[5]; } records[3] = {0};
+    struct{
+        uint8_t raw[5];
+    } records[3] = {0};
 
     for(int i = 0; i < 3; ++i){
         int16_t v = (int16_t)(i * 10 - 10);
@@ -119,7 +121,12 @@ static void test_hist_geometry(s_w95 *ctx){
     double samples[] = {-5, 0, .5, 2, 2, 3.5, 8, NAN};
     const s_w95_color fill = W95_RGBA(21, 50, 130, 255);
     s_w95_series s = {.label = "Distribution", .color = W95_RGBA(33, 48, 26, 255), .fill = fill};
-    const struct { unsigned flags; double first, second; } modes[] = {
+
+    const struct{
+        unsigned flags;
+        double first;
+        double second;
+    } modes[] = {
         {W95_HIST_DENSITY, .2, .3},
         {W95_HIST_DENSITY | W95_HIST_CUMULATIVE, .4, 1},
         {W95_HIST_DENSITY | W95_HIST_CUMULATIVE | W95_HIST_INCLUDE_OUTLIERS, 3.0 / 7, 6.0 / 7},

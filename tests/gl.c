@@ -5,6 +5,7 @@
 #include <EGL/eglext.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define W95_IMPLEMENTATION
 #define W95_OPENGL
@@ -102,10 +103,13 @@ static void window_shadow_frame(s_w95 *ctx, s_w95_gl *renderer, unsigned flags, 
 
 static void test_window_shadows(s_w95 *ctx, s_w95_gl *renderer){
     s_w95_style *style = w95_style(ctx);
-    CHECK(style->window_shadows);
+    CHECK(!style->window_shadows && style->desktop == W95_RGBA(54, 88, 128, 255));
     int face = (int)(style->face >> 24);
     w95_window_limits(ctx, "Back", 1, 1, 0, 0);
     w95_window_limits(ctx, "Front", 1, 1, 0, 0);
+    window_shadow_frame(ctx, renderer, 0, false);
+    CHECK(window_pixel_gray(41, 30) == face && window_pixel_gray(15, 37) == 255);
+    style->window_shadows = true;
     window_shadow_frame(ctx, renderer, 0, false);
 
     //<----- the right edge falls on the lower window; the bottom edge falls on the white desktop.
@@ -127,6 +131,66 @@ static void test_window_shadows(s_w95 *ctx, s_w95_gl *renderer){
     window_shadow_frame(ctx, renderer, W95_WINDOW_TITLE | W95_WINDOW_MINIMIZE, false);
     CHECK(window_pixel_gray(15, 57) == desktop && window_pixel_gray(15, 58) == 255);
     CHECK(window_pixel_gray(41, 15) == 255);
+    style->window_shadows = false;
+}
+
+/*========================================================================*/
+
+static void overflow_frame(s_w95 *ctx, s_w95_gl *renderer, s_w95_rect workspace, s_w95_rect bounds){
+    w95_begin_frame(ctx, 64, 64, NULL);
+    w95_fill(ctx, (s_w95_rect){0, 0, 64, 64}, 0xffffffffu);
+    w95_workspace(ctx, workspace);
+    CHECK(w95_window_set_placement(ctx, "Overflow", (s_w95_window_placement){.bounds = bounds}));
+
+    if(w95_begin_window(ctx, "Overflow", bounds, NULL, W95_WINDOW_TITLE | W95_WINDOW_BORDER | W95_WINDOW_MOVE | W95_WINDOW_RESIZE)){
+        w95_fill(ctx, (s_w95_rect){0, 0, 64, 64}, W95_RGBA(15, 137, 97, 255));
+        w95_end_window(ctx);
+    }
+
+    w95_end_frame(ctx);
+    CHECK(!w95_error(ctx));
+    w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+}
+
+/*========================================================================*/
+
+static void test_window_overflow(s_w95 *ctx, s_w95_gl *renderer){
+    const s_w95_rect desktop = {0, 0, 64, 64}, workspace = {12, 12, 40, 40};
+    const s_w95_rect bounds[] = {{4, 5, 30, 32}, {36, 24, 24, 34}, {53, 14, 10, 32}};
+    const uint8_t white[] = {255, 255, 255, 255};
+    uint8_t full[64][64][4], clipped[64][64][4];
+    s_w95_style *style = w95_style(ctx);
+    CHECK(!style->window_overflow);
+    style->window_overflow = true;
+    style->window_shadows = true;
+    w95_window_limits(ctx, "Overflow", 1, 1, 0, 0);
+
+    //<----- settle activation after the preceding modal so both comparison frames use the same title color.
+    overflow_frame(ctx, renderer, desktop, bounds[0]);
+
+    for(size_t i = 0; i < sizeof(bounds) / sizeof(bounds[0]); ++i){
+        overflow_frame(ctx, renderer, desktop, bounds[i]);
+        glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, full);
+
+        if(i == 0){
+            check_pixel(20, 63 - 30, 15, 137, 97);
+            int shade = window_pixel_gray(35, 20);
+            CHECK(shade > 0 && shade < 255);
+        }
+
+        overflow_frame(ctx, renderer, workspace, bounds[i]);
+        glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, clipped);
+
+        for(int y = 0; y < 64; ++y){
+            for(int x = 0; x < 64; ++x){
+                const uint8_t *expected = w95_contains(workspace, x, y) ? full[63 - y][x] : white;
+                CHECK(!memcmp(clipped[63 - y][x], expected, 4));
+            }
+        }
+    }
+
+    style->window_overflow = false;
+    style->window_shadows = false;
 }
 
 /*========================================================================*/
@@ -217,6 +281,7 @@ static void test_render(void){
 
     test_plot_pixels(ctx, renderer);
     test_window_shadows(ctx, renderer);
+    test_window_overflow(ctx, renderer);
     size_t before_release = w95_memory_used(ctx);
     w95_gl_delete_texture(renderer, image);
     w95_gl_destroy(renderer);

@@ -2,11 +2,22 @@
 #include "../w95.h"
 #include <assert.h>
 
-typedef struct {
-    bool left, right, modal;
-    int left_clicks, right_clicks, root_clicks, command, selected;
+typedef struct{
+    bool left;
+    bool right;
+    bool modal;
+    bool show_tasks;
+    int left_clicks;
+    int right_clicks;
+    int root_clicks;
+    int command;
+    int selected;
     int client_submissions;
-    s_w95_rect left_client, right_client, right_viewport, combo;
+    int task_clicks;
+    s_w95_rect left_client;
+    s_w95_rect right_client;
+    s_w95_rect right_viewport;
+    s_w95_rect combo;
     double time;
 } s_test_desktop;
 
@@ -56,6 +67,11 @@ static void test_frame(s_w95 *ctx, s_test_desktop *desk, s_w95_input input){
     }
 
     w95_message_box(ctx, "Modal", "The message", &desk->modal);
+
+    if(desk->show_tasks){
+        desk->task_clicks += w95_task_strip(ctx, "Tasks", (s_w95_rect){75, 20, 425, 18});
+    }
+
     s_w95_rect outside = w95_window_client(ctx);
     assert(!outside.x && !outside.y && !outside.w && !outside.h);
     w95_end_frame(ctx);
@@ -125,6 +141,95 @@ static void test_window_geometry(s_w95 *ctx, s_test_desktop *desk){
     assert(desk->right_viewport.w == viewport.w && desk->right_viewport.h == viewport.h);
     test_click(ctx, desk, close_x, button_y);
     assert(!desk->right);
+}
+
+/*========================================================================*/
+
+static void test_window_overflow(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_test_desktop desk = {.left = true};
+    s_w95_window_placement placement;
+    assert(ctx && !w95_style(ctx)->window_overflow);
+    test_frame(ctx, &desk, (s_w95_input){0});
+    int title_y = 70 + 3 + w95_style(ctx)->title_h / 2;
+    test_drag(ctx, &desk, 55, title_y, -70, -120);
+    assert(w95_window_get_placement(ctx, "Left", &placement));
+    assert(placement.bounds.x == 0 && placement.bounds.y == 38);
+
+    w95_style(ctx)->window_overflow = true;
+    placement.bounds.x = 20;
+    placement.bounds.y = 70;
+    assert(w95_window_set_placement(ctx, "Left", placement));
+    test_frame(ctx, &desk, (s_w95_input){0});
+    test_drag(ctx, &desk, 55, title_y, -50, -88);
+    assert(w95_window_get_placement(ctx, "Left", &placement));
+    assert(placement.bounds.x == -30 && placement.bounds.y == -18);
+
+    //<----- the same window button straddles the desktop toolbar and workspace boundary.
+    test_click(ctx, &desk, 15, 30);
+    assert(desk.root_clicks == 1 && !desk.left_clicks);
+    test_click(ctx, &desk, 15, 42);
+    assert(desk.root_clicks == 1 && desk.left_clicks == 1);
+
+    placement.bounds = (s_w95_rect){350, 275, 140, 70};
+    assert(w95_window_set_placement(ctx, "Left", placement));
+    test_frame(ctx, &desk, (s_w95_input){0});
+    test_drag(ctx, &desk, 489, 344, 66, 31);
+    assert(w95_window_get_placement(ctx, "Left", &placement));
+    assert(placement.bounds.w == 206 && placement.bounds.h == 101);
+
+    //<----- keep the same capture while the entire window leaves the workspace and comes back.
+    title_y = 278 + w95_style(ctx)->title_h / 2;
+    test_frame(ctx, &desk, (s_w95_input){.mx = 385, .my = title_y, .pressed = {true}, .down = {true}});
+    test_frame(ctx, &desk, (s_w95_input){.mx = 555, .my = title_y, .down = {true}});
+    assert(w95_window_get_placement(ctx, "Left", &placement) && placement.bounds.x == 520);
+    test_frame(ctx, &desk, (s_w95_input){.mx = 385, .my = title_y, .down = {true}});
+    assert(w95_window_get_placement(ctx, "Left", &placement) && placement.bounds.x == 350);
+    test_frame(ctx, &desk, (s_w95_input){.mx = 555, .my = title_y, .released = {true}});
+    assert(w95_window_get_placement(ctx, "Left", &placement));
+    assert(placement.bounds.x == 520 && placement.bounds.y == 275);
+    w95_window_raise(ctx, "Left");
+    test_frame(ctx, &desk, (s_w95_input){0});
+    assert(w95_window_get_placement(ctx, "Left", &placement));
+    assert(placement.bounds.x < 500 && placement.bounds.x + placement.bounds.w > 0);
+    test_click(ctx, &desk, desk.left_client.x + 25, desk.left_client.y + 20);
+    assert(desk.left_clicks == 2);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
+static void test_task_strip(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_test_desktop desk = {.left = true, .right = true, .show_tasks = true};
+    s_w95_window_placement placement = {.bounds = {540, 75, 160, 105}, .minimized = true};
+    assert(ctx);
+    w95_style(ctx)->window_overflow = true;
+    test_frame(ctx, &desk, (s_w95_input){0});
+    assert(w95_window_is_active(ctx, "Right"));
+    assert(w95_window_set_placement(ctx, "Left", placement));
+    int first = 83;
+    int second = first + w95_text_width(ctx, "Left") + 2 * w95_style(ctx)->padding + 6;
+
+    test_click(ctx, &desk, first, 28);
+    assert(desk.task_clicks == 1 && w95_window_is_active(ctx, "Left"));
+    assert(w95_window_get_placement(ctx, "Left", &placement));
+    assert(!placement.minimized && placement.bounds.x < 500);
+    test_click(ctx, &desk, second, 28);
+    assert(desk.task_clicks == 2 && w95_window_is_active(ctx, "Right"));
+
+    desk.modal = true;
+    test_frame(ctx, &desk, (s_w95_input){0});
+    test_click(ctx, &desk, first, 28);
+    assert(desk.task_clicks == 2 && w95_window_is_active(ctx, "Modal"));
+    desk.modal = desk.left = false;
+    test_frame(ctx, &desk, (s_w95_input){0});
+    test_click(ctx, &desk, first, 28);
+    assert(desk.task_clicks == 3 && w95_window_is_active(ctx, "Right"));
+    desk.right = false;
+    test_click(ctx, &desk, first, 28);
+    assert(desk.task_clicks == 3);
+    w95_destroy(ctx);
 }
 
 /*========================================================================*/
@@ -272,4 +377,6 @@ void test_windows(void){
     test_custom_popup(ctx);
     w95_destroy(ctx);
     test_window_placement();
+    test_window_overflow();
+    test_task_strip();
 }

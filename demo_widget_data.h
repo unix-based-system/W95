@@ -6,15 +6,27 @@ static const char *const demo_widget_commands[] = {
     "calc", "calendar", "cardfile", "charmap", "clock", "notepad", "mspaint", "write"
 };
 
-enum { DEMO_PROGRAM_COUNT = sizeof(demo_widget_programs) / sizeof(demo_widget_programs[0]) };
+enum{
+    DEMO_PROGRAM_COUNT = sizeof(demo_widget_programs) / sizeof(demo_widget_programs[0])
+};
 
-typedef struct {
-    char title[48], notes[256], password[32];
-    int minimum, maximum, list_count, list_rows, selected;
+typedef struct{
+    char title[48];
+    char notes[256];
+    char password[32];
+    int minimum;
+    int maximum;
+    int list_count;
+    int list_rows;
+    int selected;
     bool multiple;
     uint8_t selection[(DEMO_PROGRAM_COUNT + 7) / 8];
-    float value, step;
-    int order[DEMO_PROGRAM_COUNT], selection_mode, row_height, width_mode;
+    float value;
+    float step;
+    int order[DEMO_PROGRAM_COUNT];
+    int selection_mode;
+    int row_height;
+    int width_mode;
     char program_notes[DEMO_PROGRAM_COUNT][96];
     unsigned table_flags;
     s_w95_table_state table;
@@ -191,12 +203,17 @@ static void demo_widget_sort_table(s_demo_widget_data *state){
 static void demo_widget_table(s_w95 *ctx, s_demo_widget_data *state){
     static const char *const selection_modes[] = {"None", "Row", "Cell"};
     static const char *const width_modes[] = {"Fit header", "Fixed pixels", "Weighted"};
-    static const struct { const char *title; unsigned bit; } options[] = {
+
+    static const struct{
+        const char *title;
+        unsigned bit;
+    } options[] = {
         {"Column headers", W95_TABLE_HEADER}, {"Fixed headers", W95_TABLE_FIXED_HEADER},
         {"Resize columns", W95_TABLE_RESIZE}, {"Sort by header", W95_TABLE_SORT},
         {"Horizontal lines", W95_TABLE_HLINES}, {"Vertical lines", W95_TABLE_VLINES},
         {"Row numbers", W95_TABLE_ROW_HEADER}, {"Striped rows", W95_TABLE_STRIPED}
     };
+
     unsigned flags = state->table_flags;
 
     if(state->selection_mode == 1){

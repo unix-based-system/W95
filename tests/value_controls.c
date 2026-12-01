@@ -3,11 +3,15 @@
 #include <limits.h>
 #include <math.h>
 
-typedef struct {
-    int number, integer_changes, real_changes, color_changes;
+typedef struct{
+    int number;
+    int integer_changes;
+    int real_changes;
+    int color_changes;
     float real;
     s_w95_color color;
-    bool disabled, alpha;
+    bool disabled;
+    bool alpha;
     double time;
 } s_value_test;
 

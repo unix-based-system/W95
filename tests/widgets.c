@@ -4,10 +4,19 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct {
-    char text[32], clipboard[64], notes[24];
-    int choice, list_row, frame, cells, first, tab;
-    bool checked, close_tab, masked;
+typedef struct{
+    char text[32];
+    char clipboard[64];
+    char notes[24];
+    int choice;
+    int list_row;
+    int frame;
+    int cells;
+    int first;
+    int tab;
+    bool checked;
+    bool close_tab;
+    bool masked;
     s_w95_column columns[3];
     s_w95_table_state table;
 } s_widget_test;
@@ -147,11 +156,15 @@ static void test_value_label(void){
 /*========================================================================*/
 
 static void test_status_light_colors(void){
-    static const struct { e_w95_light light; s_w95_color lens; } cases[] = {
+    static const struct{
+        e_w95_light light;
+        s_w95_color lens;
+    } cases[] = {
         {W95_LIGHT_GREEN, 0x21ce48ffu}, {W95_LIGHT_BLUE, 0x307bffffu}, {W95_LIGHT_RED, 0xe43935ffu},
         {W95_LIGHT_ORANGE, 0xff8c20ffu}, {W95_LIGHT_YELLOW, 0xffda28ffu},
         {W95_LIGHT_INDIGO, 0x5538b5ffu}, {W95_LIGHT_VIOLET, 0xb852ebffu}
     };
+
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
     const s_w95_style *style = w95_style(ctx);

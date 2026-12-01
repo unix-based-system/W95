@@ -7,11 +7,22 @@ void test_widgets(void);
 void test_navigation(void);
 void test_value_controls(void);
 void test_dialog_controls(void);
+void test_views(void);
+void test_editors(void);
+void test_meters(void);
+void test_file_dialog(void);
+void test_properties(void);
+void test_commands(void);
+void test_logs(void);
 void test_series(void);
 void test_plot_engine(void);
 void test_plot_layout(void);
 
-typedef struct { size_t calls, fail_at, live; } s_test_heap;
+typedef struct{
+    size_t calls;
+    size_t fail_at;
+    size_t live;
+} s_test_heap;
 
 /*========================================================================*/
 
@@ -207,6 +218,13 @@ int main(void){
     test_navigation();
     test_value_controls();
     test_dialog_controls();
+    test_views();
+    test_editors();
+    test_meters();
+    test_file_dialog();
+    test_properties();
+    test_commands();
+    test_logs();
     test_series();
     test_plot_engine();
     test_plot_layout();

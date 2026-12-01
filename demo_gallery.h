@@ -1,31 +1,91 @@
 //<----- native plotting examples for the desktop demo. include after w95.h and GLFW.
-enum {
-    GALLERY_STANDARD, GALLERY_STATS, GALLERY_SPECIAL, GALLERY_FINANCE, GALLERY_QUALITY,
-    GALLERY_LIVE, GALLERY_INTERACT, GALLERY_GRID, GALLERY_PERF, GALLERY_STYLE, GALLERY_PAGES
+enum{
+    GALLERY_STANDARD,
+    GALLERY_STATS,
+    GALLERY_SPECIAL,
+    GALLERY_FINANCE,
+    GALLERY_QUALITY,
+    GALLERY_LIVE,
+    GALLERY_INTERACT,
+    GALLERY_GRID,
+    GALLERY_PERF,
+    GALLERY_STYLE,
+    GALLERY_PAGES
 };
 
-enum { GALLERY_SAMPLES = 192, GALLERY_HISTORY = 600, GALLERY_DAYS = 32 };
+enum{
+    GALLERY_SAMPLES = 192,
+    GALLERY_HISTORY = 600,
+    GALLERY_DAYS = 32
+};
+
 static const size_t gallery_benchmark_sizes[] = {1000, 10000, 100000, 1000000};
 
-typedef struct {
-    double day, open, high, low, close, volume;
+typedef struct{
+    double day;
+    double open;
+    double high;
+    double low;
+    double close;
+    double volume;
 } s_gallery_quote;
 
-typedef struct {
-    bool open, ready, pause, full, zoom_slice, antialias, invert, lock, hide_grid, alternate_bindings;
-    bool stack[2], horizontal_bars, horizontal_hist, outliers, value_labels, tinted_sheet;
+typedef struct{
+    bool open;
+    bool ready;
+    bool pause;
+    bool full;
+    bool zoom_slice;
+    bool antialias;
+    bool invert;
+    bool lock;
+    bool hide_grid;
+    bool alternate_bindings;
+    bool stack[2];
+    bool horizontal_bars;
+    bool horizontal_hist;
+    bool outliers;
+    bool value_labels;
+    bool tinted_sheet;
     int bin_rule;
-    int page, example[GALLERY_PAGES], map, pattern, marker, legend;
-    float weight, opacity, marker_size, control_band, spec_band;
-    float market_rows[2], rows[2], cols[2];
-    double x[GALLERY_SAMPLES], wave[GALLERY_SAMPLES], smooth[GALLERY_SAMPLES], low[GALLERY_SAMPLES], high[GALLERY_SAMPLES];
-    double cloud_x[GALLERY_SAMPLES], cloud_y[GALLERY_SAMPLES], bit[GALLERY_SAMPLES], temp[GALLERY_SAMPLES];
+    int page;
+    int example[GALLERY_PAGES];
+    int map;
+    int pattern;
+    int marker;
+    int legend;
+    float weight;
+    float opacity;
+    float marker_size;
+    float control_band;
+    float spec_band;
+    float market_rows[2];
+    float rows[2];
+    float cols[2];
+    double x[GALLERY_SAMPLES];
+    double wave[GALLERY_SAMPLES];
+    double smooth[GALLERY_SAMPLES];
+    double low[GALLERY_SAMPLES];
+    double high[GALLERY_SAMPLES];
+    double cloud_x[GALLERY_SAMPLES];
+    double cloud_y[GALLERY_SAMPLES];
+    double bit[GALLERY_SAMPLES];
+    double temp[GALLERY_SAMPLES];
     int16_t raster[12 * 20];
     s_gallery_quote quote[GALLERY_DAYS];
-    double t[GALLERY_HISTORY], stream[GALLERY_HISTORY], next_time, time_origin;
-    size_t samples, head, large_count;
+    double t[GALLERY_HISTORY];
+    double stream[GALLERY_HISTORY];
+    double next_time;
+    double time_origin;
+    size_t samples;
+    size_t head;
+    size_t large_count;
     float *large;
-    s_w95_point probe, corner_a, corner_b, cursor_x, cursor_y;
+    s_w95_point probe;
+    s_w95_point corner_a;
+    s_w95_point corner_b;
+    s_w95_point cursor_x;
+    s_w95_point cursor_y;
     int emitted;
     double plot_ms;
     s_w95_plot_metrics metrics;
@@ -36,7 +96,7 @@ static const char *const gallery_titles[GALLERY_PAGES] = {
     "Real-time", "Interactive", "Subplots", "Performance", "Plot style"
 };
 
-typedef struct {
+typedef struct{
     int count;
     const char *names[12];
 } s_gallery_examples;
@@ -405,7 +465,7 @@ static void gallery_statistical(s_w95 *ctx, s_demo_gallery *g, int height, int e
 }
 
 //<----- an application-defined item uses the plot's scales, clipping and renderer for radial guides.
-typedef struct {
+typedef struct{
     int divisions;
     bool polygonal;
     const char *const *labels;
@@ -887,7 +947,7 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g, int height){
 /*========================================================================*/
 
 static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_w95_texture texture, float chart_u, double fps, double render_ms){
-    s_w95_rect initial = {workspace.x + 20, workspace.y + 14, (int)fmin(860, workspace.w - 28), (int)fmin(535, workspace.h - 20)};
+    s_w95_rect initial = demo_window_initial(workspace, (s_w95_rect){workspace.x + 20, workspace.y + 14, (int)fmin(860, workspace.w - 28), (int)fmin(535, workspace.h - 20)});
 
     g->emitted = 0;
 

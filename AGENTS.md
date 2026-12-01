@@ -28,6 +28,18 @@
   return type, function name, full parameter list, and opening `{` together
   on that line. Function declarations/prototypes must also stay on one line.
   Do not wrap function headers or prototypes to meet a column limit.
+- Write struct and enum definitions across multiple lines, including short
+  typedefs. Attach the opening brace with no intervening space, as in
+  `typedef struct{`, `typedef enum{`, or `struct tag{`. Indent each member or
+  enumerator by four spaces and give it its own line. Write members of the
+  same type as separate declarations. Align the closing `}` with the
+  opening line and keep the typedef name and semicolon on the closing line.
+- Separate each struct or enum definition and each function-pointer
+  typedef from neighboring declarations with one blank line. Keep
+  function-pointer typedefs and function prototypes on one line. Group
+  consecutive related prototypes without blank lines. Keep `//<-----`
+  comments directly above the declaration they describe. Put any separating
+  blank line above the comment block.
 - Avoid excessive line wrapping. Keep readable conditions and calls on one
   line, including compound `if` conditions. Wrap only when
   it materially improves readability, not merely to meet a fixed column limit.
@@ -80,4 +92,33 @@ static uint8_t map_tile_anim_frame(const s_tile *restrict tile){
 
     return (uint8_t)((GLOB_MAP_ANIM_TICK / ticks_per_frame) % frame_count);
 }
+```
+
+Representative declarations
+
+```c
+typedef enum{
+    W95_LOG_DEBUG = 1u,
+    W95_LOG_INFO = 2u,
+    W95_LOG_WARNING = 4u,
+    W95_LOG_ERROR = 8u,
+    W95_LOG_ALL = 15u
+} e_w95_log_level;
+
+typedef struct{
+    e_w95_log_level level;
+    const char *text;
+} s_w95_log_entry;
+
+typedef s_w95_log_entry (*w95_log_fn)(int index, void *user);
+
+typedef struct{
+    const char *label;
+    int width;
+    bool *open;
+} s_w95_tab;
+
+//<----- call end after a successful begin.
+bool w95_tabs_begin(s_w95 *ctx, const char *label, const s_w95_tab *tabs, int count, int *selected, int height);
+void w95_tabs_end(s_w95 *ctx);
 ```

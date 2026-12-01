@@ -1,14 +1,38 @@
-typedef struct {
-    int display_sample, align, max_scale, icon_size;
+typedef struct{
+    int display_sample;
+    int align;
+    int max_scale;
+    int icon_size;
     e_w95_light light_color;
-    bool wrap, filled, lit, edit_alpha;
+    bool wrap;
+    bool filled;
+    bool lit;
+    bool edit_alpha;
     s_w95_color ink;
-    char label[128], value[48], image_caption[48], light_caption[48];
-    int button_kind, check_state, radio;
+    char label[128];
+    char value[48];
+    char image_caption[48];
+    char light_caption[48];
+    int button_kind;
+    int check_state;
+    int radio;
     unsigned presses;
-    bool disabled, icon_only, tips, latched, checked;
-    int layout_sample, tab, offset, page_size, group_size, scroll_items;
-    bool titled, horizontal, extra_tab, wide_tabs, vertical_scroll;
+    bool disabled;
+    bool icon_only;
+    bool tips;
+    bool latched;
+    bool checked;
+    int layout_sample;
+    int tab;
+    int offset;
+    int page_size;
+    int group_size;
+    int scroll_items;
+    bool titled;
+    bool horizontal;
+    bool extra_tab;
+    bool wide_tabs;
+    bool vertical_scroll;
 } s_demo_widget_controls;
 
 /*========================================================================*/

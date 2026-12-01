@@ -4,11 +4,13 @@
 #include <math.h>
 #include <string.h>
 
-typedef struct {
+typedef struct{
     s_w95_point point;
-    int fit_calls, draws;
+    int fit_calls;
+    int draws;
     bool valid;
-    double x, y;
+    double x;
+    double y;
     s_w95_point inverse;
 } s_probe;
 
