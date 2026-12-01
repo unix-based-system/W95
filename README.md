@@ -41,6 +41,117 @@ build/demo --widgets --scale 2
 
 The gallery contains **16 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
 
+### Widget screenshots
+
+Captured from the current renderer with the embedded antialiased font and gradient window captions. Each image includes the Widget Gallery window. Click an image to inspect it at full size.
+
+| Buttons and choices | Inputs and ranges |
+| --- | --- |
+| ![Buttons and choices in the Widget Gallery](docs/widgets/widget-01.png) | ![Text editors, numeric steppers, slider and progress bar](docs/widgets/widget-03.png) |
+| Trees and splitters | Properties and time |
+| ![Expandable tree and split panes](docs/widgets/widget-08.png) | ![Property inspector and time fields](docs/widgets/widget-13.png) |
+
+<details>
+<summary>Browse all 24 widget screenshots</summary>
+
+#### Display
+
+![Display in the Widget Gallery window](docs/widgets/widget-00.png)
+
+#### Buttons and choices
+
+![Buttons and choices in the Widget Gallery window](docs/widgets/widget-01.png)
+
+#### Layout
+
+![Layout in the Widget Gallery window](docs/widgets/widget-02.png)
+
+#### Inputs and ranges
+
+![Inputs and ranges in the Widget Gallery window](docs/widgets/widget-03.png)
+
+#### Lists
+
+![Lists in the Widget Gallery window](docs/widgets/widget-04.png)
+
+#### Tables
+
+![Tables in the Widget Gallery window](docs/widgets/widget-05.png)
+
+#### Menus and dialogs
+
+![Menus and dialogs in the Widget Gallery window](docs/widgets/widget-06.png)
+
+#### Windows
+
+![Windows in the Widget Gallery window](docs/widgets/widget-07.png)
+
+#### Trees and splitters
+
+![Trees and splitters in the Widget Gallery window](docs/widgets/widget-08.png)
+
+#### Combos, commands and dates
+
+![Combos, commands and dates in the Widget Gallery window](docs/widgets/widget-09.png)
+
+#### Range and level meters
+
+![Range and level meters in the Widget Gallery window](docs/widgets/widget-10.png)
+
+#### Scroll panels and icons
+
+![Scroll panels and icons in the Widget Gallery window](docs/widgets/widget-11.png)
+
+#### Open and save files
+
+![Open and save files in the Widget Gallery window](docs/widgets/widget-12.png)
+
+#### Properties and time
+
+![Properties and time in the Widget Gallery window](docs/widgets/widget-13.png)
+
+#### Toolbars and paths
+
+![Toolbars and paths in the Widget Gallery window](docs/widgets/widget-14.png)
+
+#### Reordering and logs
+
+![Reordering and logs in the Widget Gallery window](docs/widgets/widget-15.png)
+
+#### Value label
+
+![Value label in the Widget Gallery window](docs/widgets/widget-16.png)
+
+#### Image label
+
+![Image label in the Widget Gallery window](docs/widgets/widget-17.png)
+
+#### Status light
+
+![Status light in the Widget Gallery window](docs/widgets/widget-18.png)
+
+#### Tabbed layout
+
+![Tabbed layout in the Widget Gallery window](docs/widgets/widget-19.png)
+
+#### Standalone scrollbar
+
+![Standalone scrollbar in the Widget Gallery window](docs/widgets/widget-20.png)
+
+#### Icon view
+
+![Icon view in the Widget Gallery window](docs/widgets/widget-21.png)
+
+#### Event log
+
+![Event log in the Widget Gallery window](docs/widgets/widget-22.png)
+
+#### Multiple-selection list
+
+![Multiple-selection list in the Widget Gallery window](docs/widgets/widget-23.png)
+
+</details>
+
 ### Text, buttons, and choices
 
 | Widget | What you can build |
@@ -208,6 +319,443 @@ build/demo --gallery --scale 2
 ```
 
 Plots share the GUI's layout, clipping, textures, and triangle buffers. Mix them with editors and tables, put them in tabs, or arrange linked views in a dashboard.
+
+### Screenshots of every plot
+
+All 88 examples below are rendered inside the Plot Gallery window. Expand a category to see each example with its axes, legends, controls, and window frame.
+
+| Filled contours | 3D surface |
+| --- | --- |
+| ![Filled contour bands in the Plot Gallery window](docs/plots/plot-12-01.png) | ![3D surface mesh in the Plot Gallery window](docs/plots/plot-13-06.png) |
+| Sankey flows | Spectrogram |
+| ![Sankey flows in the Plot Gallery window](docs/plots/plot-10-08.png) | ![Spectrogram in the Plot Gallery window](docs/plots/plot-14-04.png) |
+
+<details>
+<summary>Standard — 7 examples</summary>
+
+#### Mixed traces
+
+![Standard: Mixed traces in the Plot Gallery window](docs/plots/plot-00-00.png)
+
+#### Grouped columns
+
+![Standard: Grouped columns in the Plot Gallery window](docs/plots/plot-00-01.png)
+
+#### Horizontal bars
+
+![Standard: Horizontal bars in the Plot Gallery window](docs/plots/plot-00-02.png)
+
+#### Stems and error bars
+
+![Standard: Stems and error bars in the Plot Gallery window](docs/plots/plot-00-03.png)
+
+#### Horizontal uncertainty
+
+![Standard: Horizontal uncertainty in the Plot Gallery window](docs/plots/plot-00-04.png)
+
+#### Computed envelope
+
+![Standard: Computed envelope in the Plot Gallery window](docs/plots/plot-00-05.png)
+
+#### Single-series bars
+
+![Standard: Single-series bars in the Plot Gallery window](docs/plots/plot-00-06.png)
+
+</details>
+
+<details>
+<summary>Statistical — 7 examples</summary>
+
+#### Histogram
+
+![Statistical: Histogram in the Plot Gallery window](docs/plots/plot-01-00.png)
+
+#### Cumulative distribution
+
+![Statistical: Cumulative distribution in the Plot Gallery window](docs/plots/plot-01-01.png)
+
+#### Probability density
+
+![Statistical: Probability density in the Plot Gallery window](docs/plots/plot-01-02.png)
+
+#### Joint histogram
+
+![Statistical: Joint histogram in the Plot Gallery window](docs/plots/plot-01-03.png)
+
+#### Heatmap
+
+![Statistical: Heatmap in the Plot Gallery window](docs/plots/plot-01-04.png)
+
+#### Pie and donut
+
+![Statistical: Pie and donut in the Plot Gallery window](docs/plots/plot-01-05.png)
+
+#### Box and whisker
+
+![Statistical: Box and whisker in the Plot Gallery window](docs/plots/plot-01-06.png)
+
+</details>
+
+<details>
+<summary>Specialized — 6 examples</summary>
+
+#### Logic analyzer
+
+![Specialized: Logic analyzer in the Plot Gallery window](docs/plots/plot-02-00.png)
+
+#### Texture and text
+
+![Specialized: Texture and text in the Plot Gallery window](docs/plots/plot-02-01.png)
+
+#### Polar response
+
+![Specialized: Polar response in the Plot Gallery window](docs/plots/plot-02-02.png)
+
+#### Radar comparison
+
+![Specialized: Radar comparison in the Plot Gallery window](docs/plots/plot-02-03.png)
+
+#### Sparklines
+
+![Specialized: Sparklines in the Plot Gallery window](docs/plots/plot-02-04.png)
+
+#### Polygons and bubbles
+
+![Specialized: Polygons and bubbles in the Plot Gallery window](docs/plots/plot-02-05.png)
+
+</details>
+
+<details>
+<summary>Financial — 1 example</summary>
+
+#### Price and traded volume
+
+![Financial: Price and traded volume in the Plot Gallery window](docs/plots/plot-03-00.png)
+
+</details>
+
+<details>
+<summary>Engineering — 2 examples</summary>
+
+#### Control limits
+
+![Engineering: Control limits in the Plot Gallery window](docs/plots/plot-04-00.png)
+
+#### Pareto analysis
+
+![Engineering: Pareto analysis in the Plot Gallery window](docs/plots/plot-04-01.png)
+
+</details>
+
+<details>
+<summary>Real-time — 1 example</summary>
+
+#### Scrolling acquisition
+
+![Real-time: Scrolling acquisition in the Plot Gallery window](docs/plots/plot-05-00.png)
+
+</details>
+
+<details>
+<summary>Interactive — 6 examples</summary>
+
+#### Editable measurement
+
+![Interactive: Editable measurement in the Plot Gallery window](docs/plots/plot-06-00.png)
+
+#### Logarithmic
+
+![Interactive: Logarithmic in the Plot Gallery window](docs/plots/plot-06-01.png)
+
+#### Symmetric logarithmic
+
+![Interactive: Symmetric logarithmic in the Plot Gallery window](docs/plots/plot-06-02.png)
+
+#### Custom transform
+
+![Interactive: Custom transform in the Plot Gallery window](docs/plots/plot-06-03.png)
+
+#### Secondary axes
+
+![Interactive: Secondary axes in the Plot Gallery window](docs/plots/plot-06-04.png)
+
+#### Custom ticks
+
+![Interactive: Custom ticks in the Plot Gallery window](docs/plots/plot-06-05.png)
+
+</details>
+
+<details>
+<summary>Subplots — 1 example</summary>
+
+#### Linked channels
+
+![Subplots: Linked channels in the Plot Gallery window](docs/plots/plot-07-00.png)
+
+</details>
+
+<details>
+<summary>Performance — 4 examples</summary>
+
+#### 1,000 samples
+
+![Performance: 1,000 samples in the Plot Gallery window](docs/plots/plot-08-00.png)
+
+#### 10,000 samples
+
+![Performance: 10,000 samples in the Plot Gallery window](docs/plots/plot-08-01.png)
+
+#### 100,000 samples
+
+![Performance: 100,000 samples in the Plot Gallery window](docs/plots/plot-08-02.png)
+
+#### 1,000,000 samples
+
+![Performance: 1,000,000 samples in the Plot Gallery window](docs/plots/plot-08-03.png)
+
+</details>
+
+<details>
+<summary>Plot style — 1 example</summary>
+
+#### Trace appearance
+
+![Plot style: Trace appearance in the Plot Gallery window](docs/plots/plot-09-00.png)
+
+</details>
+
+<details>
+<summary>Layouts — 9 examples</summary>
+
+#### Stacked areas
+
+![Layouts: Stacked areas in the Plot Gallery window](docs/plots/plot-10-00.png)
+
+#### Streamgraph
+
+![Layouts: Streamgraph in the Plot Gallery window](docs/plots/plot-10-01.png)
+
+#### Event raster
+
+![Layouts: Event raster in the Plot Gallery window](docs/plots/plot-10-02.png)
+
+#### Broken horizontal bars
+
+![Layouts: Broken horizontal bars in the Plot Gallery window](docs/plots/plot-10-03.png)
+
+#### Confidence ellipse
+
+![Layouts: Confidence ellipse in the Plot Gallery window](docs/plots/plot-10-04.png)
+
+#### Polar bars
+
+![Layouts: Polar bars in the Plot Gallery window](docs/plots/plot-10-05.png)
+
+#### Nested donut
+
+![Layouts: Nested donut in the Plot Gallery window](docs/plots/plot-10-06.png)
+
+#### Packed bubbles
+
+![Layouts: Packed bubbles in the Plot Gallery window](docs/plots/plot-10-07.png)
+
+#### Sankey flows
+
+![Layouts: Sankey flows in the Plot Gallery window](docs/plots/plot-10-08.png)
+
+</details>
+
+<details>
+<summary>Projections — 8 examples</summary>
+
+#### Equirectangular
+
+![Projections: Equirectangular in the Plot Gallery window](docs/plots/plot-11-00.png)
+
+#### Aitoff
+
+![Projections: Aitoff in the Plot Gallery window](docs/plots/plot-11-01.png)
+
+#### Hammer
+
+![Projections: Hammer in the Plot Gallery window](docs/plots/plot-11-02.png)
+
+#### Mollweide
+
+![Projections: Mollweide in the Plot Gallery window](docs/plots/plot-11-03.png)
+
+#### Lambert azimuthal
+
+![Projections: Lambert azimuthal in the Plot Gallery window](docs/plots/plot-11-04.png)
+
+#### Mercator
+
+![Projections: Mercator in the Plot Gallery window](docs/plots/plot-11-05.png)
+
+#### Skew-T / log-P
+
+![Projections: Skew-T / log-P in the Plot Gallery window](docs/plots/plot-11-06.png)
+
+#### Curvilinear grid
+
+![Projections: Curvilinear grid in the Plot Gallery window](docs/plots/plot-11-07.png)
+
+</details>
+
+<details>
+<summary>Fields — 11 examples</summary>
+
+#### Contour lines
+
+![Fields: Contour lines in the Plot Gallery window](docs/plots/plot-12-00.png)
+
+#### Filled contour bands
+
+![Fields: Filled contour bands in the Plot Gallery window](docs/plots/plot-12-01.png)
+
+#### Triangular contours
+
+![Fields: Triangular contours in the Plot Gallery window](docs/plots/plot-12-02.png)
+
+#### Triangular contour bands
+
+![Fields: Triangular contour bands in the Plot Gallery window](docs/plots/plot-12-03.png)
+
+#### Variable-width quadmesh
+
+![Fields: Variable-width quadmesh in the Plot Gallery window](docs/plots/plot-12-04.png)
+
+#### Curvilinear quadmesh
+
+![Fields: Curvilinear quadmesh in the Plot Gallery window](docs/plots/plot-12-05.png)
+
+#### Triangular mesh outlines
+
+![Fields: Triangular mesh outlines in the Plot Gallery window](docs/plots/plot-12-06.png)
+
+#### Triangular mesh colors
+
+![Fields: Triangular mesh colors in the Plot Gallery window](docs/plots/plot-12-07.png)
+
+#### Quiver
+
+![Fields: Quiver in the Plot Gallery window](docs/plots/plot-12-08.png)
+
+#### Wind barbs
+
+![Fields: Wind barbs in the Plot Gallery window](docs/plots/plot-12-09.png)
+
+#### Streamlines
+
+![Fields: Streamlines in the Plot Gallery window](docs/plots/plot-12-10.png)
+
+</details>
+
+<details>
+<summary>3D — 11 examples</summary>
+
+#### XYZ trajectory
+
+![3D: XYZ trajectory in the Plot Gallery window](docs/plots/plot-13-00.png)
+
+#### Point cloud
+
+![3D: Point cloud in the Plot Gallery window](docs/plots/plot-13-01.png)
+
+#### 3D columns
+
+![3D: 3D columns in the Plot Gallery window](docs/plots/plot-13-02.png)
+
+#### 3D stems
+
+![3D: 3D stems in the Plot Gallery window](docs/plots/plot-13-03.png)
+
+#### Vector field
+
+![3D: Vector field in the Plot Gallery window](docs/plots/plot-13-04.png)
+
+#### Wireframe mesh
+
+![3D: Wireframe mesh in the Plot Gallery window](docs/plots/plot-13-05.png)
+
+#### Surface mesh
+
+![3D: Surface mesh in the Plot Gallery window](docs/plots/plot-13-06.png)
+
+#### Contour lines
+
+![3D: Contour lines in the Plot Gallery window](docs/plots/plot-13-07.png)
+
+#### Filled contour bands
+
+![3D: Filled contour bands in the Plot Gallery window](docs/plots/plot-13-08.png)
+
+#### Voxels
+
+![3D: Voxels in the Plot Gallery window](docs/plots/plot-13-09.png)
+
+#### Triangulated terrain
+
+![3D: Triangulated terrain in the Plot Gallery window](docs/plots/plot-13-10.png)
+
+</details>
+
+<details>
+<summary>Analysis — 13 examples</summary>
+
+#### Violin density
+
+![Analysis: Violin density in the Plot Gallery window](docs/plots/plot-14-00.png)
+
+#### Hexagonal binning
+
+![Analysis: Hexagonal binning in the Plot Gallery window](docs/plots/plot-14-01.png)
+
+#### Empirical distribution
+
+![Analysis: Empirical distribution in the Plot Gallery window](docs/plots/plot-14-02.png)
+
+#### Weighted histogram
+
+![Analysis: Weighted histogram in the Plot Gallery window](docs/plots/plot-14-03.png)
+
+#### Spectrogram
+
+![Analysis: Spectrogram in the Plot Gallery window](docs/plots/plot-14-04.png)
+
+#### Magnitude spectrum
+
+![Analysis: Magnitude spectrum in the Plot Gallery window](docs/plots/plot-14-05.png)
+
+#### Angle spectrum
+
+![Analysis: Angle spectrum in the Plot Gallery window](docs/plots/plot-14-06.png)
+
+#### Unwrapped phase spectrum
+
+![Analysis: Unwrapped phase spectrum in the Plot Gallery window](docs/plots/plot-14-07.png)
+
+#### Power spectral density
+
+![Analysis: Power spectral density in the Plot Gallery window](docs/plots/plot-14-08.png)
+
+#### Cross spectral density
+
+![Analysis: Cross spectral density in the Plot Gallery window](docs/plots/plot-14-09.png)
+
+#### Magnitude-squared coherence
+
+![Analysis: Magnitude-squared coherence in the Plot Gallery window](docs/plots/plot-14-10.png)
+
+#### Autocorrelation
+
+![Analysis: Autocorrelation in the Plot Gallery window](docs/plots/plot-14-11.png)
+
+#### Cross-correlation
+
+![Analysis: Cross-correlation in the Plot Gallery window](docs/plots/plot-14-12.png)
+
+</details>
 
 ### Traces, bars, and measurement
 
