@@ -32,6 +32,37 @@ static void check_pixel(int x, int y, int red, int green, int blue){
 
 /*========================================================================*/
 
+static void test_font_pixels(s_w95 *ctx, s_w95_gl *renderer){
+    const char *text = "éV";
+    int advance = w95_text_width(ctx, text);
+    CHECK(advance == 14);
+    w95_begin_frame(ctx, 64, 64, NULL);
+    w95_fill(ctx, (s_w95_rect){0, 0, 64, 64}, 0xffffffffu);
+    w95_text(ctx, 4, 4, text, 0x000000ffu);
+    w95_plot_vertical_text(ctx, 32, 32, text, 0x000000ffu);
+    w95_end_frame(ctx);
+    CHECK(!w95_error(ctx));
+    w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+
+    uint8_t pixels[64][64][4];
+    glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    bool fringe = false, overhang = false;
+
+    for(int y = 0; y < W95_FONT_LINE; ++y){
+        for(int x = 0; x <= advance; ++x){
+            const uint8_t *pixel = pixels[63 - (4 + y)][4 + x];
+            const uint8_t *rotated = pixels[63 - (31 - x)][32 + y];
+            CHECK(memcmp(pixel, rotated, 4) == 0);
+            fringe |= pixel[0] > 0 && pixel[0] < 255;
+            overhang |= x == advance && pixel[0] < 255;
+        }
+    }
+
+    CHECK(fringe && overhang);
+}
+
+/*========================================================================*/
+
 static void test_plot_pixels(s_w95 *ctx, s_w95_gl *renderer){
     const s_w95_color palette[] = {W95_RGBA(18, 73, 91, 255), W95_RGBA(216, 111, 15, 255)};
     const double cells[] = {0, 1, 1, NAN};
@@ -291,6 +322,47 @@ static void test_window_overflow(s_w95 *ctx, s_w95_gl *renderer){
 
 /*========================================================================*/
 
+static void test_window_title_gradient(s_w95 *ctx, s_w95_gl *renderer){
+    const char *titles[] = {"##Gradient upper", "##Gradient lower"};
+    const int top[] = {4, 34};
+    const int left[] = {10, 36, 106};
+    const int right[] = {166, 202, 240};
+    const int columns[] = {0, 27, 55};
+
+    for(int i = 0; i < 2; ++i){
+        w95_window_limits(ctx, titles[i], 1, 1, 0, 0);
+    }
+
+    for(int active = 0; active < 2; ++active){
+        w95_begin_frame(ctx, 64, 64, NULL);
+
+        for(int i = 0; i < 2; ++i){
+            CHECK(w95_begin_window(ctx, titles[i], (s_w95_rect){4, top[i], 56, 25}, NULL, W95_WINDOW_TITLE));
+            w95_end_window(ctx);
+        }
+
+        w95_window_raise(ctx, titles[active]);
+        w95_end_frame(ctx);
+        CHECK(!w95_error(ctx));
+        w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+
+        for(size_t i = 0; i < sizeof(columns) / sizeof(columns[0]); ++i){
+            int x = columns[i];
+            uint8_t pixel[4];
+            glReadPixels(4 + x, 63 - top[active], 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+
+            for(int channel = 0; channel < 3; ++channel){
+                int expected = left[channel] + ((right[channel] - left[channel]) * (2 * x + 1) + 56) / 112;
+                CHECK(abs(pixel[channel] - expected) <= 1);
+            }
+
+            check_pixel(4 + x, 63 - top[1 - active], 128, 128, 128);
+        }
+    }
+}
+
+/*========================================================================*/
+
 static void test_render(void){
     s_w95 *ctx = w95_create(NULL);
     CHECK(ctx);
@@ -375,10 +447,12 @@ static void test_render(void){
     glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
     CHECK(!mask[0] && mask[1] && !mask[2] && mask[3]);
 
+    test_font_pixels(ctx, renderer);
     test_plot_pixels(ctx, renderer);
     test_plot_line_antialias(ctx, renderer);
     test_window_shadows(ctx, renderer);
     test_window_overflow(ctx, renderer);
+    test_window_title_gradient(ctx, renderer);
     size_t before_release = w95_memory_used(ctx);
     w95_gl_delete_texture(renderer, image);
     w95_gl_destroy(renderer);

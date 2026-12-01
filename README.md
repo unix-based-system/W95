@@ -114,6 +114,6 @@ The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the st
 
 ## Font and third-party licenses
 
-The header embeds a proportional, monochrome 12-pixel font derived from Liberation Sans Regular 2.1.5. Its bitmap data carries the SIL Open Font License 1.1. The full notice and attribution to Google Corporation and Red Hat, Inc. appear alongside the glyph data in `w95.h`. The atlas is built from that data once by the renderer. [Original font license](https://github.com/liberationfonts/liberation-fonts/blob/2.1.5/LICENSE)
+The header embeds a proportional, antialiased 12-pixel font derived from Liberation Sans Regular 2.1.5. Its bitmap data carries the SIL Open Font License 1.1. The full notice and attribution to Google Corporation and Red Hat, Inc. appear alongside the glyph data in `w95.h`. The renderer builds the atlas from the embedded data without loading a font file. [Original font license](https://github.com/liberationfonts/liberation-fonts/blob/2.1.5/LICENSE)
 
 The optional platform adapter links against the host’s GLFW installation. GLFW is distributed under the zlib/libpng license. [GLFW license](https://www.glfw.org/license.html)

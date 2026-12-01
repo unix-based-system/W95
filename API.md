@@ -48,13 +48,15 @@ Tab and Shift+Tab follow submission order among eligible controls in the active 
 
 Use `w95_fill`, `w95_outline` and `w95_triangle` for solid geometry. A filled rectangle one pixel wide or high forms a vertical or horizontal line. `w95_bevel(ctx, rect, sunken)` draws themed border edges. `w95_focus_ring(ctx, rect)` draws a dotted outline.
 
-`w95_text` and `w95_text_n` draw at the supplied top-left position. `w95_text_width` and `w95_text_width_n` measure with the same glyph advances. The length in the `_n` variants is a byte count. The embedded proportional bitmap font covers printable ASCII, Latin-1 and additional Western characters such as the euro sign. UTF-8 input outside the available glyph set uses a replacement glyph. `W95_FONT_LINE` gives the line height.
+`w95_text` and `w95_text_n` draw at the supplied top-left position. `w95_text_width` and `w95_text_width_n` measure with the same glyph advances. The length in the `_n` variants is a byte count. The embedded antialiased 12-pixel font covers printable ASCII, Latin-1 and additional Western characters such as the euro sign. UTF-8 input outside the available glyph set uses a replacement glyph. `W95_FONT_LINE` gives the line height.
 
 `w95_picture(ctx, rect, texture, u0, v0, u1, v1, tint)` draws a textured quad. UVs run from 0 through 1 across an entire texture, with `(0, 0)` at the upper left. Opaque white preserves the image colors. All primitives use the current clip and draw layer.
 
 ## MDI windows, menus and popups
 
 Call `w95_workspace(ctx, rect)` each frame before submitting child windows. Reserve space for application menus and status bars when choosing this rectangle. Hit testing starts with the preceding frame’s window geometry. Submit an externally opened modal before interactive siblings on the frame when it first appears so it can take ownership of that input sample. Use a unique full title for each window. A hidden suffix lets two windows share a caption.
+
+Active title bars fade horizontally from `w95_style(ctx)->title` to `title_end`. The default colors are navy (`#0A246A`) and light blue (`#A6CAF0`). Set `title_end` to zero for a solid active title bar. Inactive title bars use `inactive_title`.
 
 The default desktop color is Marine Blue (`#365880`). Window shadows are off by default. Set `w95_style(ctx)->window_shadows = true;` before submitting windows to draw a translucent shadow three logical pixels down and to the right, clipped to the workspace. Clicks pass through the shadow.
 

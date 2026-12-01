@@ -127,7 +127,13 @@ static void test_value_label(void){
     int glyph = w95_text_width(ctx, "€");
     const s_w95_rect cells[] = {{10, 4, 90, 30}, {10, 4, glyph + 2, 30}, {10, 4, 90, 15}, {10, 4, glyph - 1, 10}};
     const int scales[] = {2, 1, 1, 1};
-    float u = 0.0f;
+    s_w95_vertex unscaled[4];
+    w95_begin_frame(ctx, 120, 60, NULL);
+    w95_text(ctx, 0, 0, "€", 0x116622ffu);
+    w95_end_frame(ctx);
+    s_w95_draw_data plain = w95_draw_data(ctx);
+    assert(plain.vertex_count == 4);
+    memcpy(unscaled, plain.vertices, sizeof(unscaled));
 
     for(size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); ++i){
         s_w95_rect cell = cells[i];
@@ -141,13 +147,16 @@ static void test_value_label(void){
         assert(!w95_error(ctx) && data.command_count == 1 && data.vertex_count == 8);
         assert(data.commands[0].texture == W95_FONT_TEXTURE && data.commands[0].clip.w == cell.w);
         const s_w95_vertex *v = data.vertices;
-        assert(v[1].x - v[0].x == glyph * scale && v[2].y - v[0].y == W95_FONT_LINE * scale);
-        assert(v[4].x == v[0].x + 1 && v[5].x == cell.x + cell.w && v[4].y == v[0].y);
-        assert(v[0].y == cell.y + (cell.h - W95_FONT_LINE * scale) / 2);
+        int x = cell.x + cell.w - glyph * scale - 1;
+        int y = cell.y + (cell.h - W95_FONT_LINE * scale) / 2;
+
+        for(int j = 0; j < 4; ++j){
+            assert(v[j].x == x + unscaled[j].x * scale && v[j].y == y + unscaled[j].y * scale);
+            assert(v[j + 4].x == v[j].x + 1 && v[j + 4].y == v[j].y);
+            assert(v[j].u == unscaled[j].u && v[j].v == unscaled[j].v);
+        }
+
         assert(v[0].r == 0x11 && v[0].g == 0x66 && v[0].b == 0x22);
-        assert((v[1].u - v[0].u) * W95_FONT_WIDTH == glyph);
-        assert(!i || v[0].u == u);
-        u = v[0].u;
     }
 
     w95_destroy(ctx);
