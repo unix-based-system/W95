@@ -112,8 +112,43 @@ static void test_password_render(void){
 
 /*========================================================================*/
 
+static void test_value_label(void){
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx);
+    int glyph = w95_text_width(ctx, "€");
+    const s_w95_rect cells[] = {{10, 4, 90, 30}, {10, 4, glyph + 2, 30}, {10, 4, 90, 15}, {10, 4, glyph - 1, 10}};
+    const int scales[] = {2, 1, 1, 1};
+    float u = 0.0f;
+
+    for(size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); ++i){
+        s_w95_rect cell = cells[i];
+        int scale = scales[i];
+        w95_begin_frame(ctx, 120, 60, NULL);
+        w95_next_rect(ctx, cell);
+        w95_value_label(ctx, "€\nunused", W95_RIGHT, 0x116622ffu, 2);
+        w95_end_frame(ctx);
+
+        s_w95_draw_data data = w95_draw_data(ctx);
+        assert(!w95_error(ctx) && data.command_count == 1 && data.vertex_count == 8);
+        assert(data.commands[0].texture == W95_FONT_TEXTURE && data.commands[0].clip.w == cell.w);
+        const s_w95_vertex *v = data.vertices;
+        assert(v[1].x - v[0].x == glyph * scale && v[2].y - v[0].y == W95_FONT_LINE * scale);
+        assert(v[4].x == v[0].x + 1 && v[5].x == cell.x + cell.w && v[4].y == v[0].y);
+        assert(v[0].y == cell.y + (cell.h - W95_FONT_LINE * scale) / 2);
+        assert(v[0].r == 0x11 && v[0].g == 0x66 && v[0].b == 0x22);
+        assert((v[1].u - v[0].u) * W95_FONT_WIDTH == glyph);
+        assert(!i || v[0].u == u);
+        u = v[0].u;
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 void test_widgets(void){
     test_password_render();
+    test_value_label();
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
 

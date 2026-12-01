@@ -603,7 +603,23 @@ static void demo_properties(s_w95 *ctx, s_demo *app, int w){
 
             w95_label(ctx, "Pattern contrast");
             w95_slider(ctx, "##contrast", &settings->intensity, 0.0f, 1.0f);
+            char contrast[16];
+            snprintf(contrast, sizeof(contrast), "%.0f%%", 100.0 * settings->intensity);
+            int readout_width = w95_text_width(ctx, "100%") * 2 + 1;
+            int bar_width = w95_available(ctx).w - readout_width - s->spacing;
+
+            if(bar_width > 0){
+                w95_next_size(ctx, bar_width, 2 * W95_FONT_LINE);
+            }
+
             w95_progress(ctx, settings->intensity);
+
+            if(bar_width > 0){
+                w95_same_line(ctx);
+            }
+
+            w95_next_size(ctx, readout_width, 2 * W95_FONT_LINE);
+            w95_value_label(ctx, contrast, W95_RIGHT, s->text, 2);
             w95_label(ctx, "Preview scale");
 
             int preset = settings->zoom == 1.0f ? 0 : settings->zoom == 2.0f ? 1 : -1;
@@ -732,6 +748,28 @@ static void demo_glfw_error(int code, const char *description){
 
 /*========================================================================*/
 
+static bool demo_input_changed(const s_w95_input *in, int mx, int my){
+    if(in->mx != mx || in->my != my || in->wheel_x || in->wheel_y || in->text[0]){
+        return true;
+    }
+
+    for(int i = 0; i < W95_MOUSE_COUNT; ++i){
+        if(in->pressed[i] || in->released[i]){
+            return true;
+        }
+    }
+
+    for(int i = 0; i < W95_KEY_COUNT; ++i){
+        if(in->key[i]){
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
 int main(int argc, char **argv){
     bool smoke = false, gallery_open = false, gallery_smoke = false;
     int requested_scale = 0;
@@ -808,14 +846,27 @@ int main(int argc, char **argv){
     demo_files(app);
     app->gallery.open = gallery_open;
     int frames = 0;
-    double last_frame = glfwGetTime();
+    double last_frame = glfwGetTime(), hover_deadline = 0;
+    bool settle = true;
     result = EXIT_SUCCESS;
 
     while(!glfwWindowShouldClose(window)){
-        if(!smoke && frames > 0 && !app->applied.details && !gallery_animating(&app->gallery) && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS){
-            glfwWaitEventsTimeout(0.1);
-        }else{
+        bool continuous = smoke || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+
+        if(continuous || settle){
             glfwPollEvents();
+        }else if(hover_deadline > 0){
+            double remaining = hover_deadline - glfwGetTime();
+
+            if(remaining > 0){
+                glfwWaitEventsTimeout(remaining);
+            }
+
+            if(glfwGetTime() >= hover_deadline){
+                hover_deadline = 0;
+            }
+        }else{
+            glfwWaitEvents();
         }
 
 #ifdef GLFW_SCALE_TO_MONITOR
@@ -833,9 +884,17 @@ int main(int argc, char **argv){
         }
 
         double start = glfwGetTime();
+        int old_x = w95_input(ctx)->mx, old_y = w95_input(ctx)->my;
         w95_glfw_begin(backend, app->scale);
         s_w95_rect desktop = w95_available(ctx);
         demo_frame(ctx, app, desktop.w, desktop.h);
+        settle = !frames || demo_input_changed(w95_input(ctx), old_x, old_y) || desktop.w != app->last.width || desktop.h != app->last.height;
+
+        if(settle || continuous){
+            //<----- paint the interaction result on the next frame and the delayed tooltip after a stationary hover.
+            hover_deadline = glfwGetTime() + 0.52;
+        }
+
         w95_end_frame(ctx);
         double rendered_at = glfwGetTime();
         w95_glfw_render(backend);

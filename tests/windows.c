@@ -6,7 +6,7 @@ typedef struct {
     bool left, right, modal;
     int left_clicks, right_clicks, root_clicks, command, selected;
     int client_submissions;
-    s_w95_rect left_client, right_client, combo;
+    s_w95_rect left_client, right_client, right_viewport, combo;
     double time;
 } s_test_desktop;
 
@@ -48,6 +48,7 @@ static void test_frame(s_w95 *ctx, s_test_desktop *desk, s_w95_input input){
     if(w95_begin_window(ctx, "Right", (s_w95_rect){95, 70, 240, 190}, &desk->right, W95_WINDOW_DEFAULT)){
         ++desk->client_submissions;
         desk->right_client = w95_available(ctx);
+        desk->right_viewport = w95_window_client(ctx);
         w95_next_rect(ctx, (s_w95_rect){0, 15, 100, 28});
         desk->right_clicks += w95_button(ctx, "right");
         w95_window_content_size(ctx, 0, 600);
@@ -55,6 +56,8 @@ static void test_frame(s_w95 *ctx, s_test_desktop *desk, s_w95_input input){
     }
 
     w95_message_box(ctx, "Modal", "The message", &desk->modal);
+    s_w95_rect outside = w95_window_client(ctx);
+    assert(!outside.x && !outside.y && !outside.w && !outside.h);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 }
@@ -112,9 +115,14 @@ static void test_window_geometry(s_w95 *ctx, s_test_desktop *desk){
     assert(desk->client_submissions == submissions + 1);
 
     int old_y = desk->right_client.y;
+    s_w95_rect viewport = desk->right_viewport;
+    int padding = w95_style(ctx)->padding;
+    assert(viewport.y + padding == old_y && viewport.h - 2 * padding == desk->right_client.h);
     test_frame(ctx, desk, (s_w95_input){.mx = x + 20, .my = y + 35, .wheel_y = -1});
     test_frame(ctx, desk, (s_w95_input){0});
     assert(desk->right_client.y < old_y);
+    assert(desk->right_viewport.x == viewport.x && desk->right_viewport.y == viewport.y);
+    assert(desk->right_viewport.w == viewport.w && desk->right_viewport.h == viewport.h);
     test_click(ctx, desk, close_x, button_y);
     assert(!desk->right);
 }
