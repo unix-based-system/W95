@@ -49,6 +49,7 @@ typedef struct {
     s_w95_color face, light, highlight, shadow, dark, text, disabled, field, selection, selection_text;
     s_w95_color title, title_text, inactive_title, inactive_text, desktop, workspace, alternate, tip;
     int padding, spacing, control_h, title_h, scrollbar, icon_size, check_size, row_h, min_thumb;
+    bool window_shadows;
 } s_w95_style;
 
 typedef struct {
@@ -1213,7 +1214,7 @@ s_w95 *w95_create(const s_w95_allocator *allocator){
         .inactive_title = 0x808080ffu, .inactive_text = 0xc0c0c0ffu, .desktop = 0x008080ffu,
         .workspace = 0x808080ffu, .alternate = 0xf1f1f1ffu, .tip = 0xffffe1ffu,
         .padding = 6, .spacing = 4, .control_h = 23, .title_h = 19, .scrollbar = 16,
-        .icon_size = 16, .check_size = 13, .row_h = 18, .min_thumb = 10
+        .icon_size = 16, .check_size = 13, .row_h = 18, .min_thumb = 10, .window_shadows = true
     };
 
     return ctx;
@@ -3072,6 +3073,16 @@ bool w95_begin_window(s_w95 *ctx, const char *title, s_w95_rect initial, bool *o
     win->shown = w95_window_display(ctx, slot);
     inner = w95_inset(win->shown, border);
     bar = (s_w95_rect){inner.x, inner.y, inner.w, w95_min(inner.h, title_h)};
+
+    if(ctx->style.window_shadows){
+        //<----- draw the two exposed edges on the window's layer while the workspace clip is active.
+        s_w95_rect r = win->shown;
+        int dx = w95_min(3, r.w), dy = w95_min(3, r.h);
+        const s_w95_color ink = W95_RGBA(0, 0, 0, 90);
+        w95_fill(ctx, (s_w95_rect){w95_coord((int64_t)r.x + r.w), w95_coord((int64_t)r.y + dy), dx, r.h - dy}, ink);
+        w95_fill(ctx, (s_w95_rect){w95_coord((int64_t)r.x + dx), w95_coord((int64_t)r.y + r.h), r.w, dy}, ink);
+    }
+
     ctx->clip = w95_intersection(ctx->clip, win->shown);
     w95_fill(ctx, win->shown, ctx->style.face);
 

@@ -23,7 +23,7 @@ typedef struct {
 } s_demo_file;
 
 typedef struct {
-    bool details, grid, preview, extra_tab, stripes;
+    bool details, grid, preview, extra_tab, stripes, window_shadows;
     int pattern, color, archive, spacing;
     s_w95_color custom_color;
     float intensity, zoom;
@@ -634,7 +634,7 @@ static void demo_monitor(s_w95 *ctx, const s_demo *app){
 /*========================================================================*/
 
 static bool demo_settings_changed(const s_demo_settings *a, const s_demo_settings *b){
-    return a->details != b->details || a->grid != b->grid || a->preview != b->preview || a->extra_tab != b->extra_tab || a->stripes != b->stripes ||
+    return a->window_shadows != b->window_shadows || a->details != b->details || a->grid != b->grid || a->preview != b->preview || a->extra_tab != b->extra_tab || a->stripes != b->stripes ||
            a->pattern != b->pattern || a->color != b->color || a->custom_color != b->custom_color || a->archive != b->archive || a->spacing != b->spacing ||
            a->intensity != b->intensity || a->zoom != b->zoom || strcmp(a->machine, b->machine) || strcmp(a->note, b->note);
 }
@@ -680,6 +680,8 @@ static void demo_properties(s_w95 *ctx, s_demo *app, int w){
                 settings->custom_color = color;
             }
         }else if(app->tab == 1){
+            w95_checkbox(ctx, "Show window shadows", &settings->window_shadows);
+
             if(w95_group_begin(ctx, "Directory view", 128)){
                 w95_checkbox(ctx, "Show grid lines", &settings->grid);
                 w95_checkbox(ctx, "Alternate row colors", &settings->stripes);
@@ -798,6 +800,7 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int w, int h){
     s_w95_style *s = w95_style(ctx);
     int bottom = h - 27;
     s_w95_rect workspace = {0, 56, w, bottom > 56 ? bottom - 56 : 0};
+    s->window_shadows = app->applied.window_shadows;
     w95_workspace(ctx, workspace);
     demo_wallpaper(ctx, workspace, &app->applied, app->patterns);
     w95_message_box(ctx, "Desktop Explorer", app->message, &app->about);
@@ -918,7 +921,8 @@ int main(int argc, char **argv){
     }
 
     app->computer = app->drive = app->display = true;
-    app->applied = (s_demo_settings){.custom_color = demo_swatches[0], .preview = true, .extra_tab = true, .archive = 2, .spacing = 3, .intensity = 0.45f, .zoom = 1.0f};
+    app->applied = (s_demo_settings){.custom_color = demo_swatches[0], .preview = true, .extra_tab = true, .archive = 2, .spacing = 3, .intensity = 0.45f, .zoom = 1.0f,
+                                     .window_shadows = w95_style(ctx)->window_shadows};
     app->scale = requested_scale ? requested_scale : 1;
     app->icon = -1;
     app->columns[0] = (s_w95_column){"Name", W95_COL_WEIGHT, 2, 0};

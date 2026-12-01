@@ -66,6 +66,71 @@ static void test_plot_pixels(s_w95 *ctx, s_w95_gl *renderer){
 
 /*========================================================================*/
 
+static int window_pixel_gray(int x, int y){
+    uint8_t pixel[4];
+    glReadPixels(x, 63 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    CHECK(pixel[0] == pixel[1] && pixel[1] == pixel[2]);
+
+    return pixel[0];
+}
+
+/*========================================================================*/
+
+static void window_shadow_frame(s_w95 *ctx, s_w95_gl *renderer, unsigned flags, bool raise_back){
+    w95_begin_frame(ctx, 64, 64, NULL);
+    w95_fill(ctx, (s_w95_rect){0, 0, 64, 64}, 0xffffffffu);
+    w95_workspace(ctx, (s_w95_rect){2, 2, 56, 56});
+
+    if(w95_begin_window(ctx, "Back", (s_w95_rect){20, 23, 38, 27}, NULL, 0)){
+        w95_end_window(ctx);
+    }
+
+    if(w95_begin_window(ctx, "Front", (s_w95_rect){8, 8, 32, 28}, NULL, flags)){
+        w95_end_window(ctx);
+    }
+
+    if(raise_back){
+        w95_window_raise(ctx, "Back");
+    }
+
+    w95_end_frame(ctx);
+    CHECK(!w95_error(ctx));
+    w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+}
+
+/*========================================================================*/
+
+static void test_window_shadows(s_w95 *ctx, s_w95_gl *renderer){
+    s_w95_style *style = w95_style(ctx);
+    CHECK(style->window_shadows);
+    int face = (int)(style->face >> 24);
+    w95_window_limits(ctx, "Back", 1, 1, 0, 0);
+    w95_window_limits(ctx, "Front", 1, 1, 0, 0);
+    window_shadow_frame(ctx, renderer, 0, false);
+
+    //<----- the right edge falls on the lower window; the bottom edge falls on the white desktop.
+    int overlap = window_pixel_gray(41, 30);
+    int desktop = window_pixel_gray(15, 37);
+    CHECK(overlap > 0 && overlap < face && desktop > 0 && desktop < 255);
+    CHECK(window_pixel_gray(58, 30) == 255);
+    window_shadow_frame(ctx, renderer, 0, true);
+    CHECK(window_pixel_gray(41, 30) == face);
+
+    style->window_shadows = false;
+    window_shadow_frame(ctx, renderer, W95_WINDOW_MODAL, false);
+    CHECK(window_pixel_gray(41, 30) == face && window_pixel_gray(15, 37) == 255);
+    style->window_shadows = true;
+    window_shadow_frame(ctx, renderer, W95_WINDOW_MODAL, false);
+    CHECK(window_pixel_gray(41, 30) == overlap && window_pixel_gray(15, 37) == desktop);
+
+    CHECK(w95_window_set_placement(ctx, "Front", (s_w95_window_placement){.bounds = {8, 8, 32, 28}, .minimized = true}));
+    window_shadow_frame(ctx, renderer, W95_WINDOW_TITLE | W95_WINDOW_MINIMIZE, false);
+    CHECK(window_pixel_gray(15, 57) == desktop && window_pixel_gray(15, 58) == 255);
+    CHECK(window_pixel_gray(41, 15) == 255);
+}
+
+/*========================================================================*/
+
 static void test_render(void){
     s_w95 *ctx = w95_create(NULL);
     CHECK(ctx);
@@ -151,6 +216,7 @@ static void test_render(void){
     CHECK(!mask[0] && mask[1] && !mask[2] && mask[3]);
 
     test_plot_pixels(ctx, renderer);
+    test_window_shadows(ctx, renderer);
     size_t before_release = w95_memory_used(ctx);
     w95_gl_delete_texture(renderer, image);
     w95_gl_destroy(renderer);
