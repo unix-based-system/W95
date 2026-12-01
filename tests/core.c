@@ -16,6 +16,10 @@ void test_commands(void);
 void test_logs(void);
 void test_series(void);
 void test_plot_engine(void);
+void test_plot_charts(void);
+void test_plot_fields(void);
+void test_plot_spatial(void);
+void test_plot_analysis(void);
 void test_plot_layout(void);
 
 typedef struct{
@@ -227,6 +231,10 @@ int main(void){
     test_logs();
     test_series();
     test_plot_engine();
+    test_plot_charts();
+    test_plot_fields();
+    test_plot_spatial();
+    test_plot_analysis();
     test_plot_layout();
     puts("All core, window, widget and plotting tests passed.");
 

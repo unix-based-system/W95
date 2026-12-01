@@ -199,6 +199,111 @@ Use `w95_plot_series(ctx, kind, series, xy, options)` for the following items. E
 | `w95_plot_image`, `w95_plot_text`, `w95_plot_dummy` | Place a GUI texture with UV bounds, a text anchor or a legend-only entry in a plot. `w95_plot_text_ex` adds pixel offsets and vertical text. |
 | `w95_sparkline`, `w95_summarize` | Draw a compact stand-alone line plot, or compute finite count, extrema, arithmetic mean and sample standard deviation from a numeric view. |
 
+### Chart layouts
+
+| Function | Inputs and behavior |
+| --- | --- |
+| `w95_plot_stackplot` | Supply one series and XY view per layer. All layers share their sample count and X coordinates. `W95_STACK_ZERO` stacks positive and negative samples separately. `W95_STACK_CENTER` centers the envelope. `W95_STACK_WIGGLE` chooses a baseline that minimizes slope changes for a nonnegative streamgraph. Hiding a layer recomputes the visible stack. A missing sample breaks that layer. |
+| `w95_plot_events`, `w95_plot_broken_bars` | Events mark scalar positions. For broken bars, X is the interval start and Y is its nonnegative duration. Supply the lane's center and full height in data units. Set `vertical_lane` to exchange the axes. |
+| `w95_plot_confidence_ellipse` | Computes the mean and sample covariance of paired finite observations. Supply a probability between zero and one and select an outline or filled ellipse. The radius uses the two-dimensional Gaussian probability contour. At least two finite pairs are required. |
+| `w95_plot_polar_bars` | Each X value is a sector's center angle in radians. Each positive Y value gives its radial height above the common inner radius. Angular width is in radians. |
+| `w95_plot_nested_donut` | Rings run from the hole outward. Each has its own slice series and weights. Each ring normalizes independently. To align parent and child boundaries, order the outer slices by parent and supply matching group totals. |
+| `w95_plot_packed_bubbles` | Each positive finite value is a disk area in squared data units. Supply a series per source value and a nonnegative gap in data units. The layout places larger disks first and preserves their positions when legend entries are hidden. Use equal axes for circular disks, rings and polar bars. |
+| `w95_plot_sankey` | Supply nodes and weighted links. The layout places a directed acyclic graph into columns. Ribbon widths use the same flow scale throughout. A node's height accommodates the larger of its incoming and outgoing totals. Node labels and colors are optional. A cycle, invalid index or nonpositive flow rejects the submission. |
+
+### Maps and curvilinear coordinates
+
+`w95_plot_projected(ctx, series, projection, data, scatter)` maps each XY sample before fitting and drawing. Geographic inputs use longitude and latitude in degrees. The built-in spherical projections are equirectangular, Aitoff, Hammer, Mollweide, Lambert azimuthal equal-area and Mercator. Set `central_longitude` to move the map seam. Lambert also takes `central_latitude`. Paths interpolate in longitude and latitude and split at the map seam. Mercator excludes the poles and Lambert excludes its center's antipode.
+
+`W95_PROJ_SKEW_LOG_P` accepts temperature in X and positive pressure in Y. It maps Y to `log(reference_pressure / pressure)` and adds `skew * projected_y` to the temperature. The reference defaults to 1000 in the caller's pressure units. For other coordinate systems, supply `W95_PROJ_CUSTOM` and a forward callback that returns false outside its domain.
+
+Submit `w95_plot_graticule` with source-coordinate ranges, tick spacing and optional labels to draw projected coordinate lines. Each axis supports up to 1,024 lines. Hide the rectangular grid and ticks with ordinary axis flags. `w95_project_point` maps an individual coordinate for annotations. Native pan, zoom and coordinate queries operate in the projected plane. The Projections gallery includes runnable map, sounding and custom grid examples.
+
+### Scalar grids and triangular meshes
+
+`s_w95_field_grid` counts **nodes** in `rows` and `cols`. Each dimension needs at least two nodes. Leave `x` or `y` empty to use zero-based unit spacing on that axis, or supply `cols` x coordinates and `rows` y coordinates for a rectilinear grid. For a curvilinear grid, set `curvilinear = true` and supply both coordinates for every node. Grid nodes and cells use row-major order. Each quadrilateral should be convex with boundary vertices in grid order.
+
+`s_w95_tri_mesh` accepts a vertex XY view, a pointer to packed `uint32_t` index triples and a triangle count. Either winding works. Invalid indices, degenerate faces and faces with nonfinite coordinates or required samples are skipped. The series descriptors are copied. Coordinate, index, level and value arrays must stay available through `w95_plot_end`.
+
+| Function | Inputs and rendering |
+| --- | --- |
+| `w95_plot_contour` | Grid, one scalar per node, ascending distinct finite levels, and a `filled` flag. Isolines use the series stroke. Adjacent levels bound colored bands. |
+| `w95_plot_tricontour` | Indexed mesh, one scalar per vertex, ascending levels and a `filled` flag. Uses linear interpolation inside each triangle. |
+| `w95_plot_quadmesh` | Grid, one scalar per **cell**, color range, and optional outlines. A grid with R rows and C columns needs (R − 1) × (C − 1) values. |
+| `w95_plot_triplot` | Indexed mesh. Draws triangle edges with the series color, thickness and pattern. |
+| `w95_plot_tripcolor` | Indexed mesh, scalar view, `per_vertex`, color range and optional outlines. Each triangle receives its own value or the arithmetic mean of its three vertices. |
+
+Rectangular contours use piecewise-linear interpolation. A quad containing a bilinear saddle splits around its saddle point to preserve the level-dependent connectivity. Filled contours require at least two levels and leave values outside the specified bands empty. On an internal band boundary, a constant-valued face belongs to the higher band. Bands sample the plot colormap in level order. Mesh colors use the supplied scalar range or the finite sample range when the limits are equal or unordered. Constant ranges select the midpoint color. Mesh and band fills honor series opacity.
+
+~~~c
+double x[] = {0, 1, 4}, y[] = {2, 5};
+double sensor[] = {1, 3, 5, 2, 4, 6}, levels[] = {1, 2, 4, 6};
+s_w95_field_grid grid = {.rows = 2, .cols = 3, .x = w95_values(x, 3), .y = w95_values(y, 2)};
+w95_plot_contour(ctx, (s_w95_series){.label = "Temperature"}, grid, w95_values(sensor, 6), w95_values(levels, 4), true);
+~~~
+
+### Vector fields
+
+| Function | Inputs and rendering |
+| --- | --- |
+| `w95_plot_quiver` | XY origins, corresponding U and V components, positive data-unit scale. Arrow tips lie at `(x + scale*u, y + scale*v)`. Both ends contribute to fitting. The series marker size controls the arrowhead. |
+| `w95_plot_barbs` | XY origins, corresponding eastward and northward wind components in knots, and a staff length in logical pixels up to 512. Staffs point upwind. A half feather denotes 5 knots, a full feather 10, and a pennant 50. Magnitudes round to the nearest 5 knots and saturate at 500. Calm readings use an open circle. |
+| `w95_plot_streamlines` | Rectilinear grid, one U and V component per node, XY seeds, positive maximum step length in data units, maximum steps per seed and direction, and a bidirectional flag. Explicit axes must increase strictly. |
+
+Streamlines integrate the normalized bilinearly interpolated velocity with a midpoint step limited by grid boundaries. Each direction takes at most 4,096 steps. Missing vectors, stagnation and domain boundaries terminate a trace. Fitting uses the grid domain. All field plots participate in ordinary series visibility, axis selection, nearest-point picking and plot metrics.
+
+### Spatial plots
+
+Call `w95_plot_spatial(ctx, series, camera, layers, count)` inside an ordinary plot. A scene shares the series legend entry, visibility, axes, stroke, marker, fill, and opacity. Put overlapping layers in the same submission so their primitives share the depth sort. Layer descriptors are copied. The XYZ points, triangle indices, vectors, colors, and contour levels must remain valid through `w95_plot_end`.
+
+`s_w95_camera3` looks at `target` with an orthographic, Z-up camera. Azimuth and elevation are in radians. At zero angles, X points right, Z points up, and the camera looks along positive Y. Use `w95_project3(camera, point, &xy, &depth)` to position annotations or inspect depth. The depth output is optional. Larger values are closer. The ordinary plot axes measure the projected plane. `W95_PLOT_EQUAL` preserves its aspect ratio. Adjust the angles to orbit, the target to change the center, or use ordinary plot pan and zoom.
+
+| Layer kind | Required data and interpretation |
+| --- | --- |
+| `W95_3D_LINE`, `W95_3D_SCATTER` | `points[count]` contains XYZ positions. Nonfinite coordinates break a line or omit a point. Scatter uses the series marker and marker size. |
+| `W95_3D_BARS`, `W95_3D_STEMS` | Each point is a tip above or below `baseline` on Z. Columns have footprint `size.x` by `size.y`, centered on XY. A stem draws a tip marker when the series specifies one. |
+| `W95_3D_ARROWS` | `points[i]` is the tail and `vectors[i]` its XYZ displacement. The arrowhead is sized in logical pixels and shortens for short projected vectors. |
+| `W95_3D_WIREFRAME`, `W95_3D_SURFACE` | Supply at least two rows and columns, and exactly `rows * cols` XYZ points in row-major order. A wireframe connects row and column neighbors. A surface splits each cell along its top-left to bottom-right diagonal. Missing vertices leave holes in incident primitives. |
+| `W95_3D_CONTOUR`, `W95_3D_BANDS` | Use the same grid or indexed mesh and supply a strictly increasing array of finite Z levels. Lines interpolate crossings on the triangles. Bands split the triangles at those elevations and color the intervals, including the two unbounded end intervals, using the active colormap. |
+| `W95_3D_VOXELS` | Each point is the center of an occupied box. All three components of `size` are positive full side lengths. Supply occupied cells only for a sparse volume. |
+
+For a triangular mesh, provide `indices` and `triangles` in place of grid dimensions. Each consecutive triple of zero-based `uint32_t` indices identifies one face in `points[count]`. Wireframes draw shared edges once. Surfaces, contour lines, and filled bands follow exactly the supplied triangles, including gaps and irregular boundaries. Faces containing an out-of-range index, a repeated index, or a nonfinite vertex are skipped.
+
+Optional `colors[count]` overrides the layer's `color`. Otherwise a nonempty `color_range` maps Z to the plot colormap. Omit both to use series colors. Grid surfaces and contours use the cell's top-left color for explicit per-sample colors. Indexed faces use the first vertex's color and indexed wireframe edges use the lower-indexed endpoint's color. Color-mapped surfaces sample triangle mean height. Filled contour bands use the interval colormap. Boxes show their camera-facing sides with distinct shading. Fitting includes projected geometry, including box footprints, vector endpoints, and stem baselines. Missing coordinates are skipped.
+
+Rendering uses the existing 2D triangle backend. In scenes with 3D bars, the renderer uses the planes of the visible column faces to order overlapping geometry from back to front. For heavily intersecting scenes, each scene has a subdivision work and memory limit. Remaining pieces use approximate depth order when the limit is reached. In other scenes it sorts primitives by mean camera depth, preserving input order for ties. Intersecting surfaces can require subdivision for exact occlusion. Separate series keep the plot's ordinary series order. The metrics count source points or indexed faces visited during drawing and primitives that emitted visible geometry.
+
+### Distributions and binned observations
+
+All four functions submit a standard legend series. Data views and explicit edges must remain valid through `w95_plot_end`. The library computes the distribution once for each visible series per submission and shares its result between fitting and drawing.
+
+| Function | Inputs and behavior |
+| --- | --- |
+| `w95_plot_violin` | Places a mirrored Gaussian kernel density estimate at `position`. Its widest point is `half_width` on either side. `bandwidth` is in sample units. Zero selects the Gaussian normal-reference bandwidth, with a fallback for constant data. `points` defaults to 96. The evaluation grid extends three bandwidths past the finite sample extrema. `horizontal` exchanges the axes. |
+| `w95_plot_hexbin` | Bins finite XY observations inside the supplied inclusive X and Y ranges into a staggered hexagonal lattice. `columns` and `rows` specify the number of center spacings across each range. Boundary cells are clipped at the supplied limits. Nonempty cells use the plot colormap scaled to the largest count. |
+| `w95_plot_ecdf` | Sorts finite observations and draws their exact right-continuous empirical distribution. Ties form one jump. `complementary` draws the fraction strictly greater than each observation. |
+| `w95_plot_histogram_edges` | Uses at least two finite, strictly increasing edges. Each bin includes its lower edge, and the last bin includes the final edge. An empty weight view supplies unit weights. A supplied weight view must match the sample count. Finite weights may be positive, zero, or negative. Nonfinite observations or weights contribute zero. |
+
+The weighted histogram supports the existing histogram flags. With `W95_HIST_DENSITY`, each bar equals its included weight divided by the total included weight and its own width. With both density and cumulative flags, heights give cumulative weight divided by the signed total. If the total weight is zero, density is undefined and no bars are drawn. `W95_HIST_INCLUDE_OUTLIERS` includes outside weights in the denominator and weights below the first edge in the cumulative baseline. `W95_HIST_HORIZONTAL` exchanges the axes.
+
+### Spectral estimates and correlation
+
+`w95_plot_spectrum(ctx, series, kind, signal, reference, options)` takes real-valued sample views. `options.sample_rate` is in samples per second and defaults to 1. `length` is a power-of-two transform length of at least two samples. Zero selects the largest power of two up to both the signal length and 256. The default window is a periodic Hann window. Set `rectangular` for uniform weighting or `remove_mean` to subtract each segment's mean before windowing. All frequency outputs are one-sided, spanning DC through Nyquist.
+
+| Kind | Plotted values |
+| --- | --- |
+| `W95_SPECTRUM_MAGNITUDE` | First segment's one-sided amplitude spectrum, corrected for window gain. A bin-centered sinusoid with a rectangular window reads its peak amplitude. |
+| `W95_SPECTRUM_ANGLE` | First segment's Fourier angles in radians from −π to π. |
+| `W95_SPECTRUM_PHASE` | First segment's angles unwrapped along increasing frequency. |
+| `W95_SPECTRUM_PSD` | Welch average of segment power spectral densities, in signal units squared per hertz. |
+| `W95_SPECTRUM_CSD` | Welch cross spectrum of two equal-length views, using the conjugate of the signal transform times the reference transform. `component` selects `W95_CSD_MAGNITUDE` (default), `W95_CSD_REAL`, or `W95_CSD_IMAGINARY` after averaging. |
+| `W95_SPECTRUM_COHERENCE` | Magnitude squared of the averaged cross spectrum divided by the product of the averaged power spectra. Results lie between zero and one. A zero-power denominator leaves a gap. |
+| `W95_SPECTROGRAM` | Colormap of per-segment PSD, with time in seconds along X and frequency in hertz along Y. Cell centers correspond to segment midpoints and Fourier-bin frequencies. |
+
+For segmented estimates, `hop` counts samples between segment starts and defaults to half the transform length. Its maximum is one transform length. Only complete segments are used. A segment containing a nonfinite sample in a participating channel is omitted. In a spectrogram its column remains blank. Use multiple valid segments when interpreting coherence.
+
+`w95_plot_correlation(ctx, series, signal, reference, max_lag, normalized)` plots linear correlation against lag in samples using zero-padded FFTs. At lag *k* it sums `signal[i + k] * reference[i]` over valid overlapping indices. A positive peak therefore indicates that the first signal is delayed relative to the reference, matching the NumPy and Matplotlib lag convention. An empty reference selects autocorrelation. The two channels can have different lengths. A zero `max_lag` shows their full lag range. `normalized` divides by the product of the full signal norms. A nonfinite input or a zero norm in normalized mode yields an empty series.
+
 ### Interaction and layout
 
 Default gestures are left-drag to pan, wheel to zoom at the pointer, Shift-drag to select and zoom, Ctrl for X only, and Alt for Y only. The axis strip targets that axis. Double-click the plot or press F with the plot focused to fit. Right-click for fitting, crosshair and tooltip controls. Edit the context’s `s_w95_plot_bindings` to change pan/menu buttons, selection and axis modifiers, or the fit and cancel keys. Escape cancels an active box selection.
@@ -215,7 +320,7 @@ For ascending finite X values, set `W95_DATA_SORTED` to allow binary searches du
 
 `w95_plot_metrics` gives item-processing and visible-sample counters and plot vertex, index and draw-command deltas. A fit visit and a drawing visit can both count a sample. The gallery reports plot construction time and the CPU time spent submitting the whole frame to the renderer. Measure GPU completion separately when profiling a backend. GUI allocator bytes are available from `w95_memory_used`. The Performance tab also accounts for its sample buffer.
 
-`w95_plot_style(ctx)` controls frame padding, background, axis/grid ink, marker size, line thickness, optional stroke antialiasing, tick length, selection color, legend corner, categorical palette and scalar colormap. Use a built-in categorical, sequential or diverging ramp, or borrow an array of RGBA colors through `s_w95_colormap`. Set `discrete` for steps between stops. Retain the color array while the style references it. Sample with `w95_plot_color`, select series ink with `w95_plot_palette`, and display a labeled scale with `w95_color_scale`. To scope changes, copy the style and restore it after ending the plot.
+`w95_plot_style(ctx)` controls frame padding, background, axis/grid ink, marker size, line thickness, stroke antialiasing, tick length, selection color, legend corner, categorical palette and scalar colormap. Line antialiasing is on by default for all plot series, including sparklines and 3D strokes. The core emits the edge coverage as vertex alpha, so it works with any renderer that blends the draw buffer. Set `w95_plot_style(ctx)->antialias = false` for hard edges. Use a built-in categorical, sequential or diverging ramp, or borrow an array of RGBA colors through `s_w95_colormap`. Set `discrete` for steps between stops. Retain the color array while the style references it. Sample with `w95_plot_color`, select series ink with `w95_plot_palette`, and display a labeled scale with `w95_color_scale`. To scope changes, copy the style and restore it after ending the plot.
 
 A custom item has one callback. The engine selects the series’ axes before invoking it. Report finite extents on a fit pass. On a draw pass the data area is already clipped, and the shared primitives transform coordinates and batch their geometry. This example registers a horizontal interval with a marker at its endpoint.
 

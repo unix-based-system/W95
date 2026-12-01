@@ -10,6 +10,11 @@ enum{
     GALLERY_GRID,
     GALLERY_PERF,
     GALLERY_STYLE,
+    GALLERY_CHARTS,
+    GALLERY_MAPS,
+    GALLERY_FIELDS,
+    GALLERY_SPATIAL,
+    GALLERY_ANALYSIS,
     GALLERY_PAGES
 };
 
@@ -36,7 +41,6 @@ typedef struct{
     bool pause;
     bool full;
     bool zoom_slice;
-    bool antialias;
     bool invert;
     bool lock;
     bool hide_grid;
@@ -93,12 +97,12 @@ typedef struct{
 
 static const char *const gallery_titles[GALLERY_PAGES] = {
     "Standard", "Statistical", "Specialized", "Financial", "Engineering",
-    "Real-time", "Interactive", "Subplots", "Performance", "Plot style"
+    "Real-time", "Interactive", "Subplots", "Performance", "Plot style", "Layouts", "Projections", "Fields", "3D", "Analysis"
 };
 
 typedef struct{
     int count;
-    const char *names[12];
+    const char *names[16];
 } s_gallery_examples;
 
 static const s_gallery_examples gallery_examples[GALLERY_PAGES] = {
@@ -111,7 +115,12 @@ static const s_gallery_examples gallery_examples[GALLERY_PAGES] = {
     {6, {"Editable measurement", "Logarithmic", "Symmetric logarithmic", "Custom transform", "Secondary axes", "Custom ticks"}},
     {1, {"Linked channels"}},
     {4, {"1,000 samples", "10,000 samples", "100,000 samples", "1,000,000 samples"}},
-    {1, {"Trace appearance"}}
+    {1, {"Trace appearance"}},
+    {9, {"Stacked areas", "Streamgraph", "Event raster", "Broken horizontal bars", "Confidence ellipse", "Polar bars", "Nested donut", "Packed bubbles", "Sankey flows"}},
+    {8, {"Equirectangular", "Aitoff", "Hammer", "Mollweide", "Lambert azimuthal", "Mercator", "Skew-T / log-P", "Curvilinear grid"}},
+    {11, {"Contour lines", "Filled contour bands", "Triangular contours", "Triangular contour bands", "Variable-width quadmesh", "Curvilinear quadmesh", "Triangular mesh outlines", "Triangular mesh colors", "Quiver", "Wind barbs", "Streamlines"}},
+    {11, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain"}},
+    {13, {"Violin density", "Hexagonal binning", "Empirical distribution", "Weighted histogram", "Spectrogram", "Magnitude spectrum", "Angle spectrum", "Unwrapped phase spectrum", "Power spectral density", "Cross spectral density", "Magnitude-squared coherence", "Autocorrelation", "Cross-correlation"}}
 };
 
 /*========================================================================*/
@@ -208,7 +217,7 @@ static bool gallery_smoke_frame(s_demo_gallery *g, GLFWwindow *window, int frame
     *scale = second ? 2 : 1;
     g->stack[0] = second;
     g->stack[1] = !second;
-    g->antialias = g->zoom_slice = second;
+    g->zoom_slice = second;
     g->horizontal_bars = g->horizontal_hist = g->outliers = g->value_labels = g->tinted_sheet = second;
     g->bin_rule = second ? 2 : 0;
     g->map = second ? 3 : W95_MAP_SEQUENTIAL;
@@ -251,7 +260,7 @@ static bool gallery_smoke_rendered(const s_demo_gallery *g){
         expected = 3;
     }
 
-    return g->emitted == expected && g->metrics.vertices > 0 && g->metrics.indices > 0 && g->metrics.commands > 0;
+    return (g->page < GALLERY_CHARTS || g->metrics.visible > 0) && g->emitted == expected && g->metrics.vertices > 0 && g->metrics.indices > 0 && g->metrics.commands > 0;
 }
 
 /*========================================================================*/
@@ -913,13 +922,14 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g, int height){
     w95_slider(ctx, "Area opacity", &g->opacity, 0.05f, 1.0f);
     w95_tooltip(ctx, "Fill opacity");
     w95_same_line(ctx);
-    w95_checkbox(ctx, "Smooth edges", &g->antialias);
+    w95_checkbox(ctx, "Smooth lines", &style->antialias);
+    w95_tooltip(ctx, "Smooth lines in all plots");
+    saved.antialias = style->antialias;
     w95_checkbox(ctx, "Tinted paper", &g->tinted_sheet);
 
     style->colormap = g->map == 3 ? (s_w95_colormap){custom, 4, false} : w95_colormap(g->map);
     style->palette = style->colormap;
     style->legend_position = g->legend;
-    style->antialias = g->antialias;
 
     if(g->tinted_sheet){
         style->background = 0xfff9ddffu;
@@ -943,6 +953,11 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g, int height){
     w95_color_scale(ctx, maps[g->map], 0.0, 1.0, 34);
     *style = saved;
 }
+
+#include "demo_plot_fields.h"
+#include "demo_plot_spatial.h"
+#include "demo_plot_analysis.h"
+#include "demo_plot_charts.h"
 
 /*========================================================================*/
 
@@ -1021,6 +1036,21 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
                     break;
                 case GALLERY_PERF:
                     gallery_performance(ctx, g, plot_h, gallery_benchmark_sizes[ex]);
+                    break;
+                case GALLERY_CHARTS:
+                    gallery_charts(ctx, g, plot_h, ex);
+                    break;
+                case GALLERY_MAPS:
+                    gallery_maps(ctx, g, plot_h, ex);
+                    break;
+                case GALLERY_FIELDS:
+                    gallery_fields(ctx, g, plot_h, ex);
+                    break;
+                case GALLERY_SPATIAL:
+                    gallery_spatial(ctx, g, plot_h, ex);
+                    break;
+                case GALLERY_ANALYSIS:
+                    gallery_analysis(ctx, g, plot_h, ex);
                     break;
                 case GALLERY_STYLE:
                     gallery_style_controls(ctx, g, plot_h);

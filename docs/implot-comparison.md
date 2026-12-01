@@ -26,16 +26,20 @@ The reference is ImPlot **1.2 WIP**, commit `72de27832d1e6299bcc930ce01073d899d4
 | Selection, tags, custom drawing and drag tools | Query ranges, coordinates and the latest selection, and register custom fit/draw callbacks. Points, X/Y lines and rectangles can be dragged. Plot annotations and axis tags use the existing bitmap font. Per-tool click/hover output flags, arbitrary annotation offsets/clamp modes, and ImGui drag-and-drop payload exchange are outside this interface. |
 | Plot menus and legends | Native popup for fit, crosshair and tooltip controls. Click legend entries to toggle visibility, scroll long lists and choose a corner. Subplots can use one horizontal legend. Alphabetical/reversed legend layout options, separate external legend windows and per-axis context-menu editors are absent. |
 | Subplots and alignment | Row and column grids with proportions, resize handles, common margins, shared primary axes, optional shared legend and crosshairs. Specify cell coordinates explicitly. Independent row/column linking patterns use application-owned axis ranges. Aligning unrelated plots through a named alignment group is unsupported. |
-| Color and styling tools | Three built-in palettes cover categorical, sequential and diverging use. Applications can supply any palette, discretize it, sample colors and draw a labeled color scale. Dashed/dotted strokes and optional stroke-edge antialiasing use the normal triangle pipeline. The full ImPlot palette catalog, style stack/editor, color-map slider/button widgets and inline icon helpers are outside the compact core. |
+| Color and styling tools | Three built-in palettes cover categorical, sequential and diverging use. Applications can supply any palette, discretize it, sample colors and draw a labeled color scale. Solid, dashed and dotted strokes use the triangle pipeline with antialiasing enabled by default. The full ImPlot palette catalog, style stack/editor, color-map slider/button widgets and inline icon helpers are outside the compact core. |
 | ImGui-specific integration and utilities | w95 provides context ownership, input routing, clipboard support in its ordinary editors, ID scopes, menus and draw buffers. There is no ImGui context bridge, ImPlot binary/API compatibility, legend payload drag/drop, or ImPlot tool/metrics window. The gallery has native plot metrics and style controls. |
 
 ## Additional w95 items
 
 | Application | Items |
 | --- | --- |
-| Financial and statistical | OHLC candlesticks, volume, box-and-whisker summaries and donut charts |
+| Financial and statistical | OHLC candlesticks, volume, box-and-whisker summaries, violin densities, hexbins, exact empirical distributions, weighted histograms and confidence ellipses |
 | Engineering and quality | Control and specification limits, Pareto bars and a cumulative curve |
-| Compact and radial | Sparklines, polar curves and radar profiles |
+| Compact and radial | Sparklines, polar curves, radar profiles, polar bars and nested donuts |
+| Fields and meshes | Quiver, wind barbs, streamlines, quad and triangle meshes, contours and filled bands |
+| Signals | Amplitude, angle and phase spectra, Welch power and cross spectra, coherence, spectrograms and correlation |
+| Chart layouts | Stacked areas, streamgraphs, event rasters, interval bars, packed bubbles and Sankey diagrams |
+| Projected coordinates | Six geographic projections, skew-T/log-pressure diagrams, custom curvilinear grids and orthographic 3D scenes |
 | Large and live datasets | Ring-buffer streaming, binary search on ascending X, and optional first/minimum/maximum/last line envelopes per pixel column |
 
 For repeatable checks, run `make test`, `make test-gl` and `make gallery-smoke`. The gallery smoke test exercises examples at 960 × 652 with scale 1 and 1152 × 832 with scale 2. Use `build/demo --gallery` to try the controls. [API, lifetimes and examples](../API.md#plotting) · [Gallery source](../demo_gallery.h)

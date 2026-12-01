@@ -1132,6 +1132,8 @@ int main(int argc, char **argv){
         }
 #endif
         if(gallery_smoke){
+            w95_plot_style(ctx)->antialias = (frames % 2) == 0;
+
             if(!gallery_smoke_frame(&app->gallery, window, frames, &app->scale)){
                 printf("Rendered all plot gallery examples at both test scales.\n");
                 break;

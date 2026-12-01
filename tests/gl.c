@@ -67,6 +67,102 @@ static void test_plot_pixels(s_w95 *ctx, s_w95_gl *renderer){
 
 /*========================================================================*/
 
+static void check_plot_line_coverage(s_w95 *ctx, s_w95_gl *renderer, bool dense, bool smooth, int scale){
+    double samples[2048];
+    size_t count = dense ? sizeof(samples) / sizeof(samples[0]) : 2;
+    s_w95_point start = dense ? (s_w95_point){.23, .12} : (s_w95_point){.08, .27};
+    s_w95_point end = dense ? (s_w95_point){.68, .89} : (s_w95_point){.92, .65};
+
+    for(size_t i = 0; i < count; ++i){
+        samples[i] = start.y + (end.y - start.y) * (double)i / (double)(count - 1);
+    }
+
+    s_w95_xy data = {.y = w95_values(samples, count), .x_start = start.x, .x_step = (end.x - start.x) / (double)(count - 1)};
+    s_w95_series series = {.label = "Trace", .color = W95_RGBA(0, 0, 0, 255), .thickness = 1};
+    s_w95_axis axis = {.range = {0, 1}, .flags = W95_AXIS_MANUAL | W95_AXIS_NO_GRID | W95_AXIS_NO_LABELS | W95_AXIS_NO_TICKS};
+    int size = 64 / scale;
+    w95_begin_frame(ctx, size, size, NULL);
+    CHECK(w95_plot_begin(ctx, "Line coverage", size, size, W95_PLOT_NO_TITLE | W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+    w95_plot_axis(ctx, false, 0, axis);
+    w95_plot_axis(ctx, true, 0, axis);
+    CHECK(w95_plot_series(ctx, W95_LINE, series, data, (s_w95_plot_options){.flags = dense ? W95_DATA_LOD : 0}));
+    w95_plot_end(ctx);
+    w95_end_frame(ctx);
+    CHECK(!w95_error(ctx));
+    w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+
+    uint8_t pixels[64][64][4];
+    glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    double x0, y0, x1, y1;
+    CHECK(w95_plot_pixels(ctx, start, &x0, &y0) && w95_plot_pixels(ctx, end, &x1, &y1));
+    double dx = x1 - x0, dy = y1 - y0, length = hypot(dx, dy);
+    double coverage = 0;
+    size_t core = 0, background = 0, fringe[2] = {0};
+
+    //<----- sample an interior strip, clear of the end caps, axes and plot border.
+    for(int y = 0; y < 64; ++y){
+        for(int x = 0; x < 64; ++x){
+            double rx = (x + .5) / scale - x0, ry = (y + .5) / scale - y0;
+            double along = (rx * dx + ry * dy) / length;
+            double across = (rx * dy - ry * dx) / length;
+
+            if(along < .15 * length || along > .85 * length || fabs(across) > 3){
+                continue;
+            }
+
+            const uint8_t *pixel = pixels[63 - y][x];
+            CHECK(pixel[0] == pixel[1] && pixel[1] == pixel[2]);
+            coverage += (255 - pixel[0]) / 255.0;
+
+            if(!smooth){
+                CHECK(pixel[0] == 0 || pixel[0] == 255);
+            }
+
+            if(fabs(across) > 2){
+                CHECK(pixel[0] >= 253);
+                ++background;
+            }else if(pixel[0] > 2 && pixel[0] < 253){
+                ++fringe[across > 0];
+            }
+
+            if(fabs(across) <= .5 && pixel[0] < 128){
+                ++core;
+            }
+        }
+    }
+
+    CHECK(core >= 4 && background >= 8);
+
+    if(smooth){
+        CHECK(fringe[0] >= 4 && fringe[1] >= 4);
+
+        //<----- summed coverage estimates the painted area of a one-pixel-wide line in the sampled strip.
+        double width = coverage / (.7 * length * scale * scale);
+        CHECK(width > .75 && width < 1.25);
+    }
+}
+
+/*========================================================================*/
+
+static void test_plot_line_antialias(s_w95 *ctx, s_w95_gl *renderer){
+    s_w95_plot_style *style = w95_plot_style(ctx);
+    s_w95_plot_style saved = *style;
+    CHECK(style->antialias);
+    style->background = W95_RGBA(255, 255, 255, 255);
+    for(int scale = 1; scale <= 2; ++scale){
+        style->antialias = true;
+        check_plot_line_coverage(ctx, renderer, false, true, scale);
+        check_plot_line_coverage(ctx, renderer, true, true, scale);
+        style->antialias = false;
+        check_plot_line_coverage(ctx, renderer, false, false, scale);
+        check_plot_line_coverage(ctx, renderer, true, false, scale);
+    }
+
+    *style = saved;
+}
+
+/*========================================================================*/
+
 static int window_pixel_gray(int x, int y){
     uint8_t pixel[4];
     glReadPixels(x, 63 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
@@ -280,6 +376,7 @@ static void test_render(void){
     CHECK(!mask[0] && mask[1] && !mask[2] && mask[3]);
 
     test_plot_pixels(ctx, renderer);
+    test_plot_line_antialias(ctx, renderer);
     test_window_shadows(ctx, renderer);
     test_window_overflow(ctx, renderer);
     size_t before_release = w95_memory_used(ctx);
