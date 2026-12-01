@@ -4,6 +4,9 @@
 
 void test_windows(void);
 void test_widgets(void);
+void test_navigation(void);
+void test_value_controls(void);
+void test_dialog_controls(void);
 void test_series(void);
 void test_plot_engine(void);
 void test_plot_layout(void);
@@ -201,6 +204,9 @@ int main(void){
     test_allocation_failures();
     test_windows();
     test_widgets();
+    test_navigation();
+    test_value_controls();
+    test_dialog_controls();
     test_series();
     test_plot_engine();
     test_plot_layout();

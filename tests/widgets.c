@@ -146,9 +146,99 @@ static void test_value_label(void){
 
 /*========================================================================*/
 
+static void test_status_light_colors(void){
+    static const struct { e_w95_light light; s_w95_color lens; } cases[] = {
+        {W95_LIGHT_GREEN, 0x21ce48ffu}, {W95_LIGHT_BLUE, 0x307bffffu}, {W95_LIGHT_RED, 0xe43935ffu},
+        {W95_LIGHT_ORANGE, 0xff8c20ffu}, {W95_LIGHT_YELLOW, 0xffda28ffu},
+        {W95_LIGHT_INDIGO, 0x5538b5ffu}, {W95_LIGHT_VIOLET, 0xb852ebffu}
+    };
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx);
+    const s_w95_style *style = w95_style(ctx);
+
+    for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i){
+        size_t shadows[2] = {0};
+
+        for(int lit = 0; lit <= 1; ++lit){
+            w95_begin_frame(ctx, 48, 48, NULL);
+            w95_status_light(ctx, "", cases[i].light, lit != 0);
+            w95_end_frame(ctx);
+            s_w95_draw_data draw = w95_draw_data(ctx);
+            assert(!w95_error(ctx) && draw.vertex_count);
+            bool found_lens = false;
+
+            for(size_t j = 0; j < draw.vertex_count; ++j){
+                const s_w95_vertex *v = &draw.vertices[j];
+                s_w95_color color = W95_RGBA(v->r, v->g, v->b, v->a);
+                found_lens |= color == cases[i].lens;
+                shadows[lit] += color == style->shadow;
+                assert(lit || color == style->shadow || color == style->light);
+            }
+
+            assert(found_lens == (lit != 0));
+        }
+
+        assert(shadows[0] > shadows[1]);
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
+static bool widget_multi_frame(s_w95 *ctx, uint8_t bits[2], int count, s_w95_input input, bool disabled){
+    w95_begin_frame(ctx, 200, 320, &input);
+    w95_set_disabled(ctx, disabled);
+    w95_next_rect(ctx, (s_w95_rect){0, 0, 160, 300});
+    bool changed = w95_listbox_multi(ctx, "programs", widget_items, count, bits);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+
+    return changed;
+}
+
+/*========================================================================*/
+
+static bool widget_multi_click(s_w95 *ctx, uint8_t bits[2], int row, bool ctrl, bool shift){
+    s_w95_input in = {.mx = 10, .my = 3 + row * w95_style(ctx)->row_h, .ctrl = ctrl, .shift = shift, .pressed = {true}, .down = {true}};
+    widget_multi_frame(ctx, bits, 12, in, false);
+    in.pressed[0] = in.down[0] = false;
+    in.released[0] = true;
+
+    return widget_multi_frame(ctx, bits, 12, in, false);
+}
+
+/*========================================================================*/
+
+static void test_multiselect(void){
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx);
+    uint8_t bits[2] = {0, 0xa0};
+    assert(widget_multi_click(ctx, bits, 1, false, false));
+    assert(!widget_multi_click(ctx, bits, 1, false, false));
+    assert(widget_multi_click(ctx, bits, 6, true, false));
+    assert(bits[0] == 0x42 && bits[1] == 0xa0);
+    assert(widget_multi_click(ctx, bits, 9, true, true));
+    assert(bits[0] == 0xc2 && bits[1] == 0xa3);
+    assert(widget_multi_click(ctx, bits, 8, false, true));
+    assert(bits[0] == 0xc0 && bits[1] == 0xa1);
+    assert(!widget_multi_frame(ctx, bits, 12, (s_w95_input){.ctrl = true, .key = {[W95_KEY_END] = true}}, false));
+    assert(widget_multi_frame(ctx, bits, 12, (s_w95_input){.ctrl = true, .key = {[W95_KEY_SPACE] = true}}, false));
+    assert(bits[1] == 0xa9);
+    assert(widget_multi_frame(ctx, bits, 12, (s_w95_input){.ctrl = true, .key = {[W95_KEY_A] = true}}, false));
+    assert(bits[0] == 0xff && bits[1] == 0xaf);
+    assert(!widget_multi_frame(ctx, bits, 4, (s_w95_input){.key = {[W95_KEY_HOME] = true}}, true));
+    assert(!widget_multi_frame(ctx, NULL, 0, (s_w95_input){0}, false));
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 void test_widgets(void){
+    test_multiselect();
     test_password_render();
     test_value_label();
+    test_status_light_colors();
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
 

@@ -1,0 +1,317 @@
+//<----- non-plot examples used by the desktop demo.
+
+/*========================================================================*/
+
+static int demo_widget_clamp(int value, int minimum, int maximum){
+    return value < minimum ? minimum : value > maximum ? maximum : value;
+}
+
+/*========================================================================*/
+
+static void demo_widget_field_caption(s_w95 *ctx, const char *caption){
+    int width = w95_fraction(ctx, 0.43f);
+    w95_next_size(ctx, width < 112 ? width : 112, w95_style(ctx)->control_h);
+    w95_label(ctx, caption);
+    w95_same_line(ctx);
+}
+
+/*========================================================================*/
+
+static void demo_widget_flag(s_w95 *ctx, const char *label, unsigned *flags, unsigned bit){
+    bool checked = (*flags & bit) != 0u;
+
+    if(w95_checkbox(ctx, label, &checked)){
+        *flags ^= bit;
+    }
+}
+
+static const struct {
+    const char *menu_label;
+    e_w95_light color;
+} demo_light_colors[] = {
+    {"&Red", W95_LIGHT_RED}, {"&Orange", W95_LIGHT_ORANGE}, {"&Yellow", W95_LIGHT_YELLOW},
+    {"&Green", W95_LIGHT_GREEN}, {"&Blue", W95_LIGHT_BLUE}, {"&Indigo", W95_LIGHT_INDIGO}, {"&Violet", W95_LIGHT_VIOLET}
+};
+
+enum { DEMO_LIGHT_COUNT = sizeof(demo_light_colors) / sizeof(demo_light_colors[0]) };
+
+/*========================================================================*/
+
+static void demo_light_selector(s_w95 *ctx, e_w95_light *color, bool list){
+    const char *names[DEMO_LIGHT_COUNT];
+    int selected = -1;
+
+    for(int i = 0; i < DEMO_LIGHT_COUNT; ++i){
+        names[i] = demo_light_colors[i].menu_label + 1;
+
+        if(demo_light_colors[i].color == *color){
+            selected = i;
+        }
+    }
+
+    if(list){
+        w95_listbox(ctx, "##lens colors", names, DEMO_LIGHT_COUNT, &selected);
+    }else{
+        w95_combo(ctx, "##lens colors", names, DEMO_LIGHT_COUNT, &selected);
+    }
+
+    if(selected >= 0){
+        *color = demo_light_colors[selected].color;
+    }
+}
+
+#include "demo_widget_controls.h"
+#include "demo_widget_data.h"
+#include "demo_widget_tree.h"
+
+#define WIDGETS_TITLE "Widget Gallery"
+#define SAMPLE_WINDOW_TITLE "Sample Window"
+
+enum { WIDGET_DISPLAY, WIDGET_BUTTONS, WIDGET_LAYOUT, WIDGET_INPUTS, WIDGET_LISTS, WIDGET_TABLES, WIDGET_MENUS, WIDGET_WINDOWS, WIDGET_NAVIGATION };
+
+typedef struct {
+    s_demo_widget_controls controls;
+    s_demo_widget_data data;
+    s_demo_widget_tree tree;
+    bool open, sample_open, message_open, confirm_open, command_enabled, light_on;
+    e_w95_light light_color;
+    e_w95_dialog_result light_choice;
+    unsigned window_flags;
+    int page;
+    char message[128];
+} s_demo_widgets;
+
+/*========================================================================*/
+
+static void demo_widgets_init(s_demo_widgets *g){
+    *g = (s_demo_widgets){.command_enabled = true, .light_on = true, .window_flags = W95_WINDOW_DEFAULT, .message = "Your changes have been saved."};
+    demo_widget_controls_init(&g->controls);
+    demo_widget_data_init(&g->data);
+    demo_widget_tree_init(&g->tree);
+}
+
+/*========================================================================*/
+
+static void demo_widget_menus(s_w95 *ctx, s_demo_widgets *g){
+    enum { SHOW_MESSAGE = 1, TOGGLE_LIGHT, FIRST_LIGHT_COLOR };
+    s_w95_menu colors[DEMO_LIGHT_COUNT];
+
+    for(int i = 0; i < DEMO_LIGHT_COUNT; ++i){
+        colors[i] = (s_w95_menu){.label = demo_light_colors[i].menu_label, .command = FIRST_LIGHT_COLOR + i,
+                                 .flags = g->light_color == demo_light_colors[i].color ? W95_MENU_CHECKED : 0u};
+    }
+
+    const s_w95_menu items[] = {
+        {.label = "Show &message...", .command = SHOW_MESSAGE, .flags = g->command_enabled ? 0u : W95_MENU_DISABLED},
+        {.flags = W95_MENU_SEPARATOR},
+        {.label = "Light &on", .command = TOGGLE_LIGHT, .flags = g->light_on ? W95_MENU_CHECKED : 0u},
+        {.label = "Light &color", .children = colors, .count = DEMO_LIGHT_COUNT}
+    };
+    const s_w95_menu menu = {.label = "&Sample", .children = items, .count = 4};
+    const s_w95_style *style = w95_style(ctx);
+    w95_label(ctx, "Message box text");
+    w95_edit(ctx, "##message text", g->message, sizeof(g->message), false);
+    w95_checkbox(ctx, "Enable the Show message command", &g->command_enabled);
+    w95_separator(ctx);
+    w95_label(ctx, "Menu bar");
+    int command = w95_menu_bar(ctx, w95_place(ctx, 0, style->control_h), &menu, 1);
+    s_w95_rect target = w95_available(ctx);
+    target.h = style->control_h + 8;
+    w95_next_size(ctx, target.w, target.h);
+    w95_label_ex(ctx, "Right-click here for light commands", W95_CENTER, style->text, style->field, false);
+    int context_command = w95_context_menu(ctx, "##light commands", target, items, 4);
+
+    if(context_command){
+        command = context_command;
+    }
+
+    switch(command){
+        case SHOW_MESSAGE:
+            g->message_open = true;
+            break;
+        case TOGGLE_LIGHT:
+            g->light_on = !g->light_on;
+            break;
+        default:
+            if(command >= FIRST_LIGHT_COLOR && command < FIRST_LIGHT_COLOR + DEMO_LIGHT_COUNT){
+                g->light_color = demo_light_colors[command - FIRST_LIGHT_COLOR].color;
+            }
+
+            break;
+    }
+
+    w95_status_light(ctx, "Sample light", g->light_color, g->light_on);
+    s_w95_id popup = w95_id(ctx, "light settings popup");
+    s_w95_rect anchor = w95_available(ctx);
+    anchor.w = 142;
+    anchor.h = style->control_h;
+    w95_next_size(ctx, anchor.w, anchor.h);
+
+    if(w95_button(ctx, "Light settings...")){
+        w95_popup_open(ctx, popup);
+    }
+
+    s_w95_rect panel;
+    int list_height = 4 + DEMO_LIGHT_COUNT * style->row_h;
+    int popup_height = 2 * style->padding + 2 * style->control_h + W95_FONT_LINE + 1 + list_height + 3 * style->spacing;
+
+    if(w95_popup_begin(ctx, popup, anchor, anchor.w, popup_height, &panel)){
+        w95_fill(ctx, panel, style->face);
+        w95_bevel(ctx, panel, false);
+
+        if(w95_begin_container(ctx, "light settings", panel, style->padding)){
+            w95_checkbox(ctx, "Light on", &g->light_on);
+            w95_label(ctx, "Lens color");
+            int height = panel.h - (popup_height - list_height);
+            w95_next_size(ctx, 0, height > 0 ? height : 1);
+            demo_light_selector(ctx, &g->light_color, true);
+
+            if(w95_button(ctx, "Done")){
+                w95_popup_close(ctx);
+            }
+
+            w95_end_container(ctx);
+        }
+
+        w95_popup_end(ctx);
+    }
+
+    w95_separator(ctx);
+
+    if(w95_button(ctx, "Confirm light state...")){
+        g->confirm_open = true;
+    }
+
+    switch(g->light_choice){
+        case W95_DIALOG_YES:
+            w95_status(ctx, "Yes selected. The light was switched on.");
+            break;
+        case W95_DIALOG_NO:
+            w95_status(ctx, "No selected. The light was switched off.");
+            break;
+        case W95_DIALOG_CANCEL:
+            w95_status(ctx, "Cancelled. The light kept its previous state.");
+            break;
+        case W95_DIALOG_NONE:
+            break;
+    }
+}
+
+/*========================================================================*/
+
+static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
+    static const struct {
+        const char *label;
+        unsigned flag;
+    } options[] = {
+        {"Title bar", W95_WINDOW_TITLE}, {"Border", W95_WINDOW_BORDER},
+        {"Movable", W95_WINDOW_MOVE}, {"Resizable", W95_WINDOW_RESIZE},
+        {"Minimize button", W95_WINDOW_MINIMIZE}, {"Maximize button", W95_WINDOW_MAXIMIZE},
+        {"Close button", W95_WINDOW_CLOSE}, {"Modal", W95_WINDOW_MODAL},
+        {"Horizontal scrollbar", W95_WINDOW_SCROLL_X}, {"Vertical scrollbar", W95_WINDOW_SCROLL_Y}
+    };
+    int column = w95_fraction(ctx, 0.5f);
+    w95_label(ctx, "Sample window properties");
+
+    for(size_t i = 0; i < sizeof(options) / sizeof(options[0]); ++i){
+        if(i % 2 && column >= 135){
+            w95_same_line(ctx);
+        }
+
+        w95_next_size(ctx, column >= 135 ? column - w95_style(ctx)->spacing : 0, 0);
+        demo_widget_flag(ctx, options[i].label, &g->window_flags, options[i].flag);
+    }
+
+    w95_separator(ctx);
+
+    if(w95_button(ctx, "Open sample window")){
+        g->sample_open = true;
+        w95_window_raise(ctx, SAMPLE_WINDOW_TITLE);
+    }
+}
+
+/*========================================================================*/
+
+static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_w95_image image){
+    static const char *const families[] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters"};
+    int width = workspace.w < 570 ? workspace.w : 570;
+    int height = workspace.h < 536 ? workspace.h : 536;
+    s_w95_rect initial = {workspace.x + (workspace.w - width) / 2, workspace.y + (workspace.h - height) / 2, width, height};
+
+    if(w95_begin_window(ctx, WIDGETS_TITLE, initial, &g->open, W95_WINDOW_DEFAULT)){
+        demo_widget_field_caption(ctx, "Widget family");
+        w95_combo(ctx, "##widget family", families, (int)(sizeof(families) / sizeof(families[0])), &g->page);
+        w95_separator(ctx);
+
+        if(w95_push_id(ctx, families[g->page])){
+            switch(g->page){
+                case WIDGET_DISPLAY:
+                    demo_widget_display(ctx, &g->controls, image);
+                    break;
+                case WIDGET_BUTTONS:
+                    demo_widget_buttons(ctx, &g->controls, image);
+                    break;
+                case WIDGET_LAYOUT:
+                    demo_widget_layout(ctx, &g->controls);
+                    break;
+                case WIDGET_INPUTS:
+                    demo_widget_inputs(ctx, &g->data);
+                    break;
+                case WIDGET_LISTS:
+                    demo_widget_lists(ctx, &g->data);
+                    break;
+                case WIDGET_TABLES:
+                    demo_widget_table(ctx, &g->data);
+                    break;
+                case WIDGET_MENUS:
+                    demo_widget_menus(ctx, g);
+                    break;
+                case WIDGET_WINDOWS:
+                    demo_widget_window_settings(ctx, g);
+                    break;
+                case WIDGET_NAVIGATION:
+                    demo_widget_tree(ctx, &g->tree);
+                    break;
+            }
+
+            w95_pop_id(ctx);
+        }
+
+        w95_end_window(ctx);
+    }
+
+    if(!g->open){
+        g->sample_open = false;
+        g->message_open = false;
+        g->confirm_open = false;
+        return;
+    }
+
+    s_w95_rect sample = {initial.x + width / 2, initial.y + height / 3, 250, 140};
+
+    if(w95_begin_window(ctx, SAMPLE_WINDOW_TITLE, sample, &g->sample_open, g->window_flags)){
+        s_w95_rect client = w95_window_client(ctx);
+        char size[64];
+        snprintf(size, sizeof(size), "Visible client: %d x %d pixels", client.w, client.h);
+        w95_label(ctx, size);
+
+        if(w95_button(ctx, "Dismiss")){
+            g->sample_open = false;
+        }
+
+        w95_next_rect(ctx, (s_w95_rect){220, 118, 100, W95_FONT_LINE});
+        w95_label(ctx, "End of content");
+        w95_end_window(ctx);
+    }
+
+    w95_message_box(ctx, "Sample Message", g->message, &g->message_open);
+    e_w95_dialog_result choice = w95_confirm_box(ctx, "Sample Confirmation", "Turn on the sample light?", &g->confirm_open);
+
+    if(choice != W95_DIALOG_NONE){
+        g->light_choice = choice;
+
+        if(choice != W95_DIALOG_CANCEL){
+            g->light_on = choice == W95_DIALOG_YES;
+        }
+    }
+}

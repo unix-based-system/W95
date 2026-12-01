@@ -12,13 +12,13 @@ all: $(BUILD)/demo
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/demo: demo.c demo_gallery.h w95.h | $(BUILD)
+$(BUILD)/demo: demo.c demo_gallery.h demo_widgets.h demo_widget_controls.h demo_widget_data.h demo_widget_tree.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(GLFW_CFLAGS) demo.c $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
 
 run: $(BUILD)/demo
 	$(BUILD)/demo
 
-TEST_SOURCES = tests/core.c tests/windows.c tests/widgets.c tests/series.c tests/plot_engine.c tests/plot_layout.c
+TEST_SOURCES = tests/core.c tests/windows.c tests/widgets.c tests/navigation.c tests/value_controls.c tests/dialog_controls.c tests/series.c tests/plot_engine.c tests/plot_layout.c
 
 $(BUILD)/test-core: $(TEST_SOURCES) w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
