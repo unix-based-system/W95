@@ -127,7 +127,9 @@ The backend contract is the existing `s_w95_platform.get_clipboard` and `set_cli
 
 ## Storage and compatibility
 
-The sheet stores populated values in a sorted row-major vector. Cell reads use binary search. Inserting a populated cell may shift later entries. Styles and access rules are sparse rectangles, and custom row and column headings are stored only as needed. Ordinary painting visits visible rows and columns, including frozen ones, and checks applicable rules. A large number of overlapping rules or custom headings increases lookup cost. Auto-fit scans stored data on demand. Sorting stages a permutation for the requested row interval and can split a rule into multiple rectangles. Explicit copies of large rectangular selections take time proportional to the exported area, including blanks.
+The sheet stores populated values in a sorted row-major vector. Cell reads use binary search. Inserting an individual cell may shift later entries. Bulk edits stage their values and merge them with the stored cells in row-major order. This lets a large erase compact the vector in one pass after checking permissions and validation and recording the values needed for undo.
+
+Styles and access rules are sparse rectangles. During painting, the sheet skips groups of rules whose bounds or types cannot affect a visible cell. Many overlapping rules or custom headings still increase lookup cost. Auto-fit scans stored data on demand. Sorting stages a permutation for the requested row interval and can split a rule into multiple rectangles. Copying a large selection takes time proportional to the exported area, including blanks.
 
 The callback table keeps its existing API and application-owned data model. Simple tables do not allocate a sheet or history. Custom spreadsheet display and formatting callbacks can read external data, while built-in editing, sorting and copy operate on the sheet model. Recompile all translation units and custom input adapters together because `W95_KEY_COUNT` has grown. Spreadsheet formulas, XLSX import/export and operating-system clipboard formats other than text are outside this API.
 

@@ -125,8 +125,39 @@ static void test_wrapped_height(s_w95 *ctx){
     w95_next_size(ctx, width, 0);
     w95_label_ex(ctx, "one two three", W95_LEFT, w95_style(ctx)->text, 0u, true);
     assert(w95_available(ctx).y == 3 * (W95_FONT_LINE + 1) + w95_style(ctx)->spacing);
+    int top = w95_available(ctx).y;
+    width = w95_text_width(ctx, "W\tX");
+    w95_next_size(ctx, width, 0);
+    w95_label_ex(ctx, "W\tX", W95_LEFT, w95_style(ctx)->text, 0u, true);
+    assert(w95_available(ctx).y - top == W95_FONT_LINE + 1 + w95_style(ctx)->spacing);
+    top = w95_available(ctx).y;
+    w95_next_size(ctx, width - 1, 0);
+    w95_label_ex(ctx, "W\tX", W95_LEFT, w95_style(ctx)->text, 0u, true);
+    assert(w95_available(ctx).y - top == 2 * (W95_FONT_LINE + 1) + w95_style(ctx)->spacing);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
+}
+
+/*========================================================================*/
+
+static void test_clipped_text(s_w95 *ctx){
+    const char text[] = "WjWWWW\tWW\nA\0B";
+    int width = w95_text_width(ctx, "W");
+    w95_begin_frame(ctx, width, 3 * W95_FONT_LINE, NULL);
+    w95_text_n(ctx, 0, 0, text, sizeof(text), W95_COLOR_INDIGO);
+    w95_end_frame(ctx);
+    s_w95_draw_data draw = w95_draw_data(ctx);
+
+    //<----- the j starts at the clip edge but its ink extends left. the next line also remains visible.
+    assert(draw.vertex_count == 12);
+    assert(draw.vertices[4].x == width - 1 && draw.vertices[8].y >= W95_FONT_LINE);
+    assert(w95_text_width_n(ctx, text, sizeof(text)) == w95_text_width(ctx, "WjWWWW\tWW"));
+
+    //<----- a byte-counted slice can end inside the skipped tail, before the next newline.
+    w95_begin_frame(ctx, width, 3 * W95_FONT_LINE, NULL);
+    w95_text_n(ctx, 0, 0, text, 5, W95_COLOR_INDIGO);
+    w95_end_frame(ctx);
+    assert(w95_draw_data(ctx).vertex_count == 8 && !w95_error(ctx));
 }
 
 /*========================================================================*/
@@ -217,6 +248,7 @@ int main(void){
     assert(ctx);
     test_ids_and_layout(ctx);
     test_wrapped_height(ctx);
+    test_clipped_text(ctx);
     test_focus(ctx);
     assert(w95_text_width(ctx, "Wi") > w95_text_width(ctx, "ii"));
     assert(w95_text_width(ctx, "é") > 0);

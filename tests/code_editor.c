@@ -131,6 +131,21 @@ static void code_test_allocation(void){
         w95_code_destroy(doc);
         assert(!test.live);
     }
+
+    s_code_alloc_test test = {0};
+    s_w95_allocator a = {&test, code_alloc_test, code_free_test};
+    s_w95_code *doc = w95_code_create("first\nsecond\nlast", &a);
+    assert(doc && w95_code_select(doc, 8, 8));
+    test.fail = test.calls + 1;
+    assert(!w95_code_fold(doc, 0, 2, true));
+    size_t anchor, caret;
+    w95_code_selection(doc, &anchor, &caret);
+    assert(anchor == 8 && caret == 8);
+    assert(w95_code_fold(doc, 0, 2, true));
+    w95_code_selection(doc, &anchor, &caret);
+    assert(anchor == 5 && caret == 5);
+    w95_code_destroy(doc);
+    assert(!test.live);
 }
 
 /*========================================================================*/
@@ -254,6 +269,105 @@ static void code_test_large(void){
 
 /*========================================================================*/
 
+typedef struct{
+    s_w95 *contexts[2];
+    s_w95_code *docs[2];
+    unsigned frames;
+} s_code_layout_test;
+
+/*========================================================================*/
+
+//<----- changing the built-in lexer's unused user pointer forces a full reference layout.
+static void code_compare_layout(s_code_layout_test *pair, unsigned flags, int tab){
+    s_w95_code_options opt = {.flags = flags, .tab_width = tab};
+    code_test_frame(pair->contexts[0], pair->docs[0], &opt, (s_w95_input){0});
+    opt.user = &pair->docs[pair->frames++ % 2u];
+    code_test_frame(pair->contexts[1], pair->docs[1], &opt, (s_w95_input){0});
+    s_w95_draw_data a = w95_draw_data(pair->contexts[0]), b = w95_draw_data(pair->contexts[1]);
+    assert(a.command_count == b.command_count && a.vertex_count == b.vertex_count && a.index_count == b.index_count);
+    assert(!memcmp(a.vertices, b.vertices, a.vertex_count * sizeof(*a.vertices)));
+    assert(!memcmp(a.indices, b.indices, a.index_count * sizeof(*a.indices)));
+
+    for(size_t i = 0; i < a.command_count; ++i){
+        const s_w95_command *p = a.commands + i, *q = b.commands + i;
+        assert(p->layer == q->layer && p->texture == q->texture && p->first == q->first && p->count == q->count);
+        assert(p->clip.x == q->clip.x && p->clip.y == q->clip.y && p->clip.w == q->clip.w && p->clip.h == q->clip.h);
+    }
+}
+
+/*========================================================================*/
+
+static void code_pair_replace(s_code_layout_test *pair, const char *needle, const char *replacement){
+    for(int i = 0; i < 2; ++i){
+        const char *text = w95_code_text(pair->docs[i]);
+        const char *found = strstr(text, needle);
+        assert(found);
+        size_t at = (size_t)(found - text);
+        assert(w95_code_select(pair->docs[i], at, at + strlen(needle)));
+        assert(w95_code_replace(pair->docs[i], replacement));
+    }
+}
+
+/*========================================================================*/
+
+static void code_test_incremental_layout(void){
+    const char *source = "head\n{\n\tlongest..........................................................................\n{\ninner\n}\n}\noverlap\nouter\nend\n/*\ncomment\n*/\nlast\n";
+    s_code_layout_test pair = {0};
+    unsigned flags = W95_CODE_DEFAULT;
+
+    for(int i = 0; i < 2; ++i){
+        pair.docs[i] = w95_code_create(source, NULL);
+        pair.contexts[i] = w95_create(NULL);
+        assert(pair.docs[i] && pair.contexts[i]);
+    }
+
+    code_compare_layout(&pair, flags, 4);
+    code_pair_replace(&pair, "..........................................................................", "short");
+    code_compare_layout(&pair, flags, 4);
+
+    for(int i = 0; i < 2; ++i){
+        assert(w95_code_undo(pair.docs[i]));
+        assert(w95_code_fold(pair.docs[i], 1, 6, true));
+        assert(w95_code_fold(pair.docs[i], 3, 5, true));
+        assert(w95_code_fold(pair.docs[i], 4, 8, true));
+        assert(w95_code_fold(pair.docs[i], 11, 13, true));
+        assert(w95_code_select(pair.docs[i], 0, 0));
+    }
+
+    code_compare_layout(&pair, flags, 4);
+    code_pair_replace(&pair, "head", "head\nextra");
+    code_pair_replace(&pair, "end", "end\nextra");
+    code_compare_layout(&pair, flags, 4);
+    code_pair_replace(&pair, "inner", "int value;");
+    code_pair_replace(&pair, "head", "/*");
+    code_compare_layout(&pair, flags, 4);
+    code_compare_layout(&pair, flags | W95_CODE_WRAP, 8);
+
+    for(int i = 0; i < 2; ++i){
+        assert(w95_code_undo(pair.docs[i]));
+        assert(w95_code_undo(pair.docs[i]));
+        assert(w95_code_redo(pair.docs[i]));
+    }
+
+    code_compare_layout(&pair, flags | W95_CODE_WRAP, 8);
+    code_compare_layout(&pair, flags & ~W95_CODE_FOLDING, 2);
+
+    for(int i = 0; i < 2; ++i){
+        assert(w95_code_select(pair.docs[i], 0, strlen(w95_code_text(pair.docs[i]))));
+        assert(w95_code_replace(pair.docs[i], "\tint main(){}\n"));
+        assert(w95_code_undo(pair.docs[i]));
+    }
+
+    code_compare_layout(&pair, flags, 4);
+
+    for(int i = 0; i < 2; ++i){
+        w95_code_destroy(pair.docs[i]);
+        w95_destroy(pair.contexts[i]);
+    }
+}
+
+/*========================================================================*/
+
 void test_code_editor(void){
     unsigned state = 0;
     e_w95_code_token token = W95_CODE_PLAIN;
@@ -266,4 +380,5 @@ void test_code_editor(void){
     code_test_allocation();
     code_test_input();
     code_test_large();
+    code_test_incremental_layout();
 }

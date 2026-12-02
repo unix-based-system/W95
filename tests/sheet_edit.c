@@ -128,6 +128,69 @@ static void sheet_test_failed_paste(s_w95 *ctx, s_sheet_edit_fixture *f){
 
 /*========================================================================*/
 
+static void sheet_test_batch_erase(s_w95 *ctx){
+    bool erased = false;
+
+    for(int fail = 0; fail < 64 && !erased; ++fail){
+        s_sheet_edit_memory memory = {.stop = -1};
+        s_w95_allocator allocator = {&memory, sheet_test_alloc, sheet_test_free};
+        s_w95_sheet *sheet = w95_sheet_create_ex(12, 1, &allocator);
+        s_w95_sheet_view view = {0};
+        s_sheet_edit_fixture events = {0};
+        s_w95_sheet_config cfg = {.event = sheet_test_notify, .user = &events};
+        assert(sheet);
+
+        for(int i = 0; i < 12; ++i){
+            assert(w95_sheet_set(sheet, i, 0, (s_w95_sheet_value){.type = W95_SHEET_TEXT, .text = "entry"}));
+        }
+
+        assert(w95_sheet_set_access(sheet, (s_w95_sheet_range){3, 0, 3, 0}, W95_SHEET_READ_ONLY));
+        assert(w95_sheet_set_access(sheet, (s_w95_sheet_range){8, -1, 8, -1}, W95_SHEET_HIDDEN));
+        assert(w95_sheet_change(sheet, 0, 0, (s_w95_sheet_value){.type = W95_SHEET_TEXT, .text = "earlier"}, NULL));
+        assert(w95_sheet_select(&view, 1, 0, false, false));
+        assert(w95_sheet_select(&view, 5, 0, true, false));
+        assert(w95_sheet_select(&view, 8, 0, false, true));
+        assert(w95_sheet_select(&view, 10, 0, true, false));
+        memory.stop = fail;
+        erased = w95_sheet_command(ctx, sheet, &view, &cfg, W95_SHEET_ERASE);
+        memory.stop = -1;
+        assert(events.changes == (erased ? 6 : 0));
+
+        for(int i = 0; i < 12; ++i){
+            s_w95_sheet_value value = w95_sheet_get(sheet, i, 0);
+            bool empty = erased && (i == 1 || i == 2 || i == 4 || i == 5 || i == 9 || i == 10);
+
+            if(empty){
+                assert(value.type == W95_SHEET_EMPTY);
+            }else{
+                assert(value.type == W95_SHEET_TEXT && !strcmp(value.text, i ? "entry" : "earlier"));
+            }
+        }
+
+        assert(w95_sheet_command(ctx, sheet, &view, &cfg, W95_SHEET_UNDO));
+        assert(!strcmp(w95_sheet_get(sheet, 0, 0).text, erased ? "earlier" : "entry"));
+
+        if(erased){
+            assert(events.changes == 12);
+
+            for(int i = 1; i < 12; ++i){
+                assert(!strcmp(w95_sheet_get(sheet, i, 0).text, "entry"));
+            }
+
+            assert(w95_sheet_command(ctx, sheet, &view, &cfg, W95_SHEET_REDO));
+            assert(events.changes == 18 && w95_sheet_get(sheet, 1, 0).type == W95_SHEET_EMPTY);
+            assert(!strcmp(w95_sheet_get(sheet, 3, 0).text, "entry"));
+        }
+
+        w95_sheet_destroy(sheet);
+        assert(!memory.live);
+    }
+
+    assert(erased);
+}
+
+/*========================================================================*/
+
 void test_sheet_edit(void){
     s_sheet_edit_fixture f = {0};
     s_w95 *ctx = w95_create(NULL);
@@ -224,5 +287,6 @@ void test_sheet_edit(void){
     assert(w95_sheet_get(sheet, 2, 2).number == 0.125);
     w95_sheet_destroy(sheet);
     sheet_test_failed_paste(ctx, &f);
+    sheet_test_batch_erase(ctx);
     w95_destroy(ctx);
 }

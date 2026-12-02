@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Bulk spreadsheet edits compact stored cells in batches. The sheet indexes formatting and visibility rules, and numeric cells can round-trip finite subnormal values.
+- Long log messages stop painting at the clip edge. Wrapped labels use the same tab stops as text measurement and drawing.
+- Local source edits reuse cached line layout. Zoomed heatmaps visit visible grid cells and derive automatic colors from the declared grid. Histograms reuse bin counts between fitting and drawing, and hidden statistical plots skip clearing unused result data.
 - Updated tab close buttons and search clear buttons with beveled Windows 95 styling and pressed-state feedback.
 
 - Added a multi-column project tree, a column browser, checklists and virtual lists. Tree nodes retain their IDs during sorting and filtering by expansion. Variable-height lists accept a cumulative-height callback. [Hierarchy and list API](docs/hierarchy.md)

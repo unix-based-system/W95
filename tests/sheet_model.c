@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -63,8 +64,138 @@ static void sheet_test_failure(void){
 
 /*========================================================================*/
 
+static void sheet_test_rule_index(void){
+    s_sheet_heap heap = {0, 1000};
+    s_w95_sheet *sheet = w95_sheet_create_ex(80, 3, &(s_w95_allocator){&heap, sheet_test_allocate, sheet_test_release});
+    const s_w95_sheet_range all = {-1, -1, -1, -1};
+    assert(sheet);
+
+    for(int i = 0; i < 80; ++i){
+        s_w95_sheet_range cell = {i, 1, i, 1};
+        s_w95_sheet_style style = {.background = (s_w95_color)i + 1u};
+
+        if(i == 32){
+            heap.remaining = 1;
+            assert(!w95_sheet_set_style(sheet, cell, &style));
+            assert(w95_sheet_style(sheet, 31, 1).background == 32u);
+            assert(!w95_sheet_style(sheet, 32, 1).background);
+            heap.remaining = 1000;
+        }
+
+        assert(w95_sheet_set_style(sheet, cell, &style));
+        assert(w95_sheet_set(sheet, i, 0, (s_w95_sheet_value){.type = W95_SHEET_INTEGER, .integer = i}));
+    }
+
+    const s_w95_sheet_range overlap = {10, 0, 35, 2};
+    assert(w95_sheet_set_style(sheet, overlap, &(s_w95_sheet_style){.background = 900u}));
+    assert(w95_sheet_style(sheet, 30, 1).background == 900u);
+    assert(w95_sheet_set_style(sheet, overlap, NULL));
+    assert(w95_sheet_style(sheet, 30, 1).background == 31u);
+    assert(w95_sheet_set_access(sheet, all, W95_SHEET_READ_ONLY));
+    assert(w95_sheet_set_access(sheet, (s_w95_sheet_range){10, -1, 21, -1}, W95_SHEET_HIDDEN));
+    assert(w95_sheet_set_access(sheet, (s_w95_sheet_range){19, -1, 30, -1}, W95_SHEET_HIDDEN));
+    assert(w95_sheet_set_access(sheet, (s_w95_sheet_range){-1, 2, -1, 2}, W95_SHEET_DISABLED));
+    assert(w95_sheet_next_axis(sheet, true, 12, 1) == 31);
+    assert(w95_sheet_next_axis(sheet, true, 29, -1) == 9);
+    assert(w95_sheet_next_axis(sheet, false, 2, -1) == 2);
+    assert(w95_sheet_access(sheet, 12, 2) == W95_SHEET_HIDDEN);
+    assert(w95_sheet_access(sheet, -1, 2) == W95_SHEET_DISABLED);
+    assert(w95_sheet_access(sheet, 4, -1) == W95_SHEET_READ_ONLY);
+    bool sorted = false;
+
+    for(int allowed = 0; allowed < 64 && !sorted; ++allowed){
+        heap.remaining = allowed;
+        sorted = w95_sheet_sort(sheet, 0, 0, 80, true);
+
+        if(!sorted){
+            assert(w95_sheet_get(sheet, 3, 0).integer == 3);
+            assert(w95_sheet_style(sheet, 3, 1).background == 4u);
+            assert(w95_sheet_next_axis(sheet, true, 12, 1) == 31);
+        }
+    }
+
+    assert(sorted);
+    heap.remaining = 1000;
+
+    for(int i = 0; i < 80; ++i){
+        assert(w95_sheet_style(sheet, i, 1).background == (s_w95_color)(80 - i));
+        assert(w95_sheet_access(sheet, i, 1) == (i >= 49 && i <= 69 ? W95_SHEET_HIDDEN : W95_SHEET_READ_ONLY));
+    }
+
+    assert(w95_sheet_insert(sheet, true, 5, 3));
+    assert(w95_sheet_insert(sheet, false, 1, 1));
+    assert(w95_sheet_next_axis(sheet, true, 52, 1) == 73);
+    assert(w95_sheet_style(sheet, 9, 2).background == 74u);
+    assert(w95_sheet_access(sheet, 9, 3) == W95_SHEET_DISABLED);
+    assert(w95_sheet_resize(sheet, 13, 3));
+    assert(w95_sheet_resize(sheet, 80, 4));
+    assert(w95_sheet_next_axis(sheet, true, 52, 1) == 52);
+    assert(w95_sheet_style(sheet, 9, 2).background == 74u);
+    assert(!w95_sheet_style(sheet, 52, 2).background);
+    assert(w95_sheet_access(sheet, 9, 3) == W95_SHEET_READ_ONLY);
+    w95_sheet_destroy(sheet);
+    assert(!heap.live);
+}
+
+/*========================================================================*/
+
+static void sheet_test_subnormals(void){
+    double smallest = nextafter(0.0, 1.0);
+    const double numbers[] = {smallest, -smallest, nextafter(DBL_MIN, 0.0), DBL_MIN};
+    s_w95_sheet_value parsed;
+    char buffer[96];
+
+    for(size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); ++i){
+        const char *text = w95_sheet_format((s_w95_sheet_value){.type = W95_SHEET_NUMBER, .number = numbers[i]}, (s_w95_sheet_style){0}, buffer, sizeof(buffer));
+        assert(w95_sheet_parse(text, W95_SHEET_NUMBER, &parsed) && parsed.number == numbers[i]);
+        assert(w95_sheet_parse(text, W95_SHEET_EMPTY, &parsed) && parsed.type == W95_SHEET_NUMBER && parsed.number == numbers[i]);
+    }
+
+    assert(!w95_sheet_parse("1e99999", W95_SHEET_NUMBER, &parsed));
+    assert(!w95_sheet_parse("1e-99999", W95_SHEET_NUMBER, &parsed));
+}
+
+/*========================================================================*/
+
+static void sheet_test_sparse_batches(void){
+    s_w95_sheet *sheet = w95_sheet_create(12, 8);
+    int expected[12][8] = {{0}};
+    s_w95_sheet_value values[32];
+    assert(sheet);
+
+    for(int pass = 0; pass < 24; ++pass){
+        int first_row = pass % 5, first_col = pass % 4;
+        size_t used = 0;
+
+        for(int r = first_row; r < first_row + 8; ++r){
+            for(int c = first_col; c < first_col + 4; ++c){
+                int n = (r + 3 * c + pass) % 4 ? 1 + 100 * pass + 8 * r + c : 0;
+                expected[r][c] = n;
+                values[used++] = n ? (s_w95_sheet_value){.type = W95_SHEET_INTEGER, .integer = n} : (s_w95_sheet_value){0};
+            }
+        }
+
+        assert(w95_sheet_set_range(sheet, (s_w95_sheet_range){first_row, first_col, first_row + 7, first_col + 3}, values, used));
+
+        for(int r = 0; r < 12; ++r){
+            for(int c = 0; c < 8; ++c){
+                s_w95_sheet_value actual = w95_sheet_get(sheet, r, c);
+                assert(actual.type == (expected[r][c] ? W95_SHEET_INTEGER : W95_SHEET_EMPTY));
+                assert(actual.integer == expected[r][c]);
+            }
+        }
+    }
+
+    w95_sheet_destroy(sheet);
+}
+
+/*========================================================================*/
+
 void test_sheet_model(void){
     sheet_test_failure();
+    sheet_test_rule_index();
+    sheet_test_subnormals();
+    sheet_test_sparse_batches();
     assert(!w95_sheet_create(-1, 3));
     s_w95_sheet *sheet = w95_sheet_create(INT_MAX, 4);
     s_w95_sheet_range row = {7, -1, 7, -1};

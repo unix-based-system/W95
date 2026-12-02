@@ -2864,6 +2864,9 @@ typedef struct{
     s_w95_plot_item *items;
     size_t *order;
     size_t order_cap;
+    double *hist_bins;
+    size_t hist_cap;
+    size_t hist_used;
     s_w95_series_view unlisted[2];
     size_t count;
     size_t cap;
@@ -4006,14 +4009,57 @@ static void w95_text_quads(s_w95 *ctx, const s_w95_text_quad *glyphs, unsigned c
 
 /*========================================================================*/
 
-static int w95_run_text(s_w95 *draw, int x, int y, const char *str, size_t n, s_w95_color color, int scale){
+static int w95_next_tab_stop(int width){
+    int tab = 4 * w95_font_advance(' ');
+
+    return w95_coord((int64_t)width + tab - width % tab);
+}
+
+typedef enum{
+    W95_TEXT_MULTILINE,
+    W95_TEXT_LINE_SLICE,
+    W95_TEXT_FIRST_LINE
+} e_w95_text_run;
+
+/*========================================================================*/
+
+static int w95_run_text(s_w95 *draw, int x, int y, const char *str, size_t n, s_w95_color color, int scale, e_w95_text_run mode){
     s_w95_text_quad batch[32];
     unsigned count = 0;
     int width = 0, widest = 0;
+    int64_t right = draw ? (int64_t)draw->clip.x + draw->clip.w : INT64_MAX;
+    int64_t bottom = draw ? (int64_t)draw->clip.y + draw->clip.h : INT64_MAX;
+
+    if(draw && (!draw->clip.w || !draw->clip.h || !(color & 255u))){
+        return 0;
+    }
 
     for(size_t i = 0; i < n && str[i]; ){
+        if(y >= bottom){
+            break;
+        }
+
+        //<----- the embedded font can extend one pixel left of the pen. only a newline can bring later glyphs back.
+        if(draw && x + ((int64_t)width - 1) * scale >= right){
+            if(mode != W95_TEXT_MULTILINE || (int64_t)y + W95_FONT_LINE * scale >= bottom){
+                break;
+            }
+
+            while(i < n && str[i] && str[i] != '\n'){
+                ++i;
+            }
+
+            if(i == n || !str[i]){
+                break;
+            }
+        }
+
         uint32_t cp;
         i += w95_decode(str + i, n - i, &cp);
+
+        if(mode == W95_TEXT_FIRST_LINE && (cp == '\r' || cp == '\n')){
+            break;
+        }
 
         if(cp == '\n'){
             widest = w95_max(widest, width);
@@ -4027,15 +4073,14 @@ static int w95_run_text(s_w95 *draw, int x, int y, const char *str, size_t n, s_
         }
 
         if(cp == '\t'){
-            int tab = 4 * w95_font_advance(' ');
-            width = w95_coord((int64_t)width + tab - width % tab);
+            width = w95_next_tab_stop(width);
             continue;
         }
 
         int index = w95_font_index(cp);
         const s_w95_glyph *glyph = &w95_glyphs[index];
 
-        if(draw && glyph->width && (color & 255u)){
+        if(draw && glyph->width){
             int left = w95_coord(x + ((int64_t)width + glyph->left) * scale);
             int top = w95_coord((int64_t)y + glyph->top * scale);
             s_w95_rect rect = {left, top, glyph->width * scale, glyph->height * scale};
@@ -4065,7 +4110,7 @@ static int w95_run_text(s_w95 *draw, int x, int y, const char *str, size_t n, s_
 
 int w95_text_width_n(const s_w95 *ctx, const char *str, size_t bytes){
     (void)ctx;
-    return str ? w95_run_text(NULL, 0, 0, str, bytes, 0, 1) : 0;
+    return str ? w95_run_text(NULL, 0, 0, str, bytes, 0, 1, W95_TEXT_MULTILINE) : 0;
 }
 
 /*========================================================================*/
@@ -4078,7 +4123,7 @@ int w95_text_width(const s_w95 *ctx, const char *str){
 
 void w95_text_n(s_w95 *ctx, int x, int y, const char *str, size_t n, s_w95_color color){
     if(str){
-        w95_run_text(ctx, x, y, str, n, color, 1);
+        w95_run_text(ctx, x, y, str, n, color, 1, W95_TEXT_MULTILINE);
     }
 }
 
@@ -5878,7 +5923,7 @@ int w95_context_menu(s_w95 *ctx, const char *label, s_w95_rect target, const s_w
 
 /*========================================================================*/
 
-static int w95_label_height(s_w95 *ctx, const char *text, size_t n, int width, bool wrap);
+static int w95_label_height(const char *text, size_t n, int width, bool wrap, int max_lines);
 
 /*========================================================================*/
 
@@ -5907,7 +5952,7 @@ static e_w95_dialog_result w95_dialog_box(s_w95 *ctx, const char *title, const c
         s_w95_rect area = ctx->wm.workspace;
         int width = w95_min(area.w, w95_clamp(w95_coord((int64_t)w95_text_width(ctx, text) + 52), 248, 460));
         int inner = w95_max(1, width - 6 - 2 * ctx->style.padding);
-        int text_h = w95_label_height(ctx, text, strlen(text), inner, true);
+        int text_h = w95_label_height(text, strlen(text), inner, true, INT_MAX);
         int height = w95_min(area.h, w95_coord((int64_t)text_h + ctx->style.title_h + ctx->style.control_h + 2 * ctx->style.padding + ctx->style.spacing + 12));
         initial = (s_w95_rect){area.x + (area.w - width) / 2, area.y + (area.h - height) / 2, width, height};
     }
@@ -6003,12 +6048,12 @@ static size_t w95_widget_prev(const char *s, size_t pos){
 
 /*========================================================================*/
 
-static void w95_widget_run(s_w95 *ctx, s_w95_rect r, const char *text, size_t n, e_w95_align align, s_w95_color color, bool disabled){
+static void w95_widget_text(s_w95 *ctx, s_w95_rect r, const char *text, size_t n, e_w95_align align, s_w95_color color, bool disabled, e_w95_text_run mode){
     if(!text || !n || !w95_push_clip(ctx, r)){
         return;
     }
 
-    int width = align == W95_LEFT ? 0 : w95_text_width_n(ctx, text, n);
+    int width = align == W95_LEFT ? 0 : w95_run_text(NULL, 0, 0, text, n, 0, 1, mode);
     int x = r.x;
     int y = r.y + (r.h - W95_FONT_LINE) / 2;
 
@@ -6019,12 +6064,18 @@ static void w95_widget_run(s_w95 *ctx, s_w95_rect r, const char *text, size_t n,
     }
 
     if(disabled){
-        w95_text_n(ctx, x + 1, y + 1, text, n, ctx->style.highlight);
+        w95_run_text(ctx, x + 1, y + 1, text, n, ctx->style.highlight, 1, mode);
         color = ctx->style.disabled;
     }
 
-    w95_text_n(ctx, x, y, text, n, color);
+    w95_run_text(ctx, x, y, text, n, color, 1, mode);
     w95_pop_clip(ctx);
+}
+
+/*========================================================================*/
+
+static void w95_widget_run(s_w95 *ctx, s_w95_rect r, const char *text, size_t n, e_w95_align align, s_w95_color color, bool disabled){
+    w95_widget_text(ctx, r, text, n, align, color, disabled, W95_TEXT_MULTILINE);
 }
 
 /*========================================================================*/
@@ -6035,7 +6086,7 @@ static void w95_widget_caption(s_w95 *ctx, s_w95_rect r, const char *label, e_w9
 
 /*========================================================================*/
 
-static size_t w95_label_line(s_w95 *ctx, const char *s, size_t n, int limit, bool wrap, size_t *next){
+static size_t w95_label_line(const char *s, size_t n, int limit, bool wrap, size_t *next){
     if(!wrap){
         const char *end = memchr(s, '\n', n);
         size_t count = end ? (size_t)(end - s) : n;
@@ -6047,10 +6098,11 @@ static size_t w95_label_line(s_w95 *ctx, const char *s, size_t n, int limit, boo
     int width = 0;
 
     while(i < n && s[i] != '\n'){
-        size_t j = w95_widget_next(s, n, i);
-        int glyph = w95_text_width_n(ctx, s + i, j - i);
+        uint32_t cp;
+        size_t bytes = w95_decode(s + i, n - i, &cp);
+        int next_width = cp == '\t' ? w95_next_tab_stop(width) : w95_coord((int64_t)width + (cp == '\r' ? 0 : w95_font_advance(cp)));
 
-        if(i && glyph > limit - width){
+        if(i && next_width > limit){
             if(word_end){
                 size_t start = word_end;
 
@@ -6070,8 +6122,8 @@ static size_t w95_label_line(s_w95 *ctx, const char *s, size_t n, int limit, boo
             word_end = i;
         }
 
-        width += glyph;
-        i = j;
+        width = next_width;
+        i += bytes;
     }
 
     *next = i + (i < n);
@@ -6080,18 +6132,17 @@ static size_t w95_label_line(s_w95 *ctx, const char *s, size_t n, int limit, boo
 
 /*========================================================================*/
 
-static int w95_label_height(s_w95 *ctx, const char *text, size_t n, int width, bool wrap){
+static int w95_label_height(const char *text, size_t n, int width, bool wrap, int max_lines){
     size_t pos = 0, consumed = 0;
     int lines = 1, line_h = W95_FONT_LINE + 1;
+    max_lines = w95_min(max_lines, INT_MAX / line_h);
 
-    while(pos < n){
-        w95_label_line(ctx, text + pos, n - pos, width, wrap, &consumed);
+    while(pos < n && lines < max_lines){
+        w95_label_line(text + pos, n - pos, width, wrap, &consumed);
         pos += consumed;
 
-        if(pos < n || (n && text[n - 1] == '\n')){
-            if(lines < INT_MAX / line_h){
-                ++lines;
-            }
+        if(pos < n || text[n - 1] == '\n'){
+            ++lines;
         }
     }
 
@@ -6110,7 +6161,9 @@ void w95_label_ex(s_w95 *ctx, const char *text, e_w95_align align, s_w95_color f
     const s_w95_layout *layout = &ctx->layouts[ctx->layout_depth - 1];
     int width = layout->has_next ? layout->next.w : layout->sized && layout->width > 0 ? layout->width : w95_available(ctx).w;
 
-    int height = w95_label_height(ctx, text, n, width, wrap);
+    //<----- with an explicit height, only a single line is vertically centered.
+    bool fixed = layout->has_next || (layout->sized && layout->height > 0);
+    int height = w95_label_height(text, n, width, wrap, fixed ? 2 : INT_MAX);
     s_w95_rect r = w95_place(ctx, 0, height);
 
     if(background & 255u){
@@ -6122,11 +6175,15 @@ void w95_label_ex(s_w95 *ctx, const char *text, e_w95_align align, s_w95_color f
 
     int y = r.y + (height == line_h ? (r.h - line_h) / 2 : 0);
 
-    while(pos < n && y < r.y + r.h){
-        size_t bytes = w95_label_line(ctx, text + pos, n - pos, r.w, wrap, &consumed);
-        w95_widget_run(ctx, (s_w95_rect){r.x, y, r.w, line_h}, text + pos, bytes, align, foreground, ctx->disabled);
+    while(pos < n && ctx->clip.w && y < (int64_t)ctx->clip.y + ctx->clip.h){
+        size_t bytes = w95_label_line(text + pos, n - pos, r.w, wrap, &consumed);
+
+        if((int64_t)y + line_h > ctx->clip.y){
+            w95_widget_text(ctx, (s_w95_rect){r.x, y, r.w, line_h}, text + pos, bytes, align, foreground, ctx->disabled, W95_TEXT_LINE_SLICE);
+        }
+
         pos += consumed;
-        y += line_h;
+        y = w95_coord((int64_t)y + line_h);
     }
 
     w95_pop_clip(ctx);
@@ -6172,12 +6229,12 @@ void w95_value_label(s_w95 *ctx, const char *text, e_w95_align align, s_w95_colo
     int shadow_x = w95_coord((int64_t)x + 1);
 
     if(ctx->disabled){
-        w95_run_text(ctx, shadow_x, w95_coord((int64_t)y + 1), text, bytes, ctx->style.highlight, scale);
+        w95_run_text(ctx, shadow_x, w95_coord((int64_t)y + 1), text, bytes, ctx->style.highlight, scale, W95_TEXT_LINE_SLICE);
         foreground = ctx->style.disabled;
     }
 
-    w95_run_text(ctx, x, y, text, bytes, foreground, scale);
-    w95_run_text(ctx, shadow_x, y, text, bytes, foreground, scale);
+    w95_run_text(ctx, x, y, text, bytes, foreground, scale, W95_TEXT_LINE_SLICE);
+    w95_run_text(ctx, shadow_x, y, text, bytes, foreground, scale, W95_TEXT_LINE_SLICE);
     w95_pop_clip(ctx);
 }
 
@@ -8870,7 +8927,7 @@ static void w95_log_draw_row(s_w95 *ctx, s_w95_rect line, s_w95_log_entry row, b
     line.x += gap;
     line.w -= gap;
     const char *message = row.text ? row.text : "";
-    w95_widget_run(ctx, line, message, strcspn(message, "\r\n"), W95_LEFT, ink, ctx->disabled);
+    w95_widget_text(ctx, line, message, SIZE_MAX, W95_LEFT, ink, ctx->disabled, W95_TEXT_FIRST_LINE);
 }
 
 /*========================================================================*/
@@ -9434,11 +9491,17 @@ typedef struct{
     s_w95_color color;
     int width;
     int row_end;
-    int fold_span;
+    int widest;
     bool simple;
     bool stale;
     bool has_brace;
 } s_w95_code_line;
+
+typedef struct{
+    int first;
+    int last;
+    int furthest;
+} s_w95_code_fold;
 
 typedef struct{
     size_t offset;
@@ -9454,6 +9517,9 @@ struct s_w95_code{
     char *text;
     uint8_t *tokens;
     s_w95_code_line *lines;
+    s_w95_code_fold *folds;
+    size_t fold_capacity;
+    int fold_count;
     s_w95_code_change *history[128];
     size_t length;
     size_t capacity;
@@ -9472,7 +9538,8 @@ struct s_w95_code{
     size_t bracket;
     size_t partner;
     size_t bracket_caret;
-    bool layout_dirty;
+    int dirty_first;
+    int dirty_last;
     bool folding;
     bool find_open;
     bool find_replace;
@@ -9626,7 +9693,7 @@ s_w95_code *w95_code_create(const char *text, const s_w95_allocator *allocator){
         return NULL;
     }
 
-    *code = (s_w95_code){.allocator = a, .length = length, .line_count = breaks + 1, .bracket_caret = SIZE_MAX, .layout_dirty = true};
+    *code = (s_w95_code){.allocator = a, .length = length, .line_count = breaks + 1, .bracket_caret = SIZE_MAX, .dirty_last = breaks};
 
     if(!w95_code_storage(code, length, code->line_count)){
         w95_code_destroy(code);
@@ -9672,6 +9739,10 @@ void w95_code_destroy(s_w95_code *code){
 
     if(code->tokens){
         a.free(a.user, code->tokens);
+    }
+
+    if(code->folds){
+        a.free(a.user, code->folds);
     }
 
     if(code->lines){
@@ -9721,6 +9792,69 @@ void w95_code_selection(const s_w95_code *code, size_t *anchor, size_t *caret){
 
 /*========================================================================*/
 
+static void w95_code_dirty(s_w95_code *code, int first, int last){
+    code->dirty_first = w95_min(code->dirty_first, first);
+    code->dirty_last = w95_max(code->dirty_last, last);
+}
+
+/*========================================================================*/
+
+//<----- starts and prefix maxima are both ordered, including for overlapping folds.
+static int w95_code_fold_bound(const s_w95_code *code, int line, bool overlap){
+    int lo = 0, hi = code->fold_count;
+
+    while(lo < hi){
+        int mid = lo + (hi - lo) / 2;
+        int key = overlap ? code->folds[mid].furthest : code->folds[mid].first;
+
+        if(key < line){
+            lo = mid + 1;
+        }else{
+            hi = mid;
+        }
+    }
+
+    return lo;
+}
+
+/*========================================================================*/
+
+static int w95_code_fold_end(const s_w95_code *code, int line){
+    int i = w95_code_fold_bound(code, line, false);
+
+    return i < code->fold_count && code->folds[i].first == line ? code->folds[i].last : -1;
+}
+
+/*========================================================================*/
+
+//<----- open folds touched by the edit and shift surviving headers with their source lines.
+static void w95_code_open_folds(s_w95_code *code, int first, int last, int delta, bool include_header){
+    int write = w95_code_fold_bound(code, first, true);
+
+    for(int read = write; read < code->fold_count; ++read){
+        s_w95_code_fold fold = code->folds[read];
+
+        if(fold.first > last){
+            if(!delta && write == read){
+                return;
+            }
+
+            fold.first += delta;
+            fold.last += delta;
+        }else if(fold.last >= first && (include_header || fold.first < first)){
+            w95_code_dirty(code, fold.first, fold.last);
+            continue;
+        }
+
+        fold.furthest = write ? w95_max(code->folds[write - 1].furthest, fold.last) : fold.last;
+        code->folds[write++] = fold;
+    }
+
+    code->fold_count = write;
+}
+
+/*========================================================================*/
+
 //<----- keep unaffected physical lines and token classifications across local edits.
 static bool w95_code_splice(s_w95_code *code, size_t lo, size_t remove, const char *insert, size_t bytes, int breaks){
     size_t hi = lo + remove;
@@ -9733,12 +9867,11 @@ static bool w95_code_splice(s_w95_code *code, size_t lo, size_t remove, const ch
         return false;
     }
 
-    for(int i = 0; i <= first; ++i){
-        s_w95_code_line *row = &code->lines[i];
+    int delta = breaks - (last - first);
+    w95_code_open_folds(code, first, last, delta, true);
 
-        if(row->fold_span && row->fold_span >= first - i){
-            row->fold_span = 0;
-        }
+    if(code->dirty_last >= first){
+        code->dirty_last = code->dirty_last > last ? code->dirty_last + delta : first + breaks;
     }
 
     for(int i = first + 1; i <= last; ++i){
@@ -9747,9 +9880,15 @@ static bool w95_code_splice(s_w95_code *code, size_t lo, size_t remove, const ch
         }
     }
 
-    memmove(code->lines + first + breaks + 1, code->lines + last + 1, (size_t)(code->line_count - last - 1) * sizeof(*code->lines));
-    memmove(code->text + lo + bytes, code->text + hi, code->length - hi + 1u);
-    memmove(code->tokens + lo + bytes, code->tokens + hi, code->length - hi);
+    if(delta){
+        memmove(code->lines + first + breaks + 1, code->lines + last + 1, (size_t)(code->line_count - last - 1) * sizeof(*code->lines));
+    }
+
+    if(remove != bytes){
+        memmove(code->text + lo + bytes, code->text + hi, code->length - hi + 1u);
+        memmove(code->tokens + lo + bytes, code->tokens + hi, code->length - hi);
+    }
+
     memcpy(code->text + lo, insert, bytes);
     code->lines[first].stale = true;
     int row = first;
@@ -9760,15 +9899,18 @@ static bool w95_code_splice(s_w95_code *code, size_t lo, size_t remove, const ch
         }
     }
 
-    for(int i = row + 1; i < count; ++i){
-        code->lines[i].start = code->lines[i].start - remove + bytes;
+    if(remove != bytes){
+        for(int i = row + 1; i < count; ++i){
+            code->lines[i].start = code->lines[i].start - remove + bytes;
+        }
     }
 
     code->length = length;
     code->line_count = count;
     code->view.anchor = code->view.caret = lo + bytes;
     code->bracket_caret = SIZE_MAX;
-    code->layout_dirty = code->reveal = true;
+    w95_code_dirty(code, first, row);
+    code->reveal = true;
 
     return true;
 }
@@ -10074,8 +10216,26 @@ bool w95_code_fold(s_w95_code *code, int first_line, int last_line, bool collaps
         return false;
     }
 
-    code->lines[first_line].fold_span = collapsed ? last_line - first_line : 0;
-    code->layout_dirty = true;
+    int at = w95_code_fold_bound(code, first_line, false);
+    bool present = at < code->fold_count && code->folds[at].first == first_line;
+
+    if(!present && !collapsed){
+        return true;
+    }
+
+    int old_end = present ? code->folds[at].last : first_line;
+
+    if(collapsed && !present){
+        s_w95_code_fold *folds = w95_model_reserve(code->allocator, code->folds, &code->fold_capacity, (size_t)code->fold_count + 1u, sizeof(*folds));
+
+        if(!folds){
+            return false;
+        }
+
+        code->folds = folds;
+        memmove(folds + at + 1, folds + at, (size_t)(code->fold_count - at) * sizeof(*folds));
+        ++code->fold_count;
+    }
 
     if(collapsed){
         size_t start = code->lines[first_line + 1].start;
@@ -10084,7 +10244,28 @@ bool w95_code_fold(s_w95_code *code, int first_line, int last_line, bool collaps
         if((code->view.caret >= start && code->view.caret <= end) || (code->view.anchor >= start && code->view.anchor <= end)){
             w95_code_select(code, start - 1u, start - 1u);
         }
+
+        if(present && old_end == last_line){
+            return true;
+        }
+
+        code->folds[at] = (s_w95_code_fold){.first = first_line, .last = last_line};
+    }else{
+        --code->fold_count;
+        memmove(code->folds + at, code->folds + at + 1, (size_t)(code->fold_count - at) * sizeof(*code->folds));
     }
+
+    for(int i = at; i < code->fold_count; ++i){
+        int furthest = i ? w95_max(code->folds[i - 1].furthest, code->folds[i].last) : code->folds[i].last;
+
+        if(i > at && code->folds[i].furthest == furthest){
+            break;
+        }
+
+        code->folds[i].furthest = furthest;
+    }
+
+    w95_code_dirty(code, first_line, collapsed ? w95_max(old_end, last_line) : old_end);
 
     return true;
 }
@@ -10311,55 +10492,8 @@ static void w95_code_measure(s_w95_code *code, int line, unsigned state){
 
 /*========================================================================*/
 
-static void w95_code_layout(s_w95_code *code, const s_w95_code_options *opt, int wrap){
-    w95_code_lexer_fn lexer = opt->lexer ? opt->lexer : w95_code_c_token;
-    int tab = opt->tab_width > 0 ? w95_min(opt->tab_width, 32) : 4;
-    bool folding = (opt->flags & W95_CODE_FOLDING) != 0;
-    bool measure = code->tab != tab || code->lexer != lexer || code->lexer_user != opt->user;
-
-    if(!measure && !code->layout_dirty && code->wrap == wrap && code->folding == folding){
-        return;
-    }
-
-    code->tab = tab;
-    code->lexer = lexer;
-    code->lexer_user = opt->user;
-    code->folding = folding;
-    code->wrap = wrap;
-    code->widest = code->rows = 0;
-    code->bracket_caret = SIZE_MAX;
-    unsigned state = 0u;
-    int hidden = -1;
-
-    for(int i = 0; i < code->line_count; ++i){
-        s_w95_code_line *row = &code->lines[i];
-
-        if(measure || row->stale || row->lex_in != state){
-            w95_code_measure(code, i, state);
-        }
-
-        state = row->lex_out;
-
-        if(i > hidden){
-            int count = wrap && row->width ? 1 + (row->width - 1) / wrap : 1;
-            code->rows = w95_coord((int64_t)code->rows + count);
-            code->widest = w95_max(code->widest, row->width);
-
-            if(folding && row->fold_span){
-                hidden = i + row->fold_span;
-            }
-        }
-
-        row->row_end = code->rows;
-    }
-
-    code->layout_dirty = false;
-}
-
-/*========================================================================*/
-
-static int w95_code_physical(const s_w95_code *code, int visual){
-    int lo = 0, hi = code->line_count - 1;
+static int w95_code_physical_prefix(const s_w95_code *code, int visual, int count){
+    int lo = 0, hi = count - 1;
 
     while(lo < hi){
         int mid = lo + (hi - lo) / 2;
@@ -10372,6 +10506,88 @@ static int w95_code_physical(const s_w95_code *code, int visual){
     }
 
     return lo;
+}
+
+/*========================================================================*/
+
+static void w95_code_layout(s_w95_code *code, const s_w95_code_options *opt, int wrap){
+    w95_code_lexer_fn lexer = opt->lexer ? opt->lexer : w95_code_c_token;
+    int tab = opt->tab_width > 0 ? w95_min(opt->tab_width, 32) : 4;
+    bool folding = (opt->flags & W95_CODE_FOLDING) != 0;
+    bool measure = code->tab != tab || code->lexer != lexer || code->lexer_user != opt->user;
+
+    bool full = measure || code->wrap != wrap || code->folding != folding;
+
+    if(!full && code->dirty_last < 0){
+        return;
+    }
+
+    code->tab = tab;
+    code->lexer = lexer;
+    code->lexer_user = opt->user;
+    code->folding = folding;
+    code->wrap = wrap;
+    code->bracket_caret = SIZE_MAX;
+    int first = full ? 0 : code->dirty_first;
+    unsigned state = first ? code->lines[first - 1].lex_out : 0u;
+    int rows = first ? code->lines[first - 1].row_end : 0;
+    int widest = first ? code->lines[first - 1].widest : 0;
+    int old_previous = rows;
+    int fold = w95_code_fold_bound(code, first, false);
+    int hidden = -1;
+
+    if(first && folding && code->fold_count){
+        int previous = w95_code_physical_prefix(code, rows - 1, first);
+        hidden = w95_code_fold_end(code, previous);
+    }
+
+    for(int i = first; i < code->line_count; ++i){
+        s_w95_code_line *row = &code->lines[i];
+        unsigned old_state = row->lex_out;
+        int old_end = row->row_end;
+        bool visible = i > hidden;
+
+        if(measure || row->stale || row->lex_in != state){
+            w95_code_measure(code, i, state);
+        }
+
+        state = row->lex_out;
+
+        if(visible){
+            int count = wrap && row->width ? 1 + (row->width - 1) / wrap : 1;
+            rows = w95_coord((int64_t)rows + count);
+            widest = w95_max(widest, row->width);
+        }
+
+        if(fold < code->fold_count && code->folds[fold].first == i){
+            if(folding && visible){
+                hidden = code->folds[fold].last;
+            }
+
+            ++fold;
+        }
+
+        //<----- at an unchanged visible line both layouts share the same active fold, if any.
+        //<----- the previous cached endpoint must also belong to a surviving suffix line.
+        if(!full && i - 1 > code->dirty_last && visible && old_end > old_previous && rows == old_end && widest == row->widest && state == old_state){
+            break;
+        }
+
+        row->row_end = rows;
+        row->widest = widest;
+        old_previous = old_end;
+    }
+
+    code->rows = code->lines[code->line_count - 1].row_end;
+    code->widest = code->lines[code->line_count - 1].widest;
+    code->dirty_first = INT_MAX;
+    code->dirty_last = -1;
+}
+
+/*========================================================================*/
+
+static int w95_code_physical(const s_w95_code *code, int visual){
+    return w95_code_physical_prefix(code, visual, code->line_count);
 }
 
 /*========================================================================*/
@@ -10506,9 +10722,10 @@ static void w95_code_brackets(s_w95_code *code){
 
 static void w95_code_toggle_fold(s_w95_code *code, int line){
     s_w95_code_line *row = &code->lines[line];
+    int folded = w95_code_fold_end(code, line);
 
-    if(row->fold_span){
-        w95_code_fold(code, line, line + row->fold_span, false);
+    if(folded >= 0){
+        w95_code_fold(code, line, folded, false);
         return;
     }
 
@@ -10749,6 +10966,7 @@ static void w95_code_draw_row(s_w95 *ctx, s_w95_code *code, int line, int visual
 
 static void w95_code_gutter(s_w95 *ctx, const s_w95_code *code, int line, s_w95_rect r, unsigned flags){
     const s_w95_code_line *row = &code->lines[line];
+    bool folded = (flags & W95_CODE_FOLDING) && w95_code_fold_end(code, line) >= 0;
     int x = r.x;
 
     if(row->markers & W95_CODE_BOOKMARK){
@@ -10759,12 +10977,12 @@ static void w95_code_gutter(s_w95 *ctx, const s_w95_code *code, int line, s_w95_
         w95_triangle(ctx, x + 1, r.y + 13, x + 6, r.y + 13, x + 4, r.y + 8, row->color ? row->color : W95_COLOR_RED);
     }
 
-    if((flags & W95_CODE_FOLDING) && (row->has_brace || row->fold_span)){
+    if((flags & W95_CODE_FOLDING) && (row->has_brace || folded)){
         x += 8;
         w95_outline(ctx, (s_w95_rect){x, r.y + 4, 9, 9}, ctx->style.shadow);
         w95_fill(ctx, (s_w95_rect){x + 2, r.y + 8, 5, 1}, ctx->style.text);
 
-        if(row->fold_span){
+        if(folded){
             w95_fill(ctx, (s_w95_rect){x + 4, r.y + 6, 1, 5}, ctx->style.text);
         }
     }
@@ -10795,7 +11013,7 @@ static void w95_code_pointer(s_w95 *ctx, s_w95_code *code, s_w95_rect body, int 
 
         if(x < 8){
             code->lines[line].markers ^= W95_CODE_BOOKMARK;
-        }else if((flags & W95_CODE_FOLDING) && x < 19 && (code->lines[line].fold_span || code->lines[line].has_brace)){
+        }else if((flags & W95_CODE_FOLDING) && x < 19 && (code->lines[line].has_brace || w95_code_fold_end(code, line) >= 0)){
             w95_code_toggle_fold(code, line);
         }else{
             w95_code_select(code, code->lines[line].start, line + 1 < code->line_count ? code->lines[line + 1].start : code->length);
@@ -10930,18 +11148,13 @@ bool w95_code_editor(s_w95 *ctx, const char *label, s_w95_code *code, const s_w9
 
     int line = w95_code_line_at(code, v->caret);
 
-    if(code->reveal || previous != v->caret){
-        if(code->folding && w95_code_top(code, line) == code->lines[line].row_end){
-            for(int i = 0; i < line; ++i){
-                if(code->lines[i].fold_span >= line - i){
-                    code->lines[i].fold_span = 0;
-                    code->layout_dirty = true;
-                }
-            }
-        }
+    w95_code_layout(code, opt, wrap);
+
+    if((code->reveal || previous != v->caret) && code->folding && w95_code_top(code, line) == code->lines[line].row_end){
+        w95_code_open_folds(code, line, line, 0, false);
+        w95_code_layout(code, opt, wrap);
     }
 
-    w95_code_layout(code, opt, wrap);
     int column = w95_code_column(code, line, v->caret);
 
     if(code->reveal || previous != v->caret){
@@ -14231,6 +14444,27 @@ typedef struct{
     bool styled;
 } s_w95_sheet_rule;
 
+enum{
+    W95_SHEET_RULE_STYLE = 1u,
+    W95_SHEET_RULE_ACCESS = 2u,
+    W95_SHEET_RULE_BLOCKED = 4u,
+    W95_SHEET_RULE_HIDDEN_ROWS = 8u,
+    W95_SHEET_RULE_HIDDEN_COLUMNS = 16u
+};
+
+#define W95_SHEET_RULE_GROUP_SIZE 32u
+
+typedef struct{
+    s_w95_sheet_range range;
+    unsigned kinds;
+} s_w95_sheet_rule_bounds;
+
+typedef struct{
+    s_w95_sheet_rule_bounds all;
+    s_w95_sheet_rule_bounds *groups;
+    size_t capacity;
+} s_w95_sheet_rule_index;
+
 typedef struct{
     int index;
     bool rows;
@@ -14249,12 +14483,14 @@ struct s_w95_sheet{
     s_w95_sheet_rule *rules;
     size_t rule_count;
     size_t rule_cap;
+    s_w95_sheet_rule_index rule_index;
     s_w95_sheet_heading *headings;
     size_t heading_count;
     size_t heading_cap;
 };
 
 static void w95_sheet_control_free(s_w95_sheet *sheet);
+static int w95_sheet_entry_order(const void *left, const void *right);
 
 /*========================================================================*/
 
@@ -14326,6 +14562,7 @@ void w95_sheet_destroy(s_w95_sheet *sheet){
 
     w95_sheet_free(sheet, sheet->entries);
     w95_sheet_free(sheet, sheet->rules);
+    w95_sheet_free(sheet, sheet->rule_index.groups);
     w95_sheet_free(sheet, sheet->headings);
     w95_sheet_free(sheet, sheet);
 }
@@ -14514,6 +14751,51 @@ bool w95_sheet_get_range(const s_w95_sheet *sheet, s_w95_sheet_range range, s_w9
 
 /*========================================================================*/
 
+//<----- all batch producers visit distinct cells in row-major order. reserve space for insertions
+//<----- before committing so the write cursor can never overtake the original entries.
+static void w95_sheet_merge(s_w95_sheet *sheet, const s_w95_sheet_entry *edits, size_t count, size_t additions){
+    size_t dst = w95_sheet_find(sheet, edits[0].row, edits[0].column);
+    size_t src = dst + additions;
+    size_t end = sheet->entry_count + additions;
+    s_w95_sheet_entry *entries = sheet->entries;
+
+    if(additions && dst < sheet->entry_count){
+        memmove(entries + src, entries + dst, (sheet->entry_count - dst) * sizeof(*entries));
+    }
+
+    for(size_t i = 0; i < count; ++i){
+        size_t first = src;
+
+        while(src < end && w95_sheet_entry_order(entries + src, edits + i) < 0){
+            ++src;
+        }
+
+        if(src > first){
+            if(dst != first){
+                memmove(entries + dst, entries + first, (src - first) * sizeof(*entries));
+            }
+
+            dst += src - first;
+        }
+
+        if(src < end && entries[src].row == edits[i].row && entries[src].column == edits[i].column){
+            w95_sheet_free(sheet, entries[src++].value.text);
+        }
+
+        if(edits[i].value.type != W95_SHEET_EMPTY){
+            entries[dst++] = edits[i];
+        }
+    }
+
+    if(dst != src && src < end){
+        memmove(entries + dst, entries + src, (end - src) * sizeof(*entries));
+    }
+
+    sheet->entry_count = dst + (end - src);
+}
+
+/*========================================================================*/
+
 //<----- stage all input strings before replacing any cells, including aliased source values.
 static bool w95_sheet_batch(s_w95_sheet *sheet, const s_w95_sheet_entry *edits, size_t count, const s_w95_sheet_value *values, s_w95_sheet_range range){
     if(!sheet || (count && !edits && !values) || count > SIZE_MAX / sizeof(s_w95_sheet_entry)){
@@ -14521,6 +14803,9 @@ static bool w95_sheet_batch(s_w95_sheet *sheet, const s_w95_sheet_entry *edits, 
     }
     if(!count){
         return true;
+    }
+    if(count == 1u){
+        return edits ? w95_sheet_set(sheet, edits->row, edits->column, edits->value) : w95_sheet_set(sheet, range.row0, range.col0, values[0]);
     }
 
     s_w95_sheet_entry *stage = sheet->allocator.alloc(sheet->allocator.user, count * sizeof(*stage));
@@ -14549,16 +14834,13 @@ static bool w95_sheet_batch(s_w95_sheet *sheet, const s_w95_sheet_entry *edits, 
 
     bool ok = n == count && additions <= SIZE_MAX - sheet->entry_count && w95_sheet_room(sheet, sheet->entry_count + additions);
 
-    for(size_t i = 0; i < n; ++i){
-        if(ok){
-            w95_sheet_store(sheet, stage[i].row, stage[i].column, stage[i].value);
-        }else{
+    if(ok){
+        w95_sheet_merge(sheet, stage, n, additions);
+        ++sheet->revision;
+    }else{
+        for(size_t i = 0; i < n; ++i){
             w95_sheet_free(sheet, stage[i].value.text);
         }
-    }
-
-    if(ok){
-        ++sheet->revision;
     }
 
     w95_sheet_free(sheet, stage);
@@ -14569,7 +14851,19 @@ static bool w95_sheet_batch(s_w95_sheet *sheet, const s_w95_sheet_entry *edits, 
 /*========================================================================*/
 
 static bool w95_sheet_apply(s_w95_sheet *sheet, const s_w95_sheet_entry *edits, size_t count){
-    return w95_sheet_batch(sheet, edits, count, NULL, (s_w95_sheet_range){0});
+    for(size_t i = 0; i < count; ++i){
+        if(edits[i].value.type != W95_SHEET_EMPTY){
+            return w95_sheet_batch(sheet, edits, count, NULL, (s_w95_sheet_range){0});
+        }
+    }
+
+    //<----- validated erase entries own no new strings. compact directly after the inverse is ready.
+    if(count){
+        w95_sheet_merge(sheet, edits, count, 0u);
+        ++sheet->revision;
+    }
+
+    return true;
 }
 
 /*========================================================================*/
@@ -14621,6 +14915,156 @@ bool w95_sheet_last(const s_w95_sheet *sheet, int *row, int *column){
 
 /*========================================================================*/
 
+static unsigned w95_sheet_rule_kinds(const s_w95_sheet_rule *rule){
+    if(rule->styled){
+        return W95_SHEET_RULE_STYLE;
+    }
+
+    unsigned kinds = W95_SHEET_RULE_ACCESS;
+
+    if(rule->access >= W95_SHEET_DISABLED){
+        kinds |= W95_SHEET_RULE_BLOCKED;
+    }
+
+    if(rule->access == W95_SHEET_HIDDEN){
+        kinds |= rule->range.col0 < 0 ? W95_SHEET_RULE_HIDDEN_ROWS : 0u;
+        kinds |= rule->range.row0 < 0 ? W95_SHEET_RULE_HIDDEN_COLUMNS : 0u;
+    }
+
+    return kinds;
+}
+
+/*========================================================================*/
+
+static void w95_sheet_bounds_add(s_w95_sheet_rule_bounds *bounds, s_w95_sheet_range range, unsigned kinds){
+    if(bounds->kinds){
+        range.row0 = w95_min(range.row0, bounds->range.row0);
+        range.row1 = w95_max(range.row1, bounds->range.row1);
+        range.col0 = w95_min(range.col0, bounds->range.col0);
+        range.col1 = w95_max(range.col1, bounds->range.col1);
+    }
+
+    bounds->range = range;
+    bounds->kinds |= kinds;
+}
+
+/*========================================================================*/
+
+static void w95_sheet_index_rule(s_w95_sheet *sheet, size_t i){
+    const s_w95_sheet_rule *rule = &sheet->rules[i];
+    s_w95_sheet_range range = rule->range;
+    unsigned kinds = w95_sheet_rule_kinds(rule);
+    range.row1 = range.row1 < 0 ? INT_MAX : range.row1;
+    range.col1 = range.col1 < 0 ? INT_MAX : range.col1;
+    w95_sheet_bounds_add(&sheet->rule_index.all, range, kinds);
+
+    if(sheet->rule_index.groups){
+        s_w95_sheet_rule_bounds *group = &sheet->rule_index.groups[i / W95_SHEET_RULE_GROUP_SIZE];
+
+        if(i % W95_SHEET_RULE_GROUP_SIZE == 0){
+            group->kinds = 0u;
+        }
+
+        w95_sheet_bounds_add(group, range, kinds);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_sheet_reindex_rules(s_w95_sheet *sheet){
+    sheet->rule_index.all.kinds = 0u;
+
+    for(size_t i = 0; i < sheet->rule_count; ++i){
+        w95_sheet_index_rule(sheet, i);
+    }
+}
+
+typedef struct{
+    const s_w95_sheet *sheet;
+    size_t end;
+    size_t begin;
+    int row;
+    int column;
+    unsigned kinds;
+} s_w95_sheet_matches;
+
+/*========================================================================*/
+
+static bool w95_sheet_bounds_match(s_w95_sheet_rule_bounds bounds, int row, int column, unsigned kinds){
+    return (bounds.kinds & kinds) && row >= bounds.range.row0 && row <= bounds.range.row1 && column >= bounds.range.col0 && column <= bounds.range.col1;
+}
+
+/*========================================================================*/
+
+static s_w95_sheet_matches w95_sheet_matches(const s_w95_sheet *sheet, int row, int column, unsigned kinds){
+    size_t end = w95_sheet_bounds_match(sheet->rule_index.all, row, column, kinds) ? sheet->rule_count : 0u;
+
+    return (s_w95_sheet_matches){sheet, end, end, row, column, kinds};
+}
+
+/*========================================================================*/
+
+//<----- walk matching groups newest first to retain style precedence after compaction and sorting.
+static const s_w95_sheet_rule *w95_sheet_match_next(s_w95_sheet_matches *it){
+    const s_w95_sheet *sheet = it->sheet;
+
+    while(it->end){
+        if(it->end == it->begin){
+            size_t group = (it->end - 1u) / W95_SHEET_RULE_GROUP_SIZE;
+            it->begin = group * W95_SHEET_RULE_GROUP_SIZE;
+
+            if(sheet->rule_index.groups && !w95_sheet_bounds_match(sheet->rule_index.groups[group], it->row, it->column, it->kinds)){
+                it->end = it->begin;
+                continue;
+            }
+        }
+
+        const s_w95_sheet_rule *rule = &sheet->rules[--it->end];
+
+        if((w95_sheet_rule_kinds(rule) & it->kinds) && w95_sheet_covers(rule->range, it->row, it->column)){
+            return rule;
+        }
+    }
+
+    return NULL;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_append_rule(s_w95_sheet *sheet, s_w95_sheet_rule rule){
+    size_t i = sheet->rule_count;
+    s_w95_sheet_rule *rules = w95_sheet_reserve(sheet, sheet->rules, &sheet->rule_cap, i + 1u, sizeof(*rules));
+
+    if(!rules){
+        return false;
+    }
+
+    sheet->rules = rules;
+
+    if(i >= W95_SHEET_RULE_GROUP_SIZE){
+        s_w95_sheet_rule_index *index = &sheet->rule_index;
+        s_w95_sheet_rule_bounds *groups = w95_sheet_reserve(sheet, index->groups, &index->capacity, i / W95_SHEET_RULE_GROUP_SIZE + 1u, sizeof(*groups));
+
+        if(!groups){
+            return false;
+        }
+
+        index->groups = groups;
+
+        if(i == W95_SHEET_RULE_GROUP_SIZE){
+            groups[0] = index->all;
+        }
+    }
+
+    sheet->rules[i] = rule;
+    ++sheet->rule_count;
+    w95_sheet_index_rule(sheet, i);
+
+    return true;
+}
+
+/*========================================================================*/
+
 static bool w95_sheet_rule(s_w95_sheet *sheet, s_w95_sheet_range range, const s_w95_sheet_style *style, bool styled, e_w95_sheet_access access){
     if(!w95_sheet_range_valid(sheet, range, true) || (unsigned)access > W95_SHEET_HIDDEN){
         return false;
@@ -14628,36 +15072,40 @@ static bool w95_sheet_rule(s_w95_sheet *sheet, s_w95_sheet_range range, const s_
 
     bool add = style || access != W95_SHEET_EDITABLE;
     s_w95_sheet_rule replacement = {range, style ? *style : (s_w95_sheet_style){0}, access, styled};
-    size_t keep = 0;
+    s_w95_sheet_matches it = w95_sheet_matches(sheet, range.row0, range.col0, styled ? W95_SHEET_RULE_STYLE : W95_SHEET_RULE_ACCESS);
+    const s_w95_sheet_rule *match;
 
     //<----- a splice or sort can map several former ranges onto the same rectangle.
-    for(size_t i = 0; i < sheet->rule_count; ++i){
-        s_w95_sheet_rule rule = sheet->rules[i];
-        s_w95_sheet_range r = rule.range;
+    while((match = w95_sheet_match_next(&it)) != NULL){
+        s_w95_sheet_range r = match->range;
 
-        if(rule.styled != styled || r.row0 != range.row0 || r.row1 != range.row1 || r.col0 != range.col0 || r.col1 != range.col1){
-            if(keep != i){
-                sheet->rules[keep] = rule;
+        if(r.row0 == range.row0 && r.row1 == range.row1 && r.col0 == range.col0 && r.col1 == range.col1){
+            break;
+        }
+    }
+
+    if(match){
+        size_t keep = 0;
+
+        for(size_t i = 0; i < sheet->rule_count; ++i){
+            s_w95_sheet_rule *rule = &sheet->rules[i];
+            s_w95_sheet_range r = rule->range;
+
+            if(rule->styled != styled || r.row0 != range.row0 || r.row1 != range.row1 || r.col0 != range.col0 || r.col1 != range.col1){
+                if(keep != i){
+                    sheet->rules[keep] = *rule;
+                }
+
+                ++keep;
             }
-
-            ++keep;
-        }
-    }
-
-    if(add && keep == sheet->rule_count){
-        s_w95_sheet_rule *next = w95_sheet_reserve(sheet, sheet->rules, &sheet->rule_cap, keep + 1u, sizeof(*next));
-
-        if(!next){
-            return false;
         }
 
-        sheet->rules = next;
+        sheet->rule_count = keep;
+        w95_sheet_reindex_rules(sheet);
     }
 
-    sheet->rule_count = keep;
-
-    if(add){
-        sheet->rules[sheet->rule_count++] = replacement;
+    if(add && !w95_sheet_append_rule(sheet, replacement)){
+        return false;
     }
 
     ++sheet->revision;
@@ -14675,12 +15123,11 @@ bool w95_sheet_set_style(s_w95_sheet *sheet, s_w95_sheet_range range, const s_w9
 
 s_w95_sheet_style w95_sheet_style(const s_w95_sheet *sheet, int row, int column){
     if(w95_sheet_valid(sheet, row, column)){
-        for(size_t i = sheet->rule_count; i; --i){
-            const s_w95_sheet_rule *rule = &sheet->rules[i - 1u];
+        s_w95_sheet_matches it = w95_sheet_matches(sheet, row, column, W95_SHEET_RULE_STYLE);
+        const s_w95_sheet_rule *rule = w95_sheet_match_next(&it);
 
-            if(rule->styled && w95_sheet_covers(rule->range, row, column)){
-                return rule->style;
-            }
+        if(rule){
+            return rule->style;
         }
     }
 
@@ -14701,11 +15148,11 @@ e_w95_sheet_access w95_sheet_access(const s_w95_sheet *sheet, int row, int colum
     }
 
     e_w95_sheet_access access = W95_SHEET_EDITABLE;
+    s_w95_sheet_matches it = w95_sheet_matches(sheet, row, column, W95_SHEET_RULE_ACCESS);
+    const s_w95_sheet_rule *rule;
 
-    for(size_t i = 0; i < sheet->rule_count; ++i){
-        const s_w95_sheet_rule *rule = &sheet->rules[i];
-
-        if(rule->access > access && w95_sheet_covers(rule->range, row, column)){
+    while(access != W95_SHEET_HIDDEN && (rule = w95_sheet_match_next(&it)) != NULL){
+        if(rule->access > access){
             access = rule->access;
         }
     }
@@ -14715,23 +15162,15 @@ e_w95_sheet_access w95_sheet_access(const s_w95_sheet *sheet, int row, int colum
 
 /*========================================================================*/
 
-int w95_sheet_next_axis(const s_w95_sheet *sheet, bool rows, int index, int direction){
-    if(!sheet || (direction != -1 && direction != 1)){
-        return -1;
-    }
-
+static int w95_sheet_seek(const s_w95_sheet *sheet, bool rows, int fixed, int index, int direction, unsigned kinds){
     int count = rows ? sheet->rows : sheet->columns;
 
     while(index >= 0 && index < count){
         int next = index;
+        s_w95_sheet_matches it = w95_sheet_matches(sheet, rows ? index : fixed, rows ? fixed : index, kinds);
+        const s_w95_sheet_rule *rule;
 
-        for(size_t i = 0; i < sheet->rule_count; ++i){
-            const s_w95_sheet_rule *rule = &sheet->rules[i];
-
-            if(rule->access != W95_SHEET_HIDDEN || (rows ? rule->range.col0 : rule->range.row0) != -1){
-                continue;
-            }
-
+        while((rule = w95_sheet_match_next(&it)) != NULL){
             int lo = rows ? rule->range.row0 : rule->range.col0;
             int hi = rows ? rule->range.row1 : rule->range.col1;
 
@@ -14739,9 +15178,7 @@ int w95_sheet_next_axis(const s_w95_sheet *sheet, bool rows, int index, int dire
                 return -1;
             }
 
-            if(index >= lo && index <= hi){
-                next = direction > 0 ? w95_max(next, hi + 1) : w95_min(next, lo - 1);
-            }
+            next = direction > 0 ? w95_max(next, hi + 1) : w95_min(next, lo - 1);
         }
 
         if(next == index){
@@ -14752,6 +15189,16 @@ int w95_sheet_next_axis(const s_w95_sheet *sheet, bool rows, int index, int dire
     }
 
     return -1;
+}
+
+/*========================================================================*/
+
+int w95_sheet_next_axis(const s_w95_sheet *sheet, bool rows, int index, int direction){
+    if(!sheet || (direction != -1 && direction != 1)){
+        return -1;
+    }
+
+    return w95_sheet_seek(sheet, rows, -1, index, direction, rows ? W95_SHEET_RULE_HIDDEN_ROWS : W95_SHEET_RULE_HIDDEN_COLUMNS);
 }
 
 /*========================================================================*/
@@ -14895,6 +15342,7 @@ static bool w95_sheet_splice(s_w95_sheet *sheet, bool rows, int first, int count
     }
 
     sheet->rule_count = keep;
+    w95_sheet_reindex_rules(sheet);
     keep = 0;
 
     for(size_t i = 0; i < sheet->heading_count; ++i){
@@ -15034,7 +15482,10 @@ bool w95_sheet_parse(const char *text, e_w95_sheet_type type, s_w95_sheet_value 
         errno = 0;
         double n = strtod(text, &end);
 
-        if(!errno && end != text && !*end && isfinite(n)){
+        //<----- some libraries report range error even for a representable nonzero subnormal.
+        bool representable = !errno || (errno == ERANGE && n != 0.0 && fabs(n) <= DBL_MIN);
+
+        if(representable && end != text && !*end && isfinite(n)){
             *value = (s_w95_sheet_value){.type = W95_SHEET_NUMBER, .number = n};
             return true;
         }
@@ -15255,21 +15706,6 @@ static int w95_sheet_entry_order(const void *left, const void *right){
 
 /*========================================================================*/
 
-static bool w95_sheet_append_rule(s_w95_sheet *stage, s_w95_sheet_rule rule){
-    s_w95_sheet_rule *rules = w95_sheet_reserve(stage, stage->rules, &stage->rule_cap, stage->rule_count + 1u, sizeof(*rules));
-
-    if(!rules){
-        return false;
-    }
-
-    stage->rules = rules;
-    rules[stage->rule_count++] = rule;
-
-    return true;
-}
-
-/*========================================================================*/
-
 //<----- move each covered source row with its record, coalescing adjacent destination rows.
 static bool w95_sheet_sort_rule(s_w95_sheet *stage, s_w95_sheet_rule rule, const s_w95_sheet_sort_key *order, int first, int end){
     int lo = rule.range.row0;
@@ -15373,12 +15809,15 @@ bool w95_sheet_sort(s_w95_sheet *sheet, int column, int first_row, int row_count
         }
 
         w95_sheet_free(sheet, sheet->rules);
+        w95_sheet_free(sheet, sheet->rule_index.groups);
         ++sheet->revision;
         sheet->rules = stage.rules;
         sheet->rule_count = stage.rule_count;
         sheet->rule_cap = stage.rule_cap;
+        sheet->rule_index = stage.rule_index;
     }else{
         w95_sheet_free(sheet, stage.rules);
+        w95_sheet_free(sheet, stage.rule_index.groups);
     }
 
     w95_sheet_free(sheet, destination);
@@ -15667,16 +16106,7 @@ static bool w95_sheet_copy_selection(s_w95 *ctx, s_w95_sheet *sheet, const s_w95
 
     box.row1 = w95_min(sheet->rows - 1, box.row1);
     box.col1 = w95_min(sheet->columns - 1, box.col1);
-    bool hidden_axes = false;
-
-    for(size_t i = 0; i < sheet->rule_count; ++i){
-        const s_w95_sheet_rule *rule = &sheet->rules[i];
-
-        if(rule->access == W95_SHEET_HIDDEN && (rule->range.col0 < 0 || rule->range.row0 < 0)){
-            hidden_axes = true;
-            break;
-        }
-    }
+    bool hidden_axes = (sheet->rule_index.all.kinds & (W95_SHEET_RULE_HIDDEN_ROWS | W95_SHEET_RULE_HIDDEN_COLUMNS)) != 0u;
 
     if(!hidden_axes && box.row0 >= 0 && box.col0 >= 0 && box.row0 <= box.row1 && box.col0 <= box.col1){
         uint64_t rows = (uint64_t)(box.row1 - box.row0) + 1u;
@@ -16023,38 +16453,7 @@ static void w95_sheet_editor(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *v
 
 //<----- jump over entire blocked intervals, including disabled or hidden cell ranges.
 static int w95_sheet_reachable(const s_w95_sheet *sheet, bool rows, int fixed, int index, int direction){
-    int count = rows ? sheet->rows : sheet->columns;
-
-    while(index >= 0 && index < count){
-        int row = rows ? index : fixed;
-        int column = rows ? fixed : index;
-        int next = index;
-
-        for(size_t i = 0; i < sheet->rule_count; ++i){
-            const s_w95_sheet_rule *rule = &sheet->rules[i];
-
-            if(rule->access < W95_SHEET_DISABLED || !w95_sheet_covers(rule->range, row, column)){
-                continue;
-            }
-
-            int lo = rows ? rule->range.row0 : rule->range.col0;
-            int hi = rows ? rule->range.row1 : rule->range.col1;
-
-            if(lo < 0){
-                return -1;
-            }
-
-            next = direction > 0 ? w95_max(next, hi + 1) : w95_min(next, lo - 1);
-        }
-
-        if(next == index){
-            return index;
-        }
-
-        index = next;
-    }
-
-    return -1;
+    return w95_sheet_seek(sheet, rows, fixed, index, direction, W95_SHEET_RULE_BLOCKED);
 }
 
 /*========================================================================*/
@@ -16483,7 +16882,7 @@ static const char *w95_sheet_content(s_w95 *ctx, s_w95_sheet *sheet, const s_w95
             w95_widget_image(ctx, inner, style.image, text, bytes, style.image_align, fg, disabled);
         }else{
             if(bytes && memchr(text, '\n', bytes)){
-                int block = w95_label_height(ctx, text, bytes, 0, false);
+                int block = w95_label_height(text, bytes, 0, false, INT_MAX);
                 int y = inner.y;
                 size_t used = 0u;
 
@@ -16493,7 +16892,7 @@ static const char *w95_sheet_content(s_w95 *ctx, s_w95_sheet *sheet, const s_w95
 
                 while(used < bytes && y < (int64_t)inner.y + inner.h){
                     size_t consumed = 0u;
-                    size_t n = w95_label_line(ctx, text + used, bytes - used, 0, false, &consumed);
+                    size_t n = w95_label_line(text + used, bytes - used, 0, false, &consumed);
                     s_w95_rect line = {inner.x, y, inner.w, w95_min(W95_FONT_LINE, inner.y + inner.h - y)};
                     w95_widget_run(ctx, line, text + used, n, style.align, fg, disabled);
                     used += consumed;
@@ -16560,7 +16959,7 @@ static int w95_sheet_auto_size(s_w95 *ctx, s_w95_sheet *sheet, const s_w95_sheet
 
         char buf[384];
         const char *text = w95_sheet_format(entry->value, style, buf, sizeof(buf));
-        int64_t size = span->rows ? w95_label_height(ctx, text, strlen(text), 0, false) : w95_text_width(ctx, text);
+        int64_t size = span->rows ? w95_label_height(text, strlen(text), 0, false, INT_MAX) : w95_text_width(ctx, text);
 
         if(style.image.texture){
             size = span->rows ? w95_max(w95_coord(size), style.image.height) : size + w95_max(0, style.image.width) + ctx->style.spacing;
@@ -18683,6 +19082,7 @@ static void w95_plot_cleanup(s_w95 *ctx){
     w95_release(ctx, p->items, p->cap * sizeof(*p->items));
     w95_release(ctx, p->arena, p->arena_cap);
     w95_release(ctx, p->order, p->order_cap * sizeof(*p->order));
+    w95_release(ctx, p->hist_bins, p->hist_cap * sizeof(*p->hist_bins));
 }
 
 /*========================================================================*/
@@ -18733,6 +19133,7 @@ bool w95_plot_begin(s_w95 *ctx, const char *label, int width, int height, unsign
     p->legend_hover = 0;
     p->active = true;
     p->count = p->used = 0;
+    p->hist_used = 0;
     p->title = label;
     p->area = p->outer;
     p->legend = (s_w95_rect){0};
@@ -19488,8 +19889,7 @@ static void w95_plot_vertical_text(s_w95 *ctx, int x, int y, const char *text, s
         }
 
         if(cp == '\t'){
-            int tab = 4 * w95_font_advance(' ');
-            width = w95_coord((int64_t)width + tab - width % tab);
+            width = w95_next_tab_stop(width);
             continue;
         }
 
@@ -22126,6 +22526,34 @@ typedef struct{
 
 /*========================================================================*/
 
+//<----- include cells touching the viewport edge, using the same interpolation as painting.
+static size_t w95_grid_bound(double first, double last, size_t count, double value, bool end){
+    if(value < first){
+        return 0;
+    }
+    if(value > last){
+        return count;
+    }
+
+    size_t lo = 0, hi = count;
+
+    while(lo < hi){
+        size_t mid = lo + (hi - lo) / 2;
+        size_t edge = end ? mid : mid + 1;
+        double position = w95_data_lerp(first, last, (double)edge / (double)count);
+
+        if(end ? position <= value : position < value){
+            lo = mid + 1;
+        }else{
+            hi = mid;
+        }
+    }
+
+    return lo;
+}
+
+/*========================================================================*/
+
 static void w95_data_grid(s_w95 *ctx, const s_w95_series *s, const void *payload, bool fit){
     const s_w95_grid_item *g = payload;
     s_w95_point a = g->low, b = g->high;
@@ -22136,31 +22564,42 @@ static void w95_data_grid(s_w95 *ctx, const s_w95_series *s, const void *payload
         return;
     }
 
+    s_w95_range xr = w95_plot_range(ctx, false, s->x_axis), yr = w95_plot_range(ctx, true, s->y_axis);
+
+    size_t first_col = w95_grid_bound(a.x, b.x, g->cols, xr.min, false);
+    size_t end_col = w95_grid_bound(a.x, b.x, g->cols, xr.max, true);
+    size_t first_row = w95_grid_bound(-b.y, -a.y, g->rows, -yr.max, false);
+    size_t end_row = w95_grid_bound(-b.y, -a.y, g->rows, -yr.min, true);
+
+    if(first_col == end_col || first_row == end_row){
+        return;
+    }
+
     s_w95_range scale = g->colors;
 
     if(!(scale.max > scale.min)){
-        s_w95_summary summary = w95_summarize(g->cells);
-        scale = (s_w95_range){summary.min, summary.max};
-        ctx->plot.metrics.processed += g->cells.count;
+        size_t count = g->rows * g->cols;
+        scale = (s_w95_range){INFINITY, -INFINITY};
+
+        for(size_t i = 0; i < count; ++i){
+            double value = w95_value_at(g->cells, i);
+
+            if(isfinite(value)){
+                scale.min = fmin(scale.min, value);
+                scale.max = fmax(scale.max, value);
+            }
+        }
+
+        ctx->plot.metrics.processed += count;
     }
 
-    s_w95_range xr = w95_plot_range(ctx, false, s->x_axis), yr = w95_plot_range(ctx, true, s->y_axis);
-
-    for(size_t row = 0; row < g->rows; ++row){
+    for(size_t row = first_row; row < end_row; ++row){
         double top = w95_data_lerp(b.y, a.y, (double)row / (double)g->rows);
         double bottom = w95_data_lerp(b.y, a.y, (double)(row + 1) / (double)g->rows);
 
-        if(top < yr.min || bottom > yr.max){
-            continue;
-        }
-
-        for(size_t col = 0; col < g->cols; ++col){
+        for(size_t col = first_col; col < end_col; ++col){
             double left = w95_data_lerp(a.x, b.x, (double)col / (double)g->cols);
             double right = w95_data_lerp(a.x, b.x, (double)(col + 1) / (double)g->cols);
-
-            if(right < xr.min || left > xr.max){
-                continue;
-            }
 
             size_t index = g->column_major ? col * g->rows + row : row * g->cols + col;
             double value = w95_value_at(g->cells, index);
@@ -22209,6 +22648,9 @@ typedef struct{
     s_w95_range y;
     unsigned flags;
     bool two;
+    bool prepared;
+    size_t count;
+    size_t offset;
 } s_w95_hist_item;
 
 /*========================================================================*/
@@ -22219,11 +22661,12 @@ static double w95_hist_x(const void *ptr, size_t i){
 
 /*========================================================================*/
 
-static bool w95_hist_setup(s_w95_values v, s_w95_range *range, int *bins){
+static bool w95_hist_setup(s_w95 *ctx, s_w95_values v, s_w95_range *range, int *bins){
     bool automatic = !(range->min < range->max && isfinite(range->min) && isfinite(range->max));
 
     if(automatic || *bins <= 0){
         s_w95_summary summary = w95_summarize(v);
+        ctx->plot.metrics.processed += v.count;
 
         if(!summary.count){
             return false;
@@ -22261,117 +22704,154 @@ static bool w95_hist_setup(s_w95_values v, s_w95_range *range, int *bins){
 
 /*========================================================================*/
 
-static void w95_data_histogram(s_w95 *ctx, const s_w95_series *s, const void *payload, bool fit){
-    s_w95_hist_item h = *(const s_w95_hist_item *)payload;
-    s_w95_values xs = h.two ? (s_w95_values){.data = &h.data, .count = h.data.y.count, .get = w95_hist_x} : h.data.y;
-
-    if(!w95_hist_setup(xs, &h.x, &h.xbins) || (h.two && !w95_hist_setup(h.data.y, &h.y, &h.ybins))){
-        return;
-    }
-
-    if(!h.two){
-        h.ybins = 1;
-    }
-
-    if((size_t)h.xbins > SIZE_MAX / sizeof(double) / (size_t)h.ybins){
-        return;
-    }
-
-    if(h.two && fit){
-        w95_plot_fit_point(ctx, w95_data_point(h.x.min, h.y.min));
-        w95_plot_fit_point(ctx, w95_data_point(h.x.max, h.y.max));
-        return;
-    }
-
-    size_t count = (size_t)h.xbins * (size_t)h.ybins;
-    double *bins = w95_plot_scratch(ctx, count * sizeof(*bins));
-
-    if(!bins){
-        return;
-    }
-
-    memset(bins, 0, count * sizeof(*bins));
+static double w95_hist_accumulate(s_w95 *ctx, const s_w95_hist_item *h, s_w95_values xs, double *bins){
+    memset(bins, 0, h->count * sizeof(*bins));
     size_t included = 0, below = 0;
-    bool use_outliers = (h.flags & W95_HIST_INCLUDE_OUTLIERS) != 0;
+    bool use_outliers = (h->flags & W95_HIST_INCLUDE_OUTLIERS) != 0;
 
     for(size_t i = 0; i < xs.count; ++i){
         double x = w95_value_at(xs, i);
-        double y = h.two ? w95_value_at(h.data.y, i) : 0;
+        double y = h->two ? w95_value_at(h->data.y, i) : 0;
         ++ctx->plot.metrics.processed;
 
         if(!isfinite(x) || !isfinite(y)){
             continue;
         }
 
-        int ix = w95_hist_bin(x, h.x, h.xbins);
-        int iy = h.two ? w95_hist_bin(y, h.y, h.ybins) : 0;
+        int ix = w95_hist_bin(x, h->x, h->xbins);
+        int iy = h->two ? w95_hist_bin(y, h->y, h->ybins) : 0;
 
         if(ix >= 0 && iy >= 0){
-            size_t row = (size_t)(h.ybins - 1 - iy);
-            ++bins[row * (size_t)h.xbins + (size_t)ix];
+            size_t row = (size_t)(h->ybins - 1 - iy);
+            ++bins[row * (size_t)h->xbins + (size_t)ix];
             ++included;
         }else if(use_outliers){
             ++included;
-            below += x < h.x.min;
+            below += x < h->x.min;
         }
     }
 
-    long double size = ((long double)h.x.max - h.x.min) / h.xbins;
+    long double size = ((long double)h->x.max - h->x.min) / h->xbins;
 
-    if(h.two){
-        size *= ((long double)h.y.max - h.y.min) / h.ybins;
+    if(h->two){
+        size *= ((long double)h->y.max - h->y.min) / h->ybins;
     }
 
-    bool cumulative = !h.two && (h.flags & W95_HIST_CUMULATIVE);
+    bool cumulative = !h->two && (h->flags & W95_HIST_CUMULATIVE);
     double running = (double)below;
     double peak = 0;
 
-    for(size_t i = 0; i < count; ++i){
+    for(size_t i = 0; i < h->count; ++i){
         if(cumulative){
             running += bins[i];
             bins[i] = running;
         }
 
-        if((h.flags & W95_HIST_DENSITY) && included){
+        if((h->flags & W95_HIST_DENSITY) && included){
             bins[i] = (double)((long double)bins[i] / (long double)included / (cumulative ? 1.0L : size));
         }
 
         peak = fmax(peak, bins[i]);
     }
 
-    if(h.two){
-        s_w95_grid_item grid = {w95_values(bins, count), (size_t)h.ybins, (size_t)h.xbins, {h.x.min, h.y.min}, {h.x.max, h.y.max}, {0, peak > 0 ? peak : 1}, false, {0}};
-        w95_data_grid(ctx, s, &grid, false);
-        return;
-    }
+    return peak;
+}
 
-    bool horizontal = (h.flags & W95_HIST_HORIZONTAL) != 0;
+/*========================================================================*/
 
-    if(fit){
-        w95_plot_fit_point(ctx, w95_data_orient(h.x.min, 0, horizontal));
-        w95_plot_fit_point(ctx, w95_data_orient(h.x.max, peak, horizontal));
-        return;
-    }
+static void w95_hist_bars(s_w95 *ctx, const s_w95_series *series, const double *heights, size_t count, s_w95_range domain, const double *edges, bool horizontal){
+    double left = edges ? edges[0] : domain.min;
 
-    for(int i = 0; i < h.xbins; ++i){
-        double left = w95_data_lerp(h.x.min, h.x.max, (double)i / h.xbins);
-        double right = w95_data_lerp(h.x.min, h.x.max, (double)(i + 1) / h.xbins);
-        s_w95_point a = w95_data_orient(left, 0, horizontal), b = w95_data_orient(right, bins[i], horizontal);
+    for(size_t i = 0; i < count; ++i){
+        double right = edges ? edges[i + 1] : w95_data_lerp(domain.min, domain.max, (double)(i + 1) / (double)count);
+        s_w95_point a = w95_data_orient(left, 0, horizontal);
+        s_w95_point b = w95_data_orient(right, heights[i], horizontal);
 
-        if(!w95_data_visible(ctx, a, b)){
-            continue;
+        if(isfinite(heights[i]) && w95_data_visible(ctx, a, b)){
+            w95_data_box(ctx, series, a, b, false, series->fill);
+            w95_plot_nearest(ctx, w95_data_orient(w95_data_lerp(left, right, .5), heights[i], horizontal));
+            ++ctx->plot.metrics.visible;
         }
 
-        ++ctx->plot.metrics.visible;
-        w95_data_box(ctx, s, a, b, false, s->fill);
-        w95_plot_nearest(ctx, w95_data_orient(w95_data_lerp(left, right, 0.5), bins[i], horizontal));
+        left = right;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_data_histogram(s_w95 *ctx, const s_w95_series *s, const void *payload, bool fit){
+    //<----- the registered payload belongs to this plot and retains automatic domains between passes.
+    s_w95_hist_item *h = (s_w95_hist_item *)payload;
+    s_w95_values xs = h->two ? (s_w95_values){.data = &h->data, .count = h->data.y.count, .get = w95_hist_x} : h->data.y;
+    s_w95_plot_engine *p = &ctx->plot;
+
+    if(!h->prepared){
+        h->prepared = true;
+
+        if(w95_hist_setup(ctx, xs, &h->x, &h->xbins) && (!h->two || w95_hist_setup(ctx, h->data.y, &h->y, &h->ybins)) && (size_t)h->xbins <= SIZE_MAX / sizeof(double) / (size_t)h->ybins){
+            h->count = (size_t)h->xbins * (size_t)h->ybins;
+        }
+    }
+
+    if(!h->count){
+        return;
+    }
+    if(h->two && fit){
+        w95_plot_fit_point(ctx, w95_data_point(h->x.min, h->y.min));
+        w95_plot_fit_point(ctx, w95_data_point(h->x.max, h->y.max));
+        return;
+    }
+
+    double *bins;
+    double peak = 0;
+    bool horizontal = (h->flags & W95_HIST_HORIZONTAL) != 0;
+
+    if(fit){
+        //<----- preserve fitted one-dimensional bins while other submitted items use plot scratch.
+        if(h->count > SIZE_MAX - p->hist_used){
+            ctx->error = "histogram bin capacity exceeded";
+            return;
+        }
+
+        size_t end = p->hist_used + h->count;
+        p->hist_bins = w95_grow(ctx, p->hist_bins, end, &p->hist_cap, sizeof(*bins));
+
+        if(end > p->hist_cap){
+            return;
+        }
+
+        h->offset = p->hist_used;
+        p->hist_used = end;
+        peak = w95_hist_accumulate(ctx, h, xs, p->hist_bins + h->offset);
+        w95_plot_fit_point(ctx, w95_data_orient(h->x.min, 0, horizontal));
+        w95_plot_fit_point(ctx, w95_data_orient(h->x.max, peak, horizontal));
+        return;
+    }
+
+    if(h->offset != SIZE_MAX){
+        bins = p->hist_bins + h->offset;
+    }else{
+        bins = w95_plot_scratch(ctx, h->count * sizeof(*bins));
+
+        if(!bins){
+            return;
+        }
+
+        peak = w95_hist_accumulate(ctx, h, xs, bins);
+    }
+
+    if(h->two){
+        s_w95_grid_item grid = {w95_values(bins, h->count), (size_t)h->ybins, (size_t)h->xbins, {h->x.min, h->y.min}, {h->x.max, h->y.max}, {0, peak > 0 ? peak : 1}, false, {0}};
+        w95_data_grid(ctx, s, &grid, false);
+    }else{
+        w95_hist_bars(ctx, s, bins, h->count, h->x, NULL, horizontal);
     }
 }
 
 /*========================================================================*/
 
 bool w95_plot_histogram(s_w95 *ctx, s_w95_series series, s_w95_values values, int bins, s_w95_range domain, unsigned flags){
-    s_w95_hist_item h = {.data.y = values, .xbins = bins, .x = domain, .flags = flags};
+    s_w95_hist_item h = {.data.y = values, .xbins = bins, .ybins = 1, .x = domain, .flags = flags, .offset = SIZE_MAX};
 
     return w95_plot_register(ctx, series, w95_data_histogram, &h, sizeof(h));
 }
@@ -22379,7 +22859,7 @@ bool w95_plot_histogram(s_w95 *ctx, s_w95_series series, s_w95_values values, in
 /*========================================================================*/
 
 bool w95_plot_histogram2d(s_w95 *ctx, s_w95_series series, s_w95_xy data, int xbins, int ybins, s_w95_range x, s_w95_range y, unsigned flags){
-    s_w95_hist_item h = {data, xbins, ybins, x, y, flags, true};
+    s_w95_hist_item h = {.data = data, .xbins = xbins, .ybins = ybins, .x = x, .y = y, .flags = flags, .two = true, .offset = SIZE_MAX};
 
     return w95_plot_register(ctx, series, w95_data_histogram, &h, sizeof(h));
 }
@@ -24108,7 +24588,7 @@ static size_t w95_analysis_reserve(s_w95 *ctx, s_w95_series series, size_t count
     size_t offset = w95_data_slots(ctx, 1, sizeof(s_w95_analysis_cache) + count * sizeof(double));
 
     if(offset != SIZE_MAX){
-        memset(ctx->plot.arena + offset, 0, sizeof(s_w95_analysis_cache) + count * sizeof(double));
+        memset(ctx->plot.arena + offset, 0, sizeof(s_w95_analysis_cache));
     }
 
     return offset;
@@ -24274,6 +24754,12 @@ static void w95_analysis_histogram(s_w95 *ctx, const s_w95_series *series, const
             cache->range.min = fmin(cache->range.min, heights[i]);
             cache->range.max = fmax(cache->range.max, heights[i]);
         }
+
+        cache->count = item->bins;
+    }
+
+    if(!cache->count){
+        return;
     }
 
     if(fit){
@@ -24282,20 +24768,7 @@ static void w95_analysis_histogram(s_w95 *ctx, const s_w95_series *series, const
         return;
     }
 
-    for(size_t i = 0; i < item->bins; ++i){
-        if(!isfinite(heights[i])){
-            continue;
-        }
-
-        s_w95_point a = w95_data_orient(item->edges[i], 0, horizontal);
-        s_w95_point b = w95_data_orient(item->edges[i + 1], heights[i], horizontal);
-
-        if(w95_data_visible(ctx, a, b)){
-            w95_data_box(ctx, series, a, b, false, series->fill);
-            w95_plot_nearest(ctx, w95_data_orient(w95_data_lerp(item->edges[i], item->edges[i + 1], .5), heights[i], horizontal));
-            ++ctx->plot.metrics.visible;
-        }
-    }
+    w95_hist_bars(ctx, series, heights, item->bins, (s_w95_range){0}, item->edges, horizontal);
 }
 
 /*========================================================================*/
@@ -24357,6 +24830,8 @@ static void w95_analysis_violin(s_w95 *ctx, const s_w95_series *series, const vo
         if(!(spacing > 0) || !isfinite(spacing)){
             return;
         }
+
+        memset(density, 0, item->points * sizeof(*density));
 
         //<----- at nine standard deviations the omitted gaussian tail is below double precision at its peak.
         for(size_t i = 0; i < item->samples.count; ++i){
@@ -24463,6 +24938,7 @@ static void w95_analysis_hexbin(s_w95 *ctx, const s_w95_series *series, const vo
     if(!cache->ready){
         cache->ready = true;
         ctx->plot.metrics.processed += item->data.y.count;
+        memset(counts, 0, stride * ((size_t)item->rows + 1) * sizeof(*counts));
 
         for(size_t i = 0; i < item->data.y.count; ++i){
             s_w95_point p = w95_xy_at(item->data, i);

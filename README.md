@@ -277,6 +277,12 @@ Copy `w95.h` into your project. Put the implementation in exactly one C translat
 #include "w95.h"
 ```
 
+For a smaller Linux executable, compile the implementation with `-ffunction-sections -fdata-sections` and link the application with `-Wl,--gc-sections`. With GCC and the GNU linker, this discards unused widget and plotting functions. To try it on the gallery, build in a separate directory so Make picks up the new flags.
+
+```sh
+make BUILD=build/compact CFLAGS="-O2 -ffunction-sections -fdata-sections" LDFLAGS="-Wl,--gc-sections"
+```
+
 Other translation units can include the declarations and submit UI through the same context. Application values survive across frames in ordinary C variables.
 
 ```c

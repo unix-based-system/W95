@@ -176,6 +176,93 @@ static double analysis_counted_sample(const void *source, size_t i){
 
 /*========================================================================*/
 
+static void analysis_histogram_reads(s_w95 *ctx){
+    size_t automatic = 0, fixed = 0, hidden = 0, paired = 0;
+    s_w95_values values = {.count = 128, .data = &automatic, .get = analysis_counted_sample};
+    s_w95_range domain = {0, 127};
+
+    w95_begin_frame(ctx, 600, 360, NULL);
+    assert(w95_plot_begin(ctx, "Histogram passes", 560, 330, W95_PLOT_NO_LEGEND));
+    assert(w95_plot_histogram(ctx, (s_w95_series){.label = "Automatic", .order = 2}, values, W95_BINS_RICE, (s_w95_range){0}, 0));
+    values.data = &fixed;
+    assert(w95_plot_histogram(ctx, (s_w95_series){.label = "Fixed"}, values, 80, domain, 0));
+    values.data = &hidden;
+    assert(w95_plot_histogram(ctx, (s_w95_series){.label = "Hidden", .flags = W95_SERIES_HIDDEN}, values, W95_BINS_SCOTT, (s_w95_range){0}, 0));
+    values.data = &paired;
+    assert(w95_plot_histogram2d(ctx, (s_w95_series){.label = "Pairs"}, (s_w95_xy){.x = values, .y = values}, 3, 5, (s_w95_range){0}, (s_w95_range){0}, 0));
+    w95_plot_end(ctx);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+    assert(automatic == 2 * values.count && fixed == values.count && !hidden);
+    assert(paired == 4 * values.count);
+}
+
+/*========================================================================*/
+
+typedef struct{
+    size_t indices[16];
+    size_t count;
+} s_analysis_grid_reads;
+
+/*========================================================================*/
+
+static double analysis_grid_sample(const void *source, size_t i){
+    s_analysis_grid_reads *reads = (s_analysis_grid_reads *)source;
+    assert(reads->count < sizeof(reads->indices) / sizeof(reads->indices[0]));
+    reads->indices[reads->count++] = i;
+
+    return (double)i;
+}
+
+/*========================================================================*/
+
+static void analysis_heatmap(s_w95 *ctx){
+    const double cells[] = {1, 1000, 1000, 0};
+    s_w95_values circular = w95_values(cells, 4);
+    circular.offset = 3;
+    w95_begin_frame(ctx, 600, 360, NULL);
+    assert(w95_plot_begin(ctx, "Circular heatmap", 560, 330, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+    assert(w95_plot_heatmap(ctx, (s_w95_series){.label = "Grid"}, circular, 1, 2, (s_w95_point){0, 0}, (s_w95_point){2, 1}, (s_w95_range){0}, false));
+    w95_plot_end(ctx);
+    w95_end_frame(ctx);
+    s_w95_draw_data draw = w95_draw_data(ctx);
+    s_w95_color peak = w95_plot_color(ctx, 1);
+    assert(draw.vertex_count && w95_plot_metrics(ctx).processed == 4);
+    const s_w95_vertex *last = &draw.vertices[draw.vertex_count - 1];
+    assert(last->r == (peak >> 24) && last->g == ((peak >> 16) & 255) && last->b == ((peak >> 8) & 255));
+
+    for(int major = 0; major < 2; ++major){
+        s_analysis_grid_reads reads = {0};
+        s_w95_values values = {.data = &reads, .count = 16, .get = analysis_grid_sample};
+        s_w95_axis axis = {.flags = W95_AXIS_MANUAL, .range = {1, 2}};
+        w95_begin_frame(ctx, 600, 360, NULL);
+        assert(w95_plot_begin(ctx, "Zoomed heatmap", 560, 330, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+        w95_plot_axis(ctx, false, 0, axis);
+        w95_plot_axis(ctx, true, 0, axis);
+        assert(w95_plot_heatmap(ctx, (s_w95_series){.label = "Grid"}, values, 4, 4, (s_w95_point){0, 0}, (s_w95_point){4, 4}, (s_w95_range){0, 15}, major != 0));
+        w95_plot_end(ctx);
+        w95_end_frame(ctx);
+        assert(reads.count == 9);
+
+        for(size_t i = 0; i < reads.count; ++i){
+            size_t row = 1 + i / 3, col = i % 3;
+            assert(reads.indices[i] == (major ? col * 4 + row : row * 4 + col));
+        }
+    }
+
+    size_t offscreen = 0;
+    s_w95_values values = {.data = &offscreen, .count = 16, .get = analysis_counted_sample};
+    w95_begin_frame(ctx, 600, 360, NULL);
+    assert(w95_plot_begin(ctx, "Offscreen heatmap", 560, 330, W95_PLOT_NO_LEGEND));
+    w95_plot_axis(ctx, true, 0, (s_w95_axis){.flags = W95_AXIS_MANUAL, .range = {5, 6}});
+    assert(w95_plot_heatmap(ctx, (s_w95_series){.label = "Grid"}, values, 4, 4, (s_w95_point){0, 0}, (s_w95_point){4, 4}, (s_w95_range){0}, false));
+    w95_plot_end(ctx);
+    w95_end_frame(ctx);
+    assert(!offscreen);
+}
+
+/*========================================================================*/
+
 static void analysis_hidden(s_w95 *ctx){
     size_t reads = 0;
     s_w95_values data = {.count = 8, .data = &reads, .get = analysis_counted_sample};
@@ -188,6 +275,21 @@ static void analysis_hidden(s_w95 *ctx){
         w95_plot_end(ctx);
         w95_end_frame(ctx);
         assert(reads == (frame ? 8u : 0u));
+    }
+}
+
+/*========================================================================*/
+
+static void analysis_hex_reuse(s_w95 *ctx){
+    for(int frame = 0; frame < 2; ++frame){
+        double point = frame ? 1.5 : .5;
+        s_w95_range range = {0, 2};
+        w95_begin_frame(ctx, 600, 360, NULL);
+        assert(w95_plot_begin(ctx, "Changing hex bins", 560, 330, W95_PLOT_NO_LEGEND));
+        assert(w95_plot_hexbin(ctx, (s_w95_series){.label = "Hex"}, w95_xy(&point, &point, 1), 4, 4, range, range));
+        w95_plot_end(ctx);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx) && w95_plot_metrics(ctx).visible == 1);
     }
 }
 
@@ -218,7 +320,10 @@ void test_plot_analysis(void){
     analysis_pick(ctx, 18, 0, 0);
     analysis_pick(ctx, 19, 8, 3);
     analysis_hex_vertices(ctx);
+    analysis_hex_reuse(ctx);
     analysis_hidden(ctx);
+    analysis_histogram_reads(ctx);
+    analysis_heatmap(ctx);
     analysis_pick(ctx, 20, .5, -4);
     analysis_pick(ctx, 21, 2, -.5);
     analysis_pick(ctx, 22, 2, -2);
