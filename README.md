@@ -914,6 +914,10 @@ The following names match the gallery's selectors.
 
 The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the strict build in a fresh output directory, run `make BUILD=build/strict CFLAGS='-O2 -Werror' all test test-gl`. The core and demo also compile to Windows objects with MinGW-w64. Runtime verification covers Linux.
 
+## License
+
+The project is licensed under the [MIT License](LICENSE), except for the third-party components described below.
+
 ## Font and third-party licenses
 
 The header embeds a proportional, antialiased 12-pixel font derived from Liberation Sans Regular 2.1.5. Its bitmap data carries the SIL Open Font License 1.1. The full notice and attribution to Google Corporation and Red Hat, Inc. appear alongside the glyph data in `w95.h`. The renderer builds the atlas from the embedded data without loading a font file. [Original font license](https://github.com/liberationfonts/liberation-fonts/blob/2.1.5/LICENSE)
