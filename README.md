@@ -8,6 +8,16 @@ A single-header, immediate-mode GUI library written in C99. Each frame, the appl
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
 
+## Project workspace and extended controls
+
+Run `build/demo --workspace` to open a project tree beside the C source editor. Drag a tab to another edge, hold Ctrl while dragging to detach it, or activate **Splitters** to resize three columns and two nested rows. **Save layout** and **Restore** also preserve the splitter positions.
+
+![Project tree with Build and Notes columns docked beside the C source editor](docs/widgets/docked-workspace.png)
+
+The Widget Gallery includes a 500,000-row virtual list, editable market selectors with 4,096 symbols, and a standalone calendar with marked and disabled dates. Try `EUR` in **Search and completion** to match `BTC-EUR`, `ETH-EUR` and `PEPE-EUR`. **Toolbox and commands** includes dials, shortcut capture and a keyboard-accessible link. **Standard dialogs** demonstrates text, numeric and item input, progress, cancellation and directory selection. Open **Source editor** for find and replace.
+
+[Docking and splitters](docs/arrangement.md) · [Hierarchy views and lists](docs/hierarchy.md) · [Code editor](docs/code-editor.md) · [Extended controls](docs/extended-controls.md) · [Changelog](CHANGELOG.md)
+
 ## Spreadsheet widget
 
 Build interactive, Excel-style tables with the same Windows 95 look as the rest of the library. The spreadsheet combines typed cells and formatting with selection, editing, clipboard support, and a sparse model for large datasets.
@@ -60,7 +70,7 @@ build/demo --widgets
 build/demo --widgets --scale 2
 ```
 
-The gallery contains **17 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
+The gallery contains **24 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
 
 ### Widget screenshots
 
@@ -936,9 +946,18 @@ The following names match the gallery's selectors.
 | `make test` | Backend-independent GUI and plotting tests. Covers transforms, projection seams, 3D depth ordering, contour boundaries, spectral normalization, fitting, tick generation, clipping, histogram boundaries, strides, ring offsets, peak-preserving downsampling, subplot layout, input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
 | `make test-gl` | Surfaceless Mesa/EGL framebuffer readback, texture upload, heatmap cells and thin-line coverage at two scales, and restoration of host OpenGL state. Also requires EGL development headers, available as `libegl-dev` on Debian and Ubuntu. |
 | `make smoke` | Creates a hidden GLFW window on a desktop display, renders three complete demo frames, checks for errors, and exits. |
+| `make widgets-smoke` | Renders all widget families in a hidden GLFW window at two GUI scales, including the combined workspace. |
 | `make gallery-smoke` | Opens a hidden GLFW window, exercises the gallery examples at two window sizes and GUI scales, and checks the emitted geometry and OpenGL status. |
 
 The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the strict build in a fresh output directory, run `make BUILD=build/strict CFLAGS='-O2 -Werror' all test test-gl`. The core and demo also compile to Windows objects with MinGW-w64. Runtime verification covers Linux.
+
+For memory-safety checks on a supported C compiler, build the public-header suite with instrumentation.
+
+```sh
+make BUILD=build/sanitize CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined' test
+```
+
+The extended tests exercise a 160,000-level hierarchy, variable-height virtual lists with up to `INT_MAX` rows, 100,000-line source files, stable selection across suggestion reordering, and allocation failures during model changes.
 
 ## License
 
@@ -946,6 +965,6 @@ The project is licensed under the [MIT License](LICENSE), except for the third-p
 
 ## Font and third-party licenses
 
-The header embeds a proportional, antialiased 12-pixel font derived from Liberation Sans Regular 2.1.5. Its bitmap data carries the SIL Open Font License 1.1. The full notice and attribution to Google Corporation and Red Hat, Inc. appear alongside the glyph data in `w95.h`. The renderer builds the atlas from the embedded data without loading a font file. [Original font license](https://github.com/liberationfonts/liberation-fonts/blob/2.1.5/LICENSE)
+The shared 256 × 512 alpha atlas embeds a proportional Liberation Sans Regular font for GUI controls and a fixed-advance Liberation Mono Regular font for source text. Both are pre-rasterized at 12 pixels. The font texture is generated from `w95.h` at startup. Both sets of glyphs carry the SIL Open Font License 1.1 and the original copyright notices. [Embedded font license and attribution](docs/font-license.md)
 
 The optional platform adapter links against the host’s GLFW installation. GLFW is distributed under the zlib/libpng license. [GLFW license](https://www.glfw.org/license.html)

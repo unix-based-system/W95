@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 enum{
     ICON_COMPUTER,
@@ -969,6 +970,8 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int w, int h){
     demo_drive(ctx, app, workspace, h);
     demo_properties(ctx, app, workspace);
     demo_gallery(ctx, &app->gallery, workspace, app->icons, (float)ICON_CHART / ICON_COUNT, app->fps, app->render_ms);
+    app->widgets.hierarchy.folder_image = demo_icon(app, ICON_FOLDER, 16);
+    app->widgets.hierarchy.file_image = demo_icon(app, ICON_PAGE, 16);
     demo_widgets(ctx, &app->widgets, workspace, demo_icon(app, ICON_COMPUTER, 16));
     w95_task_strip(ctx, "Open windows", (s_w95_rect){0, task_y, w, bottom - task_y});
     w95_fill(ctx, (s_w95_rect){0, bottom, w, 27}, s->face);
@@ -1022,7 +1025,7 @@ static bool demo_input_changed(const s_w95_input *in, int mx, int my){
 int main(int argc, char **argv){
     bool smoke = false, gallery_open = false, gallery_smoke = false, widgets_open = false;
     int requested_scale = 0;
-    bool sheet_open = false;
+    bool sheet_open = false, dock_open = false, widgets_smoke = false;
 
     for(int i = 1; i < argc; ++i){
         if(!strcmp(argv[i], "--smoke")){
@@ -1033,12 +1036,16 @@ int main(int argc, char **argv){
             widgets_open = sheet_open = true;
         }else if(!strcmp(argv[i], "--widgets")){
             widgets_open = true;
+        }else if(!strcmp(argv[i], "--workspace")){
+            dock_open = widgets_open = true;
+        }else if(!strcmp(argv[i], "--widgets-smoke")){
+            widgets_smoke = widgets_open = smoke = true;
         }else if(!strcmp(argv[i], "--gallery-smoke")){
             smoke = gallery_open = gallery_smoke = true;
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
             requested_scale = argv[++i][0] - '0';
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke] [--gallery] [--gallery-smoke] [--widgets] [--sheet]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke] [--gallery] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1104,6 +1111,10 @@ int main(int argc, char **argv){
     demo_widgets_init(&app->widgets);
     app->widgets.open = widgets_open;
 
+    if(dock_open){
+        app->widgets.page = WIDGET_DOCK;
+    }
+
     if(sheet_open){
         app->widgets.page = WIDGET_SHEET;
     }
@@ -1114,7 +1125,8 @@ int main(int argc, char **argv){
     result = EXIT_SUCCESS;
 
     while(!glfwWindowShouldClose(window)){
-        bool continuous = smoke || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+        bool widget_animation = app->widgets.open && (app->widgets.page == WIDGET_ORGANIZERS || app->widgets.extended.progress_open);
+        bool continuous = smoke || widget_animation || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
         if(continuous || settle){
             glfwPollEvents();
@@ -1139,6 +1151,23 @@ int main(int argc, char **argv){
             app->scale = (int)fminf(8.0f, fmaxf(1.0f, fmaxf(horizontal, vertical) + 0.5f));
         }
 #endif
+        if(widgets_smoke){
+            int pass = frames / (2 * WIDGET_FAMILY_COUNT);
+
+            if(pass == 2){
+                puts("Rendered every widget family at both test scales.");
+                break;
+            }
+
+            app->scale = pass + 1;
+            app->widgets.page = (frames / 2) % WIDGET_FAMILY_COUNT;
+            app->widgets.hierarchy.variable = pass != 0;
+            app->widgets.extended.field = pass ? 2 : 0;
+            app->widgets.extended.sections[1].expanded = true;
+            app->widgets.extended.progress_open = app->widgets.page == WIDGET_DIALOGS && pass;
+            app->widgets.extended.started = glfwGetTime();
+        }
+
         if(gallery_smoke){
             w95_plot_style(ctx)->antialias = (frames % 2) == 0;
 
@@ -1191,7 +1220,7 @@ int main(int argc, char **argv){
         glfwSwapBuffers(window);
         ++frames;
 
-        if(smoke && !gallery_smoke && frames == 3){
+        if(smoke && !widgets_smoke && !gallery_smoke && frames == 3){
             printf("Rendered %zu batches, %zu vertices, %zu indices.\n", app->last.command_count, app->last.vertex_count, app->last.index_count);
             break;
         }
@@ -1204,6 +1233,8 @@ cleanup:
     }
 
     if(app){
+        demo_widget_hierarchy_destroy(&app->widgets.hierarchy);
+        demo_widget_code_destroy(&app->widgets.code);
         w95_sheet_destroy(app->widgets.sheet.orders);
         free(app->gallery.large);
     }

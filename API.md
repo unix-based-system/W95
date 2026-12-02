@@ -2,6 +2,15 @@
 
 The public declarations appear at the beginning of the header. GUI functions take an explicit `s_w95 *ctx`. Spreadsheet model functions operate directly on an `s_w95_sheet`. Coordinates are integer logical pixels with the origin at the desktop’s upper left. A rectangle includes its left and top edges and ends just before `x + w` and `y + h`. [Public declarations](w95.h)
 
+## Extended widget architecture
+
+| Subsystem | Ownership and integration |
+| --- | --- |
+| Hierarchy and lists | The indexed preorder model provides stable node IDs and a cached expansion projection. The tree table shares callback-table painting and header interaction. The virtual list uses clipped row lookup and supplies the checklist and column browser. [Hierarchy and list reference](docs/hierarchy.md) |
+| Docking and splitters | The application owns panel registration, geometry preferences and layout snapshots. Docked panels render inside the existing tabs and containers. Detached panels reuse MDI windows, with the same modal routing and z-order. [Layout reference](docs/arrangement.md) |
+| Source editor | Each document owns its indexed UTF-8 text, history and lexical state. It borrows the GUI context for input, clipping, scrollbars, clipboard and the shared font atlas. Upload `W95_FONT_WIDTH * W95_FONT_HEIGHT` alpha bytes when building a renderer. [Code editor reference](docs/code-editor.md) |
+| Search, dates, dialogs and controls | Completions share the single-line editor, indexed result list and popup routing. The picker and calendar share one Gregorian date grid. Standard dialogs use MDI, application-owned drafts and the existing file provider. [Controls reference](docs/extended-controls.md) |
+
 ## Context and frame lifetime
 
 | Call | Contract |
@@ -107,7 +116,7 @@ The layout overrides above apply to controls that place themselves. Give ID-only
 | `w95_tabs_begin`, `w95_tabs_end` | Supply a stable label, array of `s_w95_tab`, count, selected-index pointer and height. A tab width of zero measures its caption. Set its `open` member to a persistent Boolean pointer for a close button. A successful begin opens the chosen page. Branch on the selection to submit its contents, then end. Overflow arrows expose additional tabs. |
 | `w95_scroll_panel_begin`, `w95_scroll_panel_end` | Pass the panel height, logical content width and height, and a persistent `s_w95_scroll` initialized to zero. Submit children and call end when begin returns true. Children get the wheel first. At a panel edge, unconsumed wheel input can scroll the enclosing panel. |
 | `w95_icon_view` | Supply tile width and height, view height, an item count, and a callback that returns an `s_w95_icon` for a visible index. Set the current index to `-1` for an empty selection. An optional packed selection buffer uses the same layout as `w95_listbox_multi`. The return value reports selection or cursor changes. The optional activation index receives a double-click or Enter target, or `-1`. |
-| `w95_edit_combo` | Supply a writable text buffer and capacity, suggestions, a selected index, and a flag allowing custom text. Typing filters names by prefix, ignoring ASCII letter case. In free-entry mode the buffer updates as you type. In restricted mode the buffer and index retain the committed choice until you accept a suggestion. Down opens the list, Enter accepts, and Escape dismisses it. A custom value has index `-1`. |
+| `w95_edit_combo` | Supply a writable text buffer and capacity, suggestions, a selected index, and a flag allowing custom text. Typing filters names by substring, ignoring ASCII letter case. Use `w95_edit_combo_ex` with `W95_MATCH_PREFIX` to select prefix matching. In free-entry mode the buffer updates as you type. In restricted mode the buffer and index retain the committed choice until you accept a suggestion. Down opens the list, Enter accepts, and Escape dismisses it. A custom value has index `-1`. |
 | `w95_split_button` | Supply a default command and a menu of alternatives. The main button returns the default command. Its arrow opens the menu. A return value of zero means no command. |
 | `w95_toolbar` | Pass a desktop rectangle and an array of `s_w95_tool` values. Each tool carries a menu action and can have an image, tooltip, or split menu. Use menu flags for checked, disabled, or separator entries. Tools that exceed the available width move into an overflow menu. The return value is the selected command, or zero. |
 | `w95_breadcrumb_bar` | Pass `s_w95_breadcrumb` entries from the root to the current directory. Each contains a caption and directory ID, with optional sibling names and IDs. A selection returns the destination ID. The bar returns `-1` when idle and puts hidden ancestors in a menu when space is tight. |

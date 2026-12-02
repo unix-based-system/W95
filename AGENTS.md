@@ -127,3 +127,10 @@ void w95_tabs_end(s_w95 *ctx);
 
 - Keep the callback table usable with externally managed data and without a spreadsheet allocation. Share table painting primitives and existing input, text editor, clipboard and scrolling infrastructure when changing either view.
 - Keep the spreadsheet model and UI in `w95.h`. Check permissions and validation on every user editing path. Programmatic setters operate independently of view permissions. Test model mutations and frame-by-frame interaction through the public header.
+
+## Extended widgets
+
+- Keep editable combo, text completion and search suggestions on the shared matcher and popup list. Return source indices through filtering and display reordering.
+- Keep the standalone calendar and popup date picker on the same calendar grid. The host supplies the date used for today's highlight.
+- Use the existing MDI manager for floating panels and keep restorable docking and splitter positions in application-owned state.
+- Keep backend font uploads sized from `W95_FONT_WIDTH` and `W95_FONT_HEIGHT`. The UI and code editor share the embedded atlas.

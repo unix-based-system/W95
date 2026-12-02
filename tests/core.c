@@ -2,6 +2,10 @@
 #include "../w95.h"
 #include "../w95.h"
 
+void test_extended_controls(void);
+void test_hierarchy(void);
+void test_code_editor(void);
+void test_arrangement(void);
 void test_sheet_model(void);
 void test_sheet_edit(void);
 void test_sheet_view(void);
@@ -230,6 +234,10 @@ int main(void){
     test_dialog_controls();
     test_views();
     test_editors();
+    test_extended_controls();
+    test_hierarchy();
+    test_code_editor();
+    test_arrangement();
     test_meters();
     test_file_dialog();
     test_properties();

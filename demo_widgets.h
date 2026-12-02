@@ -78,6 +78,11 @@ static void demo_light_selector(s_w95 *ctx, e_w95_light *color, bool list){
 #include "demo_widget_logs.h"
 #include "demo_widget_sheet.h"
 
+#include "demo_widget_hierarchy.h"
+#include "demo_widget_code.h"
+#include "demo_widget_arrangement.h"
+#include "demo_widget_extended.h"
+
 enum{
     WIDGET_DISPLAY,
     WIDGET_BUTTONS,
@@ -96,6 +101,13 @@ enum{
     WIDGET_COMMANDS,
     WIDGET_LOGS,
     WIDGET_SHEET,
+    WIDGET_HIERARCHY,
+    WIDGET_CODE,
+    WIDGET_DOCK,
+    WIDGET_SEARCH,
+    WIDGET_CALENDAR,
+    WIDGET_ORGANIZERS,
+    WIDGET_DIALOGS,
     WIDGET_FAMILY_COUNT
 };
 
@@ -111,6 +123,10 @@ typedef struct{
     s_demo_widget_commands commands;
     s_demo_widget_logs logs;
     s_demo_sheet sheet;
+    s_demo_widget_hierarchy hierarchy;
+    s_demo_widget_code code;
+    s_demo_widget_arrangement arrangement;
+    s_demo_extended extended;
     bool open;
     bool sample_open;
     bool message_open;
@@ -138,6 +154,9 @@ static void demo_widgets_init(s_demo_widgets *g){
     demo_widget_properties_init(&g->properties);
     demo_widget_commands_init(&g->commands);
     demo_widget_logs_init(&g->logs);
+    demo_widget_hierarchy_init(&g->hierarchy);
+    demo_widget_code_init(&g->code);
+    demo_extended_init(&g->extended);
 }
 
 /*========================================================================*/
@@ -289,8 +308,9 @@ static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
 /*========================================================================*/
 
 static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_w95_image image){
-    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet"};
-    int width = workspace.w < 570 ? workspace.w : 570;
+    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet", "Hierarchies and virtual lists", "Source editor", "Docked workspace", "Search and completion", "Calendar", "Toolbox and commands", "Standard dialogs"};
+    int preferred_width = g->page == WIDGET_DOCK ? 860 : 570;
+    int width = workspace.w < preferred_width ? workspace.w : preferred_width;
     int height = workspace.h < 536 ? workspace.h : 536;
     s_w95_rect initial = {workspace.x + (workspace.w - width) / 2, workspace.y + (workspace.h - height) / 2, width, height};
 
@@ -349,6 +369,27 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
                 case WIDGET_SHEET:
                     demo_widget_sheet(ctx, &g->sheet, image);
                     break;
+                case WIDGET_HIERARCHY:
+                    demo_widget_hierarchy(ctx, &g->hierarchy);
+                    break;
+                case WIDGET_CODE:
+                    demo_widget_code(ctx, &g->code);
+                    break;
+                case WIDGET_DOCK:
+                    demo_widget_arrangement(ctx, &g->arrangement, &g->hierarchy, &g->code);
+                    break;
+                case WIDGET_SEARCH:
+                    demo_extended_search(ctx, &g->extended, image);
+                    break;
+                case WIDGET_CALENDAR:
+                    demo_extended_calendar(ctx, &g->extended);
+                    break;
+                case WIDGET_ORGANIZERS:
+                    demo_extended_organizers(ctx, &g->extended, image);
+                    break;
+                case WIDGET_DIALOGS:
+                    demo_extended_dialogs(ctx, &g->extended);
+                    break;
                 case WIDGET_LOGS:
                     demo_widget_logs(ctx, &g->logs);
                     break;
@@ -367,6 +408,12 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
         return;
     }
 
+    if(g->page == WIDGET_DOCK){
+        demo_widget_arrangement_floats(ctx, &g->arrangement, &g->hierarchy, &g->code);
+    }
+
+    demo_widget_code_dialog(ctx, &g->code);
+    demo_extended_dialog_windows(ctx, &g->extended, &g->files);
     s_w95_rect sample = demo_window_initial(workspace, (s_w95_rect){initial.x + width / 2, initial.y + height / 3, 250, 140});
 
     if(w95_begin_window(ctx, SAMPLE_WINDOW_TITLE, sample, &g->sample_open, g->window_flags)){
