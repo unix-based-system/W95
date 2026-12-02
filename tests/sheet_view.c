@@ -175,6 +175,40 @@ static void test_sheet_sort(void){
 
 /*========================================================================*/
 
+static void test_table_after_sheet(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_sheet *sheet = w95_sheet_create(4, 3);
+    s_w95_sheet_view view = {0};
+    s_w95_table_state list = {-1, -1, -1, false};
+    s_w95_column columns[] = {{"ID", W95_COL_FIXED, 72, 0}, {"Value", W95_COL_WEIGHT, 1, 0}};
+    s_w95_input frames[] = {
+        {.mx = 84, .my = 34, .pressed = {true}, .down = {true}},
+        {.mx = 84, .my = 34, .released = {true}},
+        {.mx = 32, .my = 146, .pressed = {true}, .down = {true}},
+        {.mx = 32, .my = 146, .released = {true}},
+        {.key = {[W95_KEY_DOWN] = true}},
+        {.key = {[W95_KEY_RIGHT] = true}}
+    };
+
+    assert(ctx && sheet);
+
+    for(size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i){
+        w95_begin_frame(ctx, 420, 270, &frames[i]);
+        w95_next_rect(ctx, (s_w95_rect){0, 0, 400, 100});
+        w95_sheet_view(ctx, "sheet", sheet, 100, &view, NULL);
+        w95_next_rect(ctx, (s_w95_rect){0, 110, 400, 150});
+        w95_table(ctx, "ordinary", columns, 2, 1000000, 20, 150, W95_TABLE_HEADER | W95_TABLE_FIXED_HEADER | W95_TABLE_SELECT_CELL, &list, NULL, NULL);
+        w95_end_frame(ctx);
+    }
+
+    assert(view.range_count == 1 && view.row == 0 && view.column == 0);
+    assert(list.selected_row == 1 && list.selected_column == 1);
+    w95_sheet_destroy(sheet);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 void test_sheet_view(void){
     s_sheet_probe p = {.ctx = w95_create(NULL), .sheet = w95_sheet_create(1000000, 200)};
     p.config = (s_w95_sheet_config){.row_height = 22, .column_width = 64, .frozen_rows = 1, .frozen_columns = 1, .draw = sheet_probe_cell, .user = &p};
@@ -203,4 +237,5 @@ void test_sheet_view(void){
     w95_destroy(p.ctx);
     test_sheet_controls_and_headers();
     test_sheet_sort();
+    test_table_after_sheet();
 }
