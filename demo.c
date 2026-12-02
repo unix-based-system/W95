@@ -1022,12 +1022,15 @@ static bool demo_input_changed(const s_w95_input *in, int mx, int my){
 int main(int argc, char **argv){
     bool smoke = false, gallery_open = false, gallery_smoke = false, widgets_open = false;
     int requested_scale = 0;
+    bool sheet_open = false;
 
     for(int i = 1; i < argc; ++i){
         if(!strcmp(argv[i], "--smoke")){
             smoke = true;
         }else if(!strcmp(argv[i], "--gallery")){
             gallery_open = true;
+        }else if(!strcmp(argv[i], "--sheet")){
+            widgets_open = sheet_open = true;
         }else if(!strcmp(argv[i], "--widgets")){
             widgets_open = true;
         }else if(!strcmp(argv[i], "--gallery-smoke")){
@@ -1035,7 +1038,7 @@ int main(int argc, char **argv){
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
             requested_scale = argv[++i][0] - '0';
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke] [--gallery] [--gallery-smoke] [--widgets]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke] [--gallery] [--gallery-smoke] [--widgets] [--sheet]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1100,6 +1103,11 @@ int main(int argc, char **argv){
     app->gallery.open = gallery_open;
     demo_widgets_init(&app->widgets);
     app->widgets.open = widgets_open;
+
+    if(sheet_open){
+        app->widgets.page = WIDGET_SHEET;
+    }
+
     int frames = 0;
     double last_frame = glfwGetTime(), hover_deadline = 0;
     bool settle = true;
@@ -1196,6 +1204,7 @@ cleanup:
     }
 
     if(app){
+        w95_sheet_destroy(app->widgets.sheet.orders);
         free(app->gallery.large);
     }
 

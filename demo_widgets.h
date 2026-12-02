@@ -76,6 +76,7 @@ static void demo_light_selector(s_w95 *ctx, e_w95_light *color, bool list){
 #include "demo_widget_properties.h"
 #include "demo_widget_commands.h"
 #include "demo_widget_logs.h"
+#include "demo_widget_sheet.h"
 
 enum{
     WIDGET_DISPLAY,
@@ -94,6 +95,7 @@ enum{
     WIDGET_PROPERTIES,
     WIDGET_COMMANDS,
     WIDGET_LOGS,
+    WIDGET_SHEET,
     WIDGET_FAMILY_COUNT
 };
 
@@ -108,6 +110,7 @@ typedef struct{
     s_demo_widget_properties properties;
     s_demo_widget_commands commands;
     s_demo_widget_logs logs;
+    s_demo_sheet sheet;
     bool open;
     bool sample_open;
     bool message_open;
@@ -286,7 +289,7 @@ static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
 /*========================================================================*/
 
 static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_w95_image image){
-    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs"};
+    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet"};
     int width = workspace.w < 570 ? workspace.w : 570;
     int height = workspace.h < 536 ? workspace.h : 536;
     s_w95_rect initial = {workspace.x + (workspace.w - width) / 2, workspace.y + (workspace.h - height) / 2, width, height};
@@ -342,6 +345,9 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
                     break;
                 case WIDGET_COMMANDS:
                     demo_widget_command_bars(ctx, &g->commands, image);
+                    break;
+                case WIDGET_SHEET:
+                    demo_widget_sheet(ctx, &g->sheet, image);
                     break;
                 case WIDGET_LOGS:
                     demo_widget_logs(ctx, &g->logs);

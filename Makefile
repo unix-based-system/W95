@@ -12,7 +12,7 @@ all: $(BUILD)/demo
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/demo: demo.c demo_gallery.h demo_plot_fields.h demo_plot_spatial.h demo_plot_analysis.h demo_plot_charts.h demo_widgets.h demo_widget_controls.h demo_widget_data.h demo_widget_tree.h demo_widget_views.h demo_widget_editors.h demo_widget_meters.h demo_widget_files.h demo_widget_properties.h demo_widget_commands.h demo_widget_logs.h w95.h | $(BUILD)
+$(BUILD)/demo: demo.c demo_gallery.h demo_plot_fields.h demo_plot_spatial.h demo_plot_analysis.h demo_plot_charts.h demo_widgets.h demo_widget_controls.h demo_widget_data.h demo_widget_tree.h demo_widget_views.h demo_widget_editors.h demo_widget_meters.h demo_widget_files.h demo_widget_properties.h demo_widget_commands.h demo_widget_logs.h demo_widget_sheet.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(GLFW_CFLAGS) demo.c $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
 
 run: $(BUILD)/demo
