@@ -2,11 +2,32 @@
 
 A single-header, immediate-mode GUI library written in C99. Each frame, the application submits windows and widgets to an explicit context. The core handles layout, input, focus, and window ordering, then emits clipped, textured triangles. The bundled GLFW and desktop OpenGL adapters can be enabled independently.
 
-> Classic desktop controls, scientific plotting, live data, and 3D scenes in one C99 header.
+> Classic desktop controls, interactive spreadsheets, scientific plotting, and 3D scenes in one C99 header.
 
-[Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
+
+## Spreadsheet widget
+
+Build interactive, Excel-style tables with the same Windows 95 look as the rest of the library. The spreadsheet combines typed cells and formatting with selection, editing, clipboard support, and a sparse model for large datasets.
+
+![Interactive supply-order spreadsheet with frozen headers, checkboxes, currency formatting, and colored cells](docs/widgets/spreadsheet.png)
+
+- **Select and edit** cells, rectangular ranges, rows, and columns using the mouse or keyboard. Use F2, double-click, or type to edit.
+- **Copy, cut, and paste** tab-separated ranges with spreadsheet applications. Undo and redo user edits.
+- **Format and protect** cells with text, numbers, percentages, currency, colors, images, tooltips, and editable, read-only, disabled, or hidden states.
+- **Navigate large sheets** with frozen rows and columns, resizable headers, sorting, and rendering limited to visible cells.
+- **Embed existing widgets** and add custom rendering, conditional styles, and validation callbacks.
+
+Try the supply-order example, which has **1,000,000 logical rows**:
+
+```sh
+make
+build/demo --sheet
+```
+
+[Spreadsheet API, keyboard shortcuts, and examples](docs/spreadsheet.md) · [Demo source](demo_widget_sheet.h)
 
 ## Build and run on Linux
 
@@ -40,18 +61,6 @@ build/demo --widgets --scale 2
 ```
 
 The gallery contains **17 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
-
-### Spreadsheet
-
-Open **Widget Gallery → Spreadsheet**, or launch the supply-order sheet directly:
-
-```sh
-build/demo --sheet
-```
-
-Edit quantities and prices with F2 or by typing. Drag across cells or headers to select a range, then use the clipboard or right-click menu. The sheet has a million logical rows, a frozen title row and item column, currency and percentage columns, and yellow reorder warnings for quantities below ten. Ctrl+End jumps to the final populated row. The stock column and title row are read-only, and the archive-box row is disabled.
-
-[Spreadsheet API, shortcuts and examples](docs/spreadsheet.md) · [Demo source](demo_widget_sheet.h)
 
 ### Widget screenshots
 
