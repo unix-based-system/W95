@@ -78,6 +78,7 @@ typedef enum{
     W95_KEY_X,
     W95_KEY_Y,
     W95_KEY_Z,
+    W95_KEY_F2,
     W95_KEY_COUNT
 } e_w95_key;
 
@@ -603,6 +604,182 @@ typedef void (*w95_cell_fn)(s_w95 *ctx, int row, int column, void *user);
 //<----- initialize selection and sort indexes to -1. returns true when the requested sort order changes.
 //<----- each visible data cell has its own clipped layout and id scope, ready for labels or controls.
 bool w95_table(s_w95 *ctx, const char *label, s_w95_column *columns, int column_count, int row_count, int row_height, int height, unsigned flags, s_w95_table_state *state, w95_cell_fn cell, void *user);
+
+typedef struct s_w95_sheet s_w95_sheet;
+
+typedef enum{
+    W95_SHEET_EMPTY,
+    W95_SHEET_TEXT,
+    W95_SHEET_INTEGER,
+    W95_SHEET_NUMBER,
+    W95_SHEET_BOOLEAN
+} e_w95_sheet_type;
+
+typedef struct{
+    e_w95_sheet_type type;
+    const char *text;
+    int64_t integer;
+    double number;
+    bool boolean;
+} s_w95_sheet_value;
+
+typedef struct{
+    int row0;
+    int col0;
+    int row1;
+    int col1;
+} s_w95_sheet_range;
+
+typedef enum{
+    W95_SHEET_EDITABLE,
+    W95_SHEET_READ_ONLY,
+    W95_SHEET_DISABLED,
+    W95_SHEET_HIDDEN
+} e_w95_sheet_access;
+
+typedef enum{
+    W95_SHEET_GENERAL,
+    W95_SHEET_DECIMAL,
+    W95_SHEET_PERCENT,
+    W95_SHEET_CURRENCY
+} e_w95_sheet_format;
+
+typedef enum{
+    W95_SHEET_MIDDLE,
+    W95_SHEET_TOP,
+    W95_SHEET_BOTTOM
+} e_w95_sheet_valign;
+
+typedef struct{
+    s_w95_color foreground;
+    s_w95_color background;
+    s_w95_color border;
+    e_w95_align align;
+    e_w95_sheet_valign valign;
+    int padding;
+    e_w95_sheet_format format;
+    int precision;
+    s_w95_image image;
+    e_w95_align image_align;
+    const char *tooltip;
+    void *metadata;
+} s_w95_sheet_style;
+
+s_w95_sheet *w95_sheet_create(int rows, int columns);
+s_w95_sheet *w95_sheet_create_ex(int rows, int columns, const s_w95_allocator *allocator);
+void w95_sheet_destroy(s_w95_sheet *sheet);
+int w95_sheet_rows(const s_w95_sheet *sheet);
+int w95_sheet_columns(const s_w95_sheet *sheet);
+bool w95_sheet_resize(s_w95_sheet *sheet, int rows, int columns);
+bool w95_sheet_insert(s_w95_sheet *sheet, bool rows, int first, int count);
+bool w95_sheet_remove(s_w95_sheet *sheet, bool rows, int first, int count);
+s_w95_sheet_value w95_sheet_get(const s_w95_sheet *sheet, int row, int column);
+bool w95_sheet_set(s_w95_sheet *sheet, int row, int column, s_w95_sheet_value value);
+bool w95_sheet_get_range(const s_w95_sheet *sheet, s_w95_sheet_range range, s_w95_sheet_value *values, size_t count);
+bool w95_sheet_set_range(s_w95_sheet *sheet, s_w95_sheet_range range, const s_w95_sheet_value *values, size_t count);
+bool w95_sheet_clear(s_w95_sheet *sheet, s_w95_sheet_range range);
+bool w95_sheet_set_style(s_w95_sheet *sheet, s_w95_sheet_range range, const s_w95_sheet_style *style);
+s_w95_sheet_style w95_sheet_style(const s_w95_sheet *sheet, int row, int column);
+bool w95_sheet_set_access(s_w95_sheet *sheet, s_w95_sheet_range range, e_w95_sheet_access access);
+e_w95_sheet_access w95_sheet_access(const s_w95_sheet *sheet, int row, int column);
+bool w95_sheet_last(const s_w95_sheet *sheet, int *row, int *column);
+const char *w95_sheet_format(s_w95_sheet_value value, s_w95_sheet_style style, char *buffer, size_t capacity);
+bool w95_sheet_parse(const char *text, e_w95_sheet_type type, s_w95_sheet_value *value);
+bool w95_sheet_parse_cell(const char *text, e_w95_sheet_type type, s_w95_sheet_style style, s_w95_sheet_value *value);
+
+typedef struct{
+    int size;
+    const char *label;
+} s_w95_sheet_axis;
+
+s_w95_sheet_axis w95_sheet_axis(const s_w95_sheet *sheet, bool rows, int index);
+bool w95_sheet_set_axis(s_w95_sheet *sheet, bool rows, int index, s_w95_sheet_axis axis);
+int w95_sheet_next_axis(const s_w95_sheet *sheet, bool rows, int index, int direction);
+
+bool w95_sheet_sort(s_w95_sheet *sheet, int column, int first_row, int row_count, bool descending);
+
+typedef enum{
+    W95_SHEET_EDIT_STARTED,
+    W95_SHEET_EDIT_COMMITTED,
+    W95_SHEET_EDIT_CANCELLED,
+    W95_SHEET_VALUE_CHANGED,
+    W95_SHEET_SELECTION_CHANGED,
+    W95_SHEET_VALIDATION_FAILED
+} e_w95_sheet_event;
+
+typedef bool (*w95_sheet_validate_fn)(s_w95_sheet *sheet, int row, int column, s_w95_sheet_value proposed, void *user);
+
+typedef void (*w95_sheet_event_fn)(s_w95_sheet *sheet, e_w95_sheet_event event, int row, int column, void *user);
+
+typedef enum{
+    W95_SHEET_COPY,
+    W95_SHEET_CUT,
+    W95_SHEET_PASTE,
+    W95_SHEET_ERASE,
+    W95_SHEET_UNDO,
+    W95_SHEET_REDO
+} e_w95_sheet_command;
+
+#define W95_SHEET_MAX_RANGES 64
+
+typedef enum{
+    W95_SHEET_NO_ROW_HEADER = 1u << 0,
+    W95_SHEET_NO_COLUMN_HEADER = 1u << 1,
+    W95_SHEET_NO_GRID = 1u << 2,
+    W95_SHEET_STRIPED = 1u << 3,
+    W95_SHEET_FIXED_SIZES = 1u << 4,
+    W95_SHEET_CONTEXT_MENU = 1u << 5
+} e_w95_sheet_flags;
+
+typedef struct{
+    int row;
+    int column;
+    int anchor_row;
+    int anchor_column;
+    int range_count;
+    s_w95_sheet_range ranges[W95_SHEET_MAX_RANGES];
+    int first_row;
+    int first_column;
+    bool editing;
+    bool edit_requested;
+    int drag_mode;
+    int drag_index;
+    int drag_origin;
+    int drag_size;
+    int hover_row;
+    int hover_column;
+    double hover_since;
+} s_w95_sheet_view;
+
+typedef void (*w95_sheet_style_fn)(const s_w95_sheet *sheet, int row, int column, s_w95_sheet_style *style, void *user);
+
+typedef bool (*w95_sheet_draw_fn)(s_w95 *ctx, s_w95_sheet *sheet, int row, int column, bool selected, void *user);
+
+typedef struct{
+    unsigned flags;
+    int row_height;
+    int column_width;
+    int min_row_height;
+    int max_row_height;
+    int min_column_width;
+    int max_column_width;
+    int frozen_rows;
+    int frozen_columns;
+    bool type_to_edit;
+    w95_sheet_style_fn style;
+    w95_sheet_draw_fn draw;
+    w95_sheet_validate_fn validate;
+    w95_sheet_event_fn event;
+    void *user;
+} s_w95_sheet_config;
+
+bool w95_sheet_select(s_w95_sheet_view *view, int row, int column, bool extend, bool append);
+bool w95_sheet_active(const s_w95_sheet_view *view, int *row, int *column);
+const s_w95_sheet_range *w95_sheet_selection(const s_w95_sheet_view *view, int *count);
+bool w95_sheet_selected(const s_w95_sheet_view *view, int row, int column);
+void w95_sheet_view(s_w95 *ctx, const char *label, s_w95_sheet *sheet, int height, s_w95_sheet_view *view, const s_w95_sheet_config *config);
+bool w95_sheet_command(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *config, e_w95_sheet_command command);
+bool w95_sheet_change(s_w95_sheet *sheet, int row, int column, s_w95_sheet_value value, const s_w95_sheet_config *config);
 
 typedef struct{
     const char *label;
@@ -2193,6 +2370,7 @@ struct s_w95{
     s_w95_rect clips[W95_DEPTH];
     s_w95_id owner;
     s_w95_id focus_owner;
+    s_w95_id sheet_tab_owner;
     s_w95_id active;
     s_w95_id focus;
     s_w95_id hovered;
@@ -2773,7 +2951,7 @@ int w95_fraction(const s_w95 *ctx, float fraction){
 
 //<----- input routing and frame lifecycle
 static void w95_tab_focus(s_w95 *ctx){
-    if(!ctx->input.key[W95_KEY_TAB] || !ctx->focus_count){
+    if(!ctx->input.key[W95_KEY_TAB] || !ctx->focus_count || (ctx->focus && ctx->focus == ctx->sheet_tab_owner && !ctx->input.ctrl)){
         return;
     }
 
@@ -2921,6 +3099,7 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
 
     w95_wm_begin(ctx);
     w95_tab_focus(ctx);
+    ctx->sheet_tab_owner = 0;
     ctx->focus_count = 0;
 }
 
@@ -9123,6 +9302,18 @@ static bool w95_table_heading(s_w95 *ctx, s_w95_rect r, s_w95_column *col, int i
 
 /*========================================================================*/
 
+static bool w95_table_cell_begin(s_w95 *ctx, const char *key, s_w95_rect inner, bool selected){
+    if(!w95_begin_container(ctx, key, inner, 0)){
+        return false;
+    }
+
+    ctx->layouts[ctx->layout_depth - 1].selected_cell = selected;
+
+    return true;
+}
+
+/*========================================================================*/
+
 static void w95_table_cells(s_w95 *ctx, s_w95_rect r, int column, int first, int end, unsigned flags, s_w95_table_state *state, w95_cell_fn cell, void *user){
     for(int i = first; i < end; ++i, r.y += r.h){
         s_w95_rect visible = w95_intersection(ctx->clip, r);
@@ -9141,8 +9332,7 @@ static void w95_table_cells(s_w95 *ctx, s_w95_rect r, int column, int first, int
         snprintf(key, sizeof(key), "row %d", i);
         s_w95_rect inner = {r.x + 3, r.y + 1, w95_max(0, r.w - 6), w95_max(0, r.h - 2)};
 
-        if(cell && w95_begin_container(ctx, key, inner, 0)){
-            ctx->layouts[ctx->layout_depth - 1].selected_cell = selected;
+        if(cell && w95_table_cell_begin(ctx, key, inner, selected)){
             cell(ctx, i, column, user);
             w95_end_container(ctx);
         }
@@ -9346,6 +9536,2837 @@ bool w95_table(s_w95 *ctx, const char *label, s_w95_column *columns, int column_
 
     w95_pop_id(ctx);
     return sorted;
+}
+
+/*========================================================================*/
+
+//<----- a sorted sparse vector keeps empty dimensions free and ordinary cell lookup logarithmic.
+typedef struct{
+    int row;
+    int column;
+    s_w95_sheet_value value;
+} s_w95_sheet_entry;
+
+typedef struct{
+    s_w95_sheet_range range;
+    s_w95_sheet_style style;
+    e_w95_sheet_access access;
+    bool styled;
+} s_w95_sheet_rule;
+
+typedef struct{
+    int index;
+    bool rows;
+    s_w95_sheet_axis axis;
+} s_w95_sheet_heading;
+
+struct s_w95_sheet{
+    uint64_t revision;
+    void *control;
+    s_w95_allocator allocator;
+    int rows;
+    int columns;
+    s_w95_sheet_entry *entries;
+    size_t entry_count;
+    size_t entry_cap;
+    s_w95_sheet_rule *rules;
+    size_t rule_count;
+    size_t rule_cap;
+    s_w95_sheet_heading *headings;
+    size_t heading_count;
+    size_t heading_cap;
+};
+
+static void w95_sheet_control_free(s_w95_sheet *sheet);
+
+/*========================================================================*/
+
+static void w95_sheet_free(s_w95_sheet *sheet, const void *ptr){
+    if(ptr){
+        sheet->allocator.free(sheet->allocator.user, (void *)ptr);
+    }
+}
+
+/*========================================================================*/
+
+static void *w95_sheet_reserve(s_w95_sheet *sheet, void *old, size_t *capacity, size_t count, size_t bytes){
+    if(count <= *capacity){
+        return old;
+    }
+    if(count > SIZE_MAX / bytes){
+        return NULL;
+    }
+
+    size_t next = *capacity > SIZE_MAX / bytes / 2u ? count : *capacity * 2u;
+    if(next < count){
+        next = count;
+    }
+
+    void *result = sheet->allocator.alloc(sheet->allocator.user, next * bytes);
+
+    if(result){
+        if(old){
+            memcpy(result, old, *capacity * bytes);
+            w95_sheet_free(sheet, old);
+        }
+
+        *capacity = next;
+    }
+
+    return result;
+}
+
+/*========================================================================*/
+
+static char *w95_sheet_dup(s_w95_sheet *sheet, const char *text){
+    size_t n = strlen(text) + 1u;
+    char *copy = sheet->allocator.alloc(sheet->allocator.user, n);
+
+    if(copy){
+        memcpy(copy, text, n);
+    }
+
+    return copy;
+}
+
+/*========================================================================*/
+
+s_w95_sheet *w95_sheet_create_ex(int rows, int columns, const s_w95_allocator *allocator){
+    s_w95_allocator a = allocator ? *allocator : (s_w95_allocator){NULL, w95_default_alloc, w95_default_free};
+
+    if(rows < 0 || columns < 0 || !a.alloc || !a.free){
+        return NULL;
+    }
+
+    s_w95_sheet *sheet = a.alloc(a.user, sizeof(*sheet));
+
+    if(sheet){
+        *sheet = (s_w95_sheet){.allocator = a, .rows = rows, .columns = columns};
+    }
+
+    return sheet;
+}
+
+/*========================================================================*/
+
+s_w95_sheet *w95_sheet_create(int rows, int columns){
+    return w95_sheet_create_ex(rows, columns, NULL);
+}
+
+/*========================================================================*/
+
+void w95_sheet_destroy(s_w95_sheet *sheet){
+    if(!sheet){
+        return;
+    }
+
+    w95_sheet_control_free(sheet);
+
+    for(size_t i = 0; i < sheet->entry_count; ++i){
+        w95_sheet_free(sheet, sheet->entries[i].value.text);
+    }
+
+    for(size_t i = 0; i < sheet->heading_count; ++i){
+        w95_sheet_free(sheet, sheet->headings[i].axis.label);
+    }
+
+    w95_sheet_free(sheet, sheet->entries);
+    w95_sheet_free(sheet, sheet->rules);
+    w95_sheet_free(sheet, sheet->headings);
+    w95_sheet_free(sheet, sheet);
+}
+
+/*========================================================================*/
+
+int w95_sheet_rows(const s_w95_sheet *sheet){
+    return sheet ? sheet->rows : 0;
+}
+
+/*========================================================================*/
+
+int w95_sheet_columns(const s_w95_sheet *sheet){
+    return sheet ? sheet->columns : 0;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_valid(const s_w95_sheet *sheet, int row, int column){
+    return sheet && (unsigned)row < (unsigned)sheet->rows && (unsigned)column < (unsigned)sheet->columns;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_interval(int first, int last, int count, bool wildcard){
+    return (wildcard && first == -1 && last == -1) || (first >= 0 && first <= last && last < count);
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_range_valid(const s_w95_sheet *sheet, s_w95_sheet_range r, bool wildcard){
+    return sheet && w95_sheet_interval(r.row0, r.row1, sheet->rows, wildcard) && w95_sheet_interval(r.col0, r.col1, sheet->columns, wildcard);
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_covers(s_w95_sheet_range r, int row, int column){
+    return (r.row0 == -1 || (row >= r.row0 && row <= r.row1)) && (r.col0 == -1 || (column >= r.col0 && column <= r.col1));
+}
+
+/*========================================================================*/
+
+static size_t w95_sheet_find(const s_w95_sheet *sheet, int row, int column){
+    size_t lo = 0, hi = sheet->entry_count;
+
+    while(lo < hi){
+        size_t mid = lo + (hi - lo) / 2u;
+        const s_w95_sheet_entry *entry = &sheet->entries[mid];
+
+        if(entry->row < row || (entry->row == row && entry->column < column)){
+            lo = mid + 1u;
+        }else{
+            hi = mid;
+        }
+    }
+
+    return lo;
+}
+
+/*========================================================================*/
+
+s_w95_sheet_value w95_sheet_get(const s_w95_sheet *sheet, int row, int column){
+    if(w95_sheet_valid(sheet, row, column)){
+        size_t i = w95_sheet_find(sheet, row, column);
+
+        if(i < sheet->entry_count && sheet->entries[i].row == row && sheet->entries[i].column == column){
+            return sheet->entries[i].value;
+        }
+    }
+
+    return (s_w95_sheet_value){0};
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_copy_value(s_w95_sheet *sheet, s_w95_sheet_value value, s_w95_sheet_value *out){
+    if((unsigned)value.type > W95_SHEET_BOOLEAN || (value.type == W95_SHEET_NUMBER && !isfinite(value.number))){
+        return false;
+    }
+
+    *out = value;
+    out->text = NULL;
+
+    if(value.type == W95_SHEET_TEXT){
+        out->text = w95_sheet_dup(sheet, value.text ? value.text : "");
+        return out->text != NULL;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_room(s_w95_sheet *sheet, size_t count){
+    if(count <= sheet->entry_cap){
+        return true;
+    }
+
+    s_w95_sheet_entry *next = w95_sheet_reserve(sheet, sheet->entries, &sheet->entry_cap, count, sizeof(*next));
+
+    if(!next){
+        return false;
+    }
+
+    sheet->entries = next;
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- takes ownership of an already staged value after storage has been reserved.
+static void w95_sheet_store(s_w95_sheet *sheet, int row, int column, s_w95_sheet_value value){
+    size_t i = w95_sheet_find(sheet, row, column);
+    bool exists = i < sheet->entry_count && sheet->entries[i].row == row && sheet->entries[i].column == column;
+
+    if(exists){
+        w95_sheet_free(sheet, sheet->entries[i].value.text);
+
+        if(value.type != W95_SHEET_EMPTY){
+            sheet->entries[i].value = value;
+        }else{
+            --sheet->entry_count;
+            memmove(&sheet->entries[i], &sheet->entries[i + 1u], (sheet->entry_count - i) * sizeof(*sheet->entries));
+        }
+    }else if(value.type != W95_SHEET_EMPTY){
+        memmove(&sheet->entries[i + 1u], &sheet->entries[i], (sheet->entry_count - i) * sizeof(*sheet->entries));
+        sheet->entries[i] = (s_w95_sheet_entry){row, column, value};
+        ++sheet->entry_count;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_sheet_set(s_w95_sheet *sheet, int row, int column, s_w95_sheet_value value){
+    if(!w95_sheet_valid(sheet, row, column)){
+        return false;
+    }
+
+    s_w95_sheet_value copy;
+
+    if(!w95_sheet_copy_value(sheet, value, &copy)){
+        return false;
+    }
+
+    if(copy.type != W95_SHEET_EMPTY && w95_sheet_get(sheet, row, column).type == W95_SHEET_EMPTY && !w95_sheet_room(sheet, sheet->entry_count + 1u)){
+        w95_sheet_free(sheet, copy.text);
+        return false;
+    }
+
+    w95_sheet_store(sheet, row, column, copy);
+    ++sheet->revision;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static size_t w95_sheet_range_count(const s_w95_sheet *sheet, s_w95_sheet_range r){
+    if(!w95_sheet_range_valid(sheet, r, false)){
+        return 0;
+    }
+
+    size_t rows = (size_t)(r.row1 - r.row0) + 1u, cols = (size_t)(r.col1 - r.col0) + 1u;
+
+    return rows <= SIZE_MAX / cols ? rows * cols : 0;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_get_range(const s_w95_sheet *sheet, s_w95_sheet_range range, s_w95_sheet_value *values, size_t count){
+    size_t needed = w95_sheet_range_count(sheet, range);
+
+    if(!needed || needed > count || !values){
+        return false;
+    }
+
+    for(int r = range.row0; r <= range.row1; ++r){
+        for(int c = range.col0; c <= range.col1; ++c){
+            *values++ = w95_sheet_get(sheet, r, c);
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- stage all input strings before replacing any cells, including aliased source values.
+static bool w95_sheet_batch(s_w95_sheet *sheet, const s_w95_sheet_entry *edits, size_t count, const s_w95_sheet_value *values, s_w95_sheet_range range){
+    if(!sheet || (count && !edits && !values) || count > SIZE_MAX / sizeof(s_w95_sheet_entry)){
+        return false;
+    }
+    if(!count){
+        return true;
+    }
+
+    s_w95_sheet_entry *stage = sheet->allocator.alloc(sheet->allocator.user, count * sizeof(*stage));
+
+    if(!stage){
+        return false;
+    }
+
+    size_t n = 0, additions = 0;
+    size_t width = (size_t)(range.col1 - range.col0) + 1u;
+
+    while(n < count){
+        int row = edits ? edits[n].row : range.row0 + (int)(n / width);
+        int col = edits ? edits[n].column : range.col0 + (int)(n % width);
+        s_w95_sheet_value value = edits ? edits[n].value : values[n];
+
+        if(!w95_sheet_valid(sheet, row, col) || !w95_sheet_copy_value(sheet, value, &stage[n].value)){
+            break;
+        }
+
+        stage[n].row = row;
+        stage[n].column = col;
+        additions += stage[n].value.type != W95_SHEET_EMPTY && w95_sheet_get(sheet, row, col).type == W95_SHEET_EMPTY;
+        ++n;
+    }
+
+    bool ok = n == count && additions <= SIZE_MAX - sheet->entry_count && w95_sheet_room(sheet, sheet->entry_count + additions);
+
+    for(size_t i = 0; i < n; ++i){
+        if(ok){
+            w95_sheet_store(sheet, stage[i].row, stage[i].column, stage[i].value);
+        }else{
+            w95_sheet_free(sheet, stage[i].value.text);
+        }
+    }
+
+    if(ok){
+        ++sheet->revision;
+    }
+
+    w95_sheet_free(sheet, stage);
+
+    return ok;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_apply(s_w95_sheet *sheet, const s_w95_sheet_entry *edits, size_t count){
+    return w95_sheet_batch(sheet, edits, count, NULL, (s_w95_sheet_range){0});
+}
+
+/*========================================================================*/
+
+bool w95_sheet_set_range(s_w95_sheet *sheet, s_w95_sheet_range range, const s_w95_sheet_value *values, size_t count){
+    size_t needed = w95_sheet_range_count(sheet, range);
+
+    return needed && needed <= count && values && w95_sheet_batch(sheet, NULL, needed, values, range);
+}
+
+/*========================================================================*/
+
+bool w95_sheet_clear(s_w95_sheet *sheet, s_w95_sheet_range range){
+    if(!w95_sheet_range_valid(sheet, range, true)){
+        return false;
+    }
+
+    size_t keep = 0;
+
+    for(size_t i = 0; i < sheet->entry_count; ++i){
+        s_w95_sheet_entry e = sheet->entries[i];
+
+        if(w95_sheet_covers(range, e.row, e.column)){
+            w95_sheet_free(sheet, e.value.text);
+        }else{
+            sheet->entries[keep++] = e;
+        }
+    }
+
+    sheet->entry_count = keep;
+    ++sheet->revision;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_last(const s_w95_sheet *sheet, int *row, int *column){
+    if(!sheet || !sheet->entry_count || !row || !column){
+        return false;
+    }
+
+    const s_w95_sheet_entry *e = &sheet->entries[sheet->entry_count - 1u];
+    *row = e->row;
+    *column = e->column;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_rule(s_w95_sheet *sheet, s_w95_sheet_range range, const s_w95_sheet_style *style, bool styled, e_w95_sheet_access access){
+    if(!w95_sheet_range_valid(sheet, range, true) || (unsigned)access > W95_SHEET_HIDDEN){
+        return false;
+    }
+
+    bool add = style || access != W95_SHEET_EDITABLE;
+    s_w95_sheet_rule replacement = {range, style ? *style : (s_w95_sheet_style){0}, access, styled};
+    size_t keep = 0;
+
+    //<----- a splice or sort can map several former ranges onto the same rectangle.
+    for(size_t i = 0; i < sheet->rule_count; ++i){
+        s_w95_sheet_rule rule = sheet->rules[i];
+        s_w95_sheet_range r = rule.range;
+
+        if(rule.styled != styled || r.row0 != range.row0 || r.row1 != range.row1 || r.col0 != range.col0 || r.col1 != range.col1){
+            if(keep != i){
+                sheet->rules[keep] = rule;
+            }
+
+            ++keep;
+        }
+    }
+
+    if(add && keep == sheet->rule_count){
+        s_w95_sheet_rule *next = w95_sheet_reserve(sheet, sheet->rules, &sheet->rule_cap, keep + 1u, sizeof(*next));
+
+        if(!next){
+            return false;
+        }
+
+        sheet->rules = next;
+    }
+
+    sheet->rule_count = keep;
+
+    if(add){
+        sheet->rules[sheet->rule_count++] = replacement;
+    }
+
+    ++sheet->revision;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_set_style(s_w95_sheet *sheet, s_w95_sheet_range range, const s_w95_sheet_style *style){
+    return w95_sheet_rule(sheet, range, style, true, W95_SHEET_EDITABLE);
+}
+
+/*========================================================================*/
+
+s_w95_sheet_style w95_sheet_style(const s_w95_sheet *sheet, int row, int column){
+    if(w95_sheet_valid(sheet, row, column)){
+        for(size_t i = sheet->rule_count; i; --i){
+            const s_w95_sheet_rule *rule = &sheet->rules[i - 1u];
+
+            if(rule->styled && w95_sheet_covers(rule->range, row, column)){
+                return rule->style;
+            }
+        }
+    }
+
+    return (s_w95_sheet_style){0};
+}
+
+/*========================================================================*/
+
+bool w95_sheet_set_access(s_w95_sheet *sheet, s_w95_sheet_range range, e_w95_sheet_access access){
+    return w95_sheet_rule(sheet, range, NULL, false, access);
+}
+
+/*========================================================================*/
+
+e_w95_sheet_access w95_sheet_access(const s_w95_sheet *sheet, int row, int column){
+    if(!sheet || row < -1 || column < -1 || row >= sheet->rows || column >= sheet->columns){
+        return W95_SHEET_HIDDEN;
+    }
+
+    e_w95_sheet_access access = W95_SHEET_EDITABLE;
+
+    for(size_t i = 0; i < sheet->rule_count; ++i){
+        const s_w95_sheet_rule *rule = &sheet->rules[i];
+
+        if(rule->access > access && w95_sheet_covers(rule->range, row, column)){
+            access = rule->access;
+        }
+    }
+
+    return access;
+}
+
+/*========================================================================*/
+
+int w95_sheet_next_axis(const s_w95_sheet *sheet, bool rows, int index, int direction){
+    if(!sheet || (direction != -1 && direction != 1)){
+        return -1;
+    }
+
+    int count = rows ? sheet->rows : sheet->columns;
+
+    while(index >= 0 && index < count){
+        int next = index;
+
+        for(size_t i = 0; i < sheet->rule_count; ++i){
+            const s_w95_sheet_rule *rule = &sheet->rules[i];
+
+            if(rule->access != W95_SHEET_HIDDEN || (rows ? rule->range.col0 : rule->range.row0) != -1){
+                continue;
+            }
+
+            int lo = rows ? rule->range.row0 : rule->range.col0;
+            int hi = rows ? rule->range.row1 : rule->range.col1;
+
+            if(lo == -1){
+                return -1;
+            }
+
+            if(index >= lo && index <= hi){
+                next = direction > 0 ? w95_max(next, hi + 1) : w95_min(next, lo - 1);
+            }
+        }
+
+        if(next == index){
+            return index;
+        }
+
+        index = next;
+    }
+
+    return -1;
+}
+
+/*========================================================================*/
+
+static size_t w95_sheet_find_heading(const s_w95_sheet *sheet, bool rows, int index){
+    for(size_t i = 0; i < sheet->heading_count; ++i){
+        if(sheet->headings[i].rows == rows && sheet->headings[i].index == index){
+            return i;
+        }
+    }
+
+    return sheet->heading_count;
+}
+
+/*========================================================================*/
+
+s_w95_sheet_axis w95_sheet_axis(const s_w95_sheet *sheet, bool rows, int index){
+    if(sheet){
+        size_t i = w95_sheet_find_heading(sheet, rows, index);
+
+        if(i < sheet->heading_count){
+            return sheet->headings[i].axis;
+        }
+    }
+
+    return (s_w95_sheet_axis){0};
+}
+
+/*========================================================================*/
+
+bool w95_sheet_set_axis(s_w95_sheet *sheet, bool rows, int index, s_w95_sheet_axis axis){
+    if(!sheet || index < 0 || index >= (rows ? sheet->rows : sheet->columns) || axis.size < 0){
+        return false;
+    }
+
+    size_t i = w95_sheet_find_heading(sheet, rows, index);
+
+    if(!axis.size && !axis.label){
+        if(i < sheet->heading_count){
+            w95_sheet_free(sheet, sheet->headings[i].axis.label);
+            sheet->headings[i] = sheet->headings[--sheet->heading_count];
+        }
+
+        return true;
+    }
+
+    if(axis.label){
+        axis.label = w95_sheet_dup(sheet, axis.label);
+
+        if(!axis.label){
+            return false;
+        }
+    }
+
+    if(i == sheet->heading_count){
+        s_w95_sheet_heading *next = w95_sheet_reserve(sheet, sheet->headings, &sheet->heading_cap, i + 1u, sizeof(*next));
+
+        if(!next){
+            w95_sheet_free(sheet, axis.label);
+            return false;
+        }
+
+        sheet->headings = next;
+        ++sheet->heading_count;
+    }else{
+        w95_sheet_free(sheet, sheet->headings[i].axis.label);
+    }
+
+    sheet->headings[i] = (s_w95_sheet_heading){index, rows, axis};
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- move an inclusive interval through an insertion or deletion; wildcards span future dimensions.
+static bool w95_sheet_shift_interval(int *lo, int *hi, int first, int count, bool insert){
+    if(*lo < 0 || *hi < first){
+        return true;
+    }
+
+    if(insert){
+        if(*lo >= first){
+            *lo += count;
+        }
+
+        *hi += count;
+    }else if(*lo >= first + count){
+        *lo -= count;
+        *hi -= count;
+    }else if(*lo >= first && *hi < first + count){
+        return false;
+    }else{
+        *lo = w95_min(*lo, first);
+        *hi = *hi < first + count ? first - 1 : *hi - count;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_splice(s_w95_sheet *sheet, bool rows, int first, int count, bool insert){
+    if(!sheet || first < 0 || count < 0){
+        return false;
+    }
+
+    int *dimension = rows ? &sheet->rows : &sheet->columns;
+
+    if(first > *dimension || count > (insert ? INT_MAX - *dimension : *dimension - first)){
+        return false;
+    }
+    if(!count){
+        return true;
+    }
+
+    size_t keep = 0;
+
+    for(size_t i = 0; i < sheet->entry_count; ++i){
+        s_w95_sheet_entry e = sheet->entries[i];
+        int *index = rows ? &e.row : &e.column;
+        int hi = *index;
+
+        if(w95_sheet_shift_interval(index, &hi, first, count, insert)){
+            sheet->entries[keep++] = e;
+        }else{
+            w95_sheet_free(sheet, e.value.text);
+        }
+    }
+
+    sheet->entry_count = keep;
+    keep = 0;
+
+    for(size_t i = 0; i < sheet->rule_count; ++i){
+        s_w95_sheet_rule rule = sheet->rules[i];
+        s_w95_sheet_range *r = &rule.range;
+
+        if(w95_sheet_shift_interval(rows ? &r->row0 : &r->col0, rows ? &r->row1 : &r->col1, first, count, insert)){
+            sheet->rules[keep++] = rule;
+        }
+    }
+
+    sheet->rule_count = keep;
+    keep = 0;
+
+    for(size_t i = 0; i < sheet->heading_count; ++i){
+        s_w95_sheet_heading heading = sheet->headings[i];
+        int hi = heading.index;
+
+        if(rows != heading.rows || w95_sheet_shift_interval(&heading.index, &hi, first, count, insert)){
+            sheet->headings[keep++] = heading;
+        }else{
+            w95_sheet_free(sheet, heading.axis.label);
+        }
+    }
+
+    sheet->heading_count = keep;
+    *dimension += insert ? count : -count;
+    ++sheet->revision;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_insert(s_w95_sheet *sheet, bool rows, int first, int count){
+    return w95_sheet_splice(sheet, rows, first, count, true);
+}
+
+/*========================================================================*/
+
+bool w95_sheet_remove(s_w95_sheet *sheet, bool rows, int first, int count){
+    return w95_sheet_splice(sheet, rows, first, count, false);
+}
+
+/*========================================================================*/
+
+bool w95_sheet_resize(s_w95_sheet *sheet, int rows, int columns){
+    if(!sheet || rows < 0 || columns < 0){
+        return false;
+    }
+
+    if(rows < sheet->rows){
+        w95_sheet_remove(sheet, true, rows, sheet->rows - rows);
+    }
+
+    if(columns < sheet->columns){
+        w95_sheet_remove(sheet, false, columns, sheet->columns - columns);
+    }
+
+    sheet->rows = rows;
+    sheet->columns = columns;
+    ++sheet->revision;
+
+    return true;
+}
+
+/*========================================================================*/
+
+const char *w95_sheet_format(s_w95_sheet_value value, s_w95_sheet_style style, char *buffer, size_t capacity){
+    if(value.type == W95_SHEET_TEXT){
+        return value.text ? value.text : "";
+    }
+    if(value.type == W95_SHEET_BOOLEAN){
+        return value.boolean ? "TRUE" : "FALSE";
+    }
+    if((value.type != W95_SHEET_NUMBER && value.type != W95_SHEET_INTEGER) || !buffer || !capacity){
+        return "";
+    }
+
+    int precision = w95_clamp(style.precision, 0, 15);
+    const char *zeros = "000000000000000";
+    const char *point = precision ? "." : "";
+
+    if(value.type == W95_SHEET_INTEGER){
+        bool fixed = style.format >= W95_SHEET_DECIMAL && style.format <= W95_SHEET_CURRENCY;
+        bool percent = style.format == W95_SHEET_PERCENT;
+
+        snprintf(buffer, capacity, "%s%lld%s%s%.*s%s", style.format == W95_SHEET_CURRENCY ? "$" : "", (long long)value.integer, percent && value.integer ? "00" : "", fixed ? point : "", fixed ? precision : 0, zeros, percent ? "%" : "");
+        return buffer;
+    }
+
+    switch(style.format){
+        case W95_SHEET_DECIMAL:
+            snprintf(buffer, capacity, "%.*f", precision, value.number);
+            break;
+        case W95_SHEET_PERCENT:
+            if(fabs(value.number) >= DBL_MAX / 100.0){
+                //<----- such a double already represents an integer; append two digits without multiplying.
+                snprintf(buffer, capacity, "%.0f00%s%.*s%%", value.number, point, precision, zeros);
+            }else{
+                snprintf(buffer, capacity, "%.*f%%", precision, value.number * 100.0);
+            }
+            break;
+        case W95_SHEET_CURRENCY:
+            snprintf(buffer, capacity, "$%.*f", precision, value.number);
+            break;
+        default:
+            snprintf(buffer, capacity, "%.17g", value.number);
+            break;
+    }
+
+    return buffer;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_parse(const char *text, e_w95_sheet_type type, s_w95_sheet_value *value){
+    if(!text || !value || (unsigned)type > W95_SHEET_BOOLEAN){
+        return false;
+    }
+    if(!*text){
+        *value = (s_w95_sheet_value){0};
+        return true;
+    }
+
+    if(type == W95_SHEET_EMPTY || type == W95_SHEET_BOOLEAN){
+        bool yes = !strcmp(text, "TRUE") || !strcmp(text, "true");
+        bool no = !strcmp(text, "FALSE") || !strcmp(text, "false");
+
+        if(yes || no){
+            *value = (s_w95_sheet_value){.type = W95_SHEET_BOOLEAN, .boolean = yes};
+            return true;
+        }
+    }
+
+    if(type == W95_SHEET_INTEGER || type == W95_SHEET_EMPTY){
+        char *end;
+        errno = 0;
+        long long n = strtoll(text, &end, 10);
+
+        if(!errno && end != text && !*end && n >= INT64_MIN && n <= INT64_MAX){
+            *value = (s_w95_sheet_value){.type = W95_SHEET_INTEGER, .integer = (int64_t)n};
+            return true;
+        }
+    }
+
+    if(type == W95_SHEET_NUMBER || type == W95_SHEET_EMPTY){
+        char *end;
+        errno = 0;
+        double n = strtod(text, &end);
+
+        if(!errno && end != text && !*end && isfinite(n)){
+            *value = (s_w95_sheet_value){.type = W95_SHEET_NUMBER, .number = n};
+            return true;
+        }
+    }
+
+    if(type == W95_SHEET_EMPTY || type == W95_SHEET_TEXT){
+        *value = (s_w95_sheet_value){.type = W95_SHEET_TEXT, .text = text};
+        return true;
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
+//<----- move the decimal point before accumulating integer digits, so every int64_t remains exact.
+static bool w95_sheet_fixed_integer(const char *digits, const char *point, const char *end, bool negative, bool percent, int64_t *value){
+    const char *whole = percent ? (point - digits >= 2 ? point - 2 : digits) : point;
+    uint64_t limit = (uint64_t)INT64_MAX + (negative ? 1u : 0u);
+    uint64_t n = 0u;
+
+    for(const char *p = digits; p < end; ++p){
+        if(*p == '.'){
+            continue;
+        }
+
+        unsigned digit = (unsigned)(*p - '0');
+
+        if(p >= whole){
+            if(digit){
+                return false;
+            }
+        }else if(n > (limit - digit) / 10u){
+            return false;
+        }else{
+            n = n * 10u + digit;
+        }
+    }
+
+    *value = n > (uint64_t)INT64_MAX ? INT64_MIN : negative ? -(int64_t)n : (int64_t)n;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_parse_cell(const char *text, e_w95_sheet_type type, s_w95_sheet_style style, s_w95_sheet_value *value){
+    if(!text || !value || (unsigned)type > W95_SHEET_BOOLEAN){
+        return false;
+    }
+
+    if(!*text || type == W95_SHEET_TEXT || type == W95_SHEET_BOOLEAN){
+        return w95_sheet_parse(text, type, value);
+    }
+
+    size_t length = strlen(text);
+    bool percent = style.format == W95_SHEET_PERCENT && text[length - 1u] == '%';
+    bool currency = style.format == W95_SHEET_CURRENCY && *text == '$';
+
+    if(!percent && !currency){
+        return w95_sheet_parse(text, type, value);
+    }
+
+    const char *start = text + (currency ? 1 : 0);
+    const char *end = text + length - (percent ? 1 : 0);
+    const char *digits = start + (*start == '+' || *start == '-' ? 1 : 0);
+    const char *point = end;
+    bool any = false;
+
+    for(const char *p = digits; p < end; ++p){
+        if(*p == '.' && point == end){
+            point = p;
+        }else if(*p >= '0' && *p <= '9'){
+            any = true;
+        }else{
+            return false;
+        }
+    }
+
+    if(!any){
+        return false;
+    }
+
+    int64_t integer;
+
+    if(type != W95_SHEET_NUMBER && w95_sheet_fixed_integer(digits, point, end, *start == '-', percent, &integer)){
+        *value = (s_w95_sheet_value){.type = W95_SHEET_INTEGER, .integer = integer};
+        return true;
+    }
+    if(type == W95_SHEET_INTEGER){
+        return false;
+    }
+
+    //<----- append a decimal exponent before converting, so a large percentage cannot overflow before scaling.
+    char local[128];
+    char *scaled = local;
+
+    if(percent){
+        size_t bytes = (size_t)(end - start);
+
+        if(bytes > SIZE_MAX - 4u){
+            return false;
+        }
+
+        if(bytes + 4u > sizeof(local)){
+            scaled = malloc(bytes + 4u);
+
+            if(!scaled){
+                return false;
+            }
+        }
+
+        memcpy(scaled, start, bytes);
+        memcpy(scaled + bytes, "e-2", 4u);
+        start = scaled;
+    }
+
+    bool ok = w95_sheet_parse(start, W95_SHEET_NUMBER, value);
+
+    if(scaled != local){
+        free(scaled);
+    }
+
+    return ok;
+}
+
+/*========================================================================*/
+
+typedef struct{
+    int source;
+    s_w95_sheet_value key;
+} s_w95_sheet_sort_key;
+
+/*========================================================================*/
+
+static int w95_sheet_compare_number(int64_t integer, double number){
+    if(number >= 0x1p63){
+        return -1;
+    }
+    if(number < -0x1p63){
+        return 1;
+    }
+
+    int64_t whole = (int64_t)number;
+
+    if(integer != whole){
+        return (integer > whole) - (integer < whole);
+    }
+
+    return ((double)whole > number) - ((double)whole < number);
+}
+
+/*========================================================================*/
+
+static int w95_sheet_compare_key(const void *left, const void *right, bool descending){
+    const s_w95_sheet_sort_key *a = left;
+    const s_w95_sheet_sort_key *b = right;
+    s_w95_sheet_value x = a->key, y = b->key;
+    int order = 0;
+
+    if((x.type == W95_SHEET_EMPTY) != (y.type == W95_SHEET_EMPTY)){
+        return x.type == W95_SHEET_EMPTY ? 1 : -1;
+    }
+
+    bool xn = x.type == W95_SHEET_INTEGER || x.type == W95_SHEET_NUMBER;
+    bool yn = y.type == W95_SHEET_INTEGER || y.type == W95_SHEET_NUMBER;
+
+    if(x.type == W95_SHEET_INTEGER && y.type == W95_SHEET_INTEGER){
+        order = (x.integer > y.integer) - (x.integer < y.integer);
+    }else if(xn && yn){
+        if(x.type == W95_SHEET_INTEGER){
+            order = w95_sheet_compare_number(x.integer, y.number);
+        }else if(y.type == W95_SHEET_INTEGER){
+            order = -w95_sheet_compare_number(y.integer, x.number);
+        }else{
+            order = (x.number > y.number) - (x.number < y.number);
+        }
+    }else if(x.type != y.type){
+        order = (x.type > y.type) - (x.type < y.type);
+    }else if(x.type == W95_SHEET_TEXT){
+        int cmp = strcmp(x.text, y.text);
+        order = (cmp > 0) - (cmp < 0);
+    }else if(x.type == W95_SHEET_BOOLEAN){
+        order = (int)x.boolean - (int)y.boolean;
+    }
+
+    if(order){
+        return descending ? -order : order;
+    }
+
+    return (a->source > b->source) - (a->source < b->source);
+}
+
+/*========================================================================*/
+
+static int w95_sheet_sort_ascending(const void *a, const void *b){
+    return w95_sheet_compare_key(a, b, false);
+}
+
+/*========================================================================*/
+
+static int w95_sheet_sort_descending(const void *a, const void *b){
+    return w95_sheet_compare_key(a, b, true);
+}
+
+/*========================================================================*/
+
+static int w95_sheet_entry_order(const void *left, const void *right){
+    const s_w95_sheet_entry *a = left;
+    const s_w95_sheet_entry *b = right;
+
+    if(a->row != b->row){
+        return (a->row > b->row) - (a->row < b->row);
+    }
+
+    return (a->column > b->column) - (a->column < b->column);
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_append_rule(s_w95_sheet *stage, s_w95_sheet_rule rule){
+    s_w95_sheet_rule *rules = w95_sheet_reserve(stage, stage->rules, &stage->rule_cap, stage->rule_count + 1u, sizeof(*rules));
+
+    if(!rules){
+        return false;
+    }
+
+    stage->rules = rules;
+    rules[stage->rule_count++] = rule;
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- move each covered source row with its record, coalescing adjacent destination rows.
+static bool w95_sheet_sort_rule(s_w95_sheet *stage, s_w95_sheet_rule rule, const s_w95_sheet_sort_key *order, int first, int end){
+    int lo = rule.range.row0;
+    int hi = rule.range.row1;
+
+    if(lo < 0 || hi < first || lo >= end || (lo <= first && hi >= end - 1)){
+        return w95_sheet_append_rule(stage, rule);
+    }
+
+    int run = lo < first ? lo : -1;
+
+    for(int row = first; row < end; ++row){
+        int source = order[row - first].source;
+
+        if(source >= lo && source <= hi){
+            if(run < 0){
+                run = row;
+            }
+        }else if(run >= 0){
+            rule.range.row0 = run;
+            rule.range.row1 = row - 1;
+
+            if(!w95_sheet_append_rule(stage, rule)){
+                return false;
+            }
+
+            run = -1;
+        }
+    }
+
+    if(run < 0 && hi >= end){
+        run = end;
+    }
+
+    if(run >= 0){
+        rule.range.row0 = run;
+        rule.range.row1 = w95_max(hi, end - 1);
+
+        return w95_sheet_append_rule(stage, rule);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_sort(s_w95_sheet *sheet, int column, int first_row, int row_count, bool descending){
+    if(!sheet || (unsigned)column >= (unsigned)sheet->columns || first_row < 0 || row_count < 0 || first_row > sheet->rows - row_count){
+        return false;
+    }
+    if(row_count < 2){
+        return true;
+    }
+
+    size_t count = (size_t)row_count;
+
+    if(count > SIZE_MAX / sizeof(s_w95_sheet_sort_key)){
+        return false;
+    }
+
+    s_w95_sheet_sort_key *order = sheet->allocator.alloc(sheet->allocator.user, count * sizeof(*order));
+    int *destination = sheet->allocator.alloc(sheet->allocator.user, count * sizeof(*destination));
+    s_w95_sheet stage = {.allocator = sheet->allocator};
+    int end = first_row + row_count;
+    bool ok = order && destination;
+
+    if(ok){
+        for(int i = 0; i < row_count; ++i){
+            order[i] = (s_w95_sheet_sort_key){first_row + i, w95_sheet_get(sheet, first_row + i, column)};
+        }
+
+        qsort(order, count, sizeof(*order), descending ? w95_sheet_sort_descending : w95_sheet_sort_ascending);
+
+        for(int i = 0; i < row_count; ++i){
+            destination[order[i].source - first_row] = first_row + i;
+        }
+
+        for(size_t i = 0; i < sheet->rule_count && ok; ++i){
+            ok = w95_sheet_sort_rule(&stage, sheet->rules[i], order, first_row, end);
+        }
+    }
+
+    if(ok){
+        size_t first = w95_sheet_find(sheet, first_row, 0);
+        size_t last = w95_sheet_find(sheet, end, 0);
+
+        for(size_t i = first; i < last; ++i){
+            sheet->entries[i].row = destination[sheet->entries[i].row - first_row];
+        }
+
+        if(last > first){
+            qsort(sheet->entries + first, last - first, sizeof(*sheet->entries), w95_sheet_entry_order);
+        }
+
+        for(size_t i = 0; i < sheet->heading_count; ++i){
+            s_w95_sheet_heading *h = &sheet->headings[i];
+
+            if(h->rows && h->index >= first_row && h->index < end){
+                h->index = destination[h->index - first_row];
+            }
+        }
+
+        w95_sheet_free(sheet, sheet->rules);
+        ++sheet->revision;
+        sheet->rules = stage.rules;
+        sheet->rule_count = stage.rule_count;
+        sheet->rule_cap = stage.rule_cap;
+    }else{
+        w95_sheet_free(sheet, stage.rules);
+    }
+
+    w95_sheet_free(sheet, destination);
+    w95_sheet_free(sheet, order);
+
+    return ok;
+}
+
+/*========================================================================*/
+
+//<----- history stores inverse operations, so an entire paste, cut or erase is one step.
+#define W95_SHEET_HISTORY_LIMIT 32
+#define W95_SHEET_CLIP_LIMIT (64u * 1024u * 1024u)
+
+typedef struct{
+    s_w95_sheet_entry *entries;
+    size_t count;
+    size_t capacity;
+} s_w95_sheet_batch;
+
+typedef struct{
+    s_w95_sheet_batch history[W95_SHEET_HISTORY_LIMIT];
+    int cursor;
+    int count;
+    uint64_t revision;
+    bool callback;
+    char *buffer;
+    size_t capacity;
+    s_w95_id editor;
+    int row;
+    int column;
+} s_w95_sheet_control;
+
+/*========================================================================*/
+
+static void w95_sheet_notify(const s_w95_sheet_config *config, s_w95_sheet *sheet, e_w95_sheet_event event, int row, int column){
+    if(config && config->event){
+        s_w95_sheet_control *control = sheet->control;
+        bool nested = control && control->callback;
+
+        if(control){
+            control->callback = true;
+        }
+
+        config->event(sheet, event, row, column, config->user);
+
+        if(control){
+            control->callback = nested;
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void w95_sheet_discard(s_w95_sheet *sheet, s_w95_sheet_batch *batch){
+    for(size_t i = 0; i < batch->count; ++i){
+        w95_sheet_free(sheet, batch->entries[i].value.text);
+    }
+
+    w95_sheet_free(sheet, batch->entries);
+    *batch = (s_w95_sheet_batch){0};
+}
+
+/*========================================================================*/
+
+static void w95_sheet_control_free(s_w95_sheet *sheet){
+    s_w95_sheet_control *control = sheet->control;
+
+    if(control){
+        for(int i = 0; i < control->count; ++i){
+            w95_sheet_discard(sheet, &control->history[i]);
+        }
+
+        w95_sheet_free(sheet, control->buffer);
+        w95_sheet_free(sheet, control);
+        sheet->control = NULL;
+    }
+}
+
+/*========================================================================*/
+
+static s_w95_sheet_control *w95_sheet_control(s_w95_sheet *sheet){
+    s_w95_sheet_control *control = sheet->control;
+
+    if(!control){
+        control = sheet->allocator.alloc(sheet->allocator.user, sizeof(*control));
+
+        if(!control){
+            return NULL;
+        }
+
+        *control = (s_w95_sheet_control){.revision = sheet->revision};
+        sheet->control = control;
+    }
+
+    if(control->revision != sheet->revision){
+        for(int i = 0; i < control->count; ++i){
+            w95_sheet_discard(sheet, &control->history[i]);
+        }
+
+        control->count = control->cursor = 0;
+        control->revision = sheet->revision;
+        control->editor = 0;
+    }
+
+    return control;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_batch_add(s_w95_sheet *sheet, s_w95_sheet_batch *batch, int row, int column, s_w95_sheet_value value){
+    s_w95_sheet_entry *entries = w95_sheet_reserve(sheet, batch->entries, &batch->capacity, batch->count + 1u, sizeof(*entries));
+
+    if(!entries){
+        return false;
+    }
+
+    batch->entries = entries;
+    entries[batch->count++] = (s_w95_sheet_entry){row, column, value};
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_modify(s_w95_sheet *sheet, const s_w95_sheet_config *config, const s_w95_sheet_batch *batch, int direction){
+    s_w95_sheet_control *control = w95_sheet_control(sheet);
+    s_w95_sheet_batch inverse = {0};
+
+    if(!control || !batch->count){
+        return false;
+    }
+
+    for(size_t i = 0; i < batch->count; ++i){
+        s_w95_sheet_entry e = batch->entries[i];
+        bool accepted = w95_sheet_access(sheet, e.row, e.column) == W95_SHEET_EDITABLE;
+
+        if(accepted && config && config->validate){
+            uint64_t revision = sheet->revision;
+            control->callback = true;
+            accepted = config->validate(sheet, e.row, e.column, e.value, config->user);
+            control->callback = false;
+            accepted = accepted && sheet->revision == revision;
+        }
+
+        if(!accepted){
+            w95_sheet_notify(config, sheet, W95_SHEET_VALIDATION_FAILED, e.row, e.column);
+            w95_sheet_discard(sheet, &inverse);
+            return false;
+        }
+
+        s_w95_sheet_value copy;
+
+        if(!w95_sheet_copy_value(sheet, w95_sheet_get(sheet, e.row, e.column), &copy)){
+            w95_sheet_discard(sheet, &inverse);
+            return false;
+        }
+
+        if(!w95_sheet_batch_add(sheet, &inverse, e.row, e.column, copy)){
+            w95_sheet_free(sheet, copy.text);
+            w95_sheet_discard(sheet, &inverse);
+            return false;
+        }
+    }
+
+    if(!w95_sheet_apply(sheet, batch->entries, batch->count)){
+        w95_sheet_discard(sheet, &inverse);
+        return false;
+    }
+
+    control->revision = sheet->revision;
+
+    if(direction){
+        int index = direction < 0 ? --control->cursor : control->cursor++;
+        w95_sheet_discard(sheet, &control->history[index]);
+        control->history[index] = inverse;
+    }else{
+        while(control->count > control->cursor){
+            w95_sheet_discard(sheet, &control->history[--control->count]);
+        }
+
+        if(control->count == W95_SHEET_HISTORY_LIMIT){
+            w95_sheet_discard(sheet, &control->history[0]);
+            --control->count;
+            memmove(control->history, control->history + 1, (size_t)control->count * sizeof(inverse));
+        }
+
+        control->history[control->count++] = inverse;
+        control->cursor = control->count;
+    }
+
+    for(size_t i = 0; i < inverse.count; ++i){
+        w95_sheet_notify(config, sheet, W95_SHEET_VALUE_CHANGED, inverse.entries[i].row, inverse.entries[i].column);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_change(s_w95_sheet *sheet, int row, int column, s_w95_sheet_value value, const s_w95_sheet_config *config){
+    if(!w95_sheet_valid(sheet, row, column)){
+        return false;
+    }
+
+    s_w95_sheet_control *control = sheet->control;
+
+    if(control && control->callback){
+        return false;
+    }
+
+    s_w95_sheet_entry entry = {row, column, value};
+    s_w95_sheet_batch change = {&entry, 1u, 1u};
+
+    return w95_sheet_modify(sheet, config, &change, 0);
+}
+
+/*========================================================================*/
+
+typedef struct{
+    char *data;
+    size_t size;
+    size_t capacity;
+} s_w95_sheet_clip;
+
+/*========================================================================*/
+
+static bool w95_sheet_clip_append(s_w95_sheet *sheet, s_w95_sheet_clip *clip, const char *text, size_t count){
+    if(count > W95_SHEET_CLIP_LIMIT - clip->size){
+        return false;
+    }
+
+    char *next = w95_sheet_reserve(sheet, clip->data, &clip->capacity, clip->size + count + 1u, 1);
+
+    if(!next){
+        return false;
+    }
+
+    clip->data = next;
+    memcpy(next + clip->size, text, count);
+    clip->size += count;
+    next[clip->size] = 0;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_clip_field(s_w95_sheet *sheet, s_w95_sheet_clip *clip, const char *field){
+    if(!strpbrk(field, "\t\r\n\"")){
+        return w95_sheet_clip_append(sheet, clip, field, strlen(field));
+    }
+    if(!w95_sheet_clip_append(sheet, clip, "\"", 1u)){
+        return false;
+    }
+
+    const char *quote;
+
+    while((quote = strchr(field, '"')) != NULL){
+        if(!w95_sheet_clip_append(sheet, clip, field, (size_t)(quote - field) + 1u) || !w95_sheet_clip_append(sheet, clip, "\"", 1u)){
+            return false;
+        }
+
+        field = quote + 1;
+    }
+
+    return w95_sheet_clip_append(sheet, clip, field, strlen(field)) && w95_sheet_clip_append(sheet, clip, "\"", 1u);
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_copy_selection(s_w95 *ctx, s_w95_sheet *sheet, const s_w95_sheet_view *view){
+    if(!ctx->platform.set_clipboard || !view->range_count){
+        return false;
+    }
+
+    s_w95_sheet_range box = view->ranges[0];
+
+    for(int i = 1; i < view->range_count; ++i){
+        s_w95_sheet_range range = view->ranges[i];
+        box.row0 = w95_min(box.row0, range.row0);
+        box.col0 = w95_min(box.col0, range.col0);
+        box.row1 = w95_max(box.row1, range.row1);
+        box.col1 = w95_max(box.col1, range.col1);
+    }
+
+    box.row1 = w95_min(sheet->rows - 1, box.row1);
+    box.col1 = w95_min(sheet->columns - 1, box.col1);
+    bool hidden_axes = false;
+
+    for(size_t i = 0; i < sheet->rule_count; ++i){
+        const s_w95_sheet_rule *rule = &sheet->rules[i];
+
+        if(rule->access == W95_SHEET_HIDDEN && (rule->range.col0 < 0 || rule->range.row0 < 0)){
+            hidden_axes = true;
+            break;
+        }
+    }
+
+    if(!hidden_axes && box.row0 >= 0 && box.col0 >= 0 && box.row0 <= box.row1 && box.col0 <= box.col1){
+        uint64_t rows = (uint64_t)(box.row1 - box.row0) + 1u;
+        uint64_t cols = (uint64_t)(box.col1 - box.col0) + 1u;
+
+        if(rows * (cols - 1u) + 2u * (rows - 1u) > W95_SHEET_CLIP_LIMIT){
+            return false;
+        }
+    }
+
+    int first_row = w95_sheet_next_axis(sheet, true, w95_max(0, box.row0), 1);
+    int first_col = w95_sheet_next_axis(sheet, false, w95_max(0, box.col0), 1);
+    s_w95_sheet_clip clip = {0};
+    bool ok = first_row >= 0 && first_col >= 0 && first_row <= box.row1 && first_col <= box.col1;
+
+    for(int r = first_row; ok && r >= 0 && r <= box.row1; r = w95_sheet_next_axis(sheet, true, r + 1, 1)){
+        if(r != first_row){
+            ok = w95_sheet_clip_append(sheet, &clip, "\r\n", 2u);
+        }
+
+        for(int c = first_col; ok && c >= 0 && c <= box.col1; c = w95_sheet_next_axis(sheet, false, c + 1, 1)){
+            if(c != first_col && !w95_sheet_clip_append(sheet, &clip, "\t", 1u)){
+                ok = false;
+                break;
+            }
+
+            if(w95_sheet_selected(view, r, c) && w95_sheet_access(sheet, r, c) <= W95_SHEET_READ_ONLY){
+                char buffer[96];
+                const char *field = w95_sheet_format(w95_sheet_get(sheet, r, c), (s_w95_sheet_style){0}, buffer, sizeof(buffer));
+                ok = w95_sheet_clip_field(sheet, &clip, field);
+            }
+        }
+    }
+
+    if(ok){
+        ctx->platform.set_clipboard(ctx->platform.user, clip.data ? clip.data : "");
+    }
+
+    w95_sheet_free(sheet, clip.data);
+
+    return ok;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_read_input(s_w95_sheet *sheet, int row, int column, const s_w95_sheet_config *config, const char *text, s_w95_sheet_value *value){
+    s_w95_sheet_style style = w95_sheet_style(sheet, row, column);
+
+    if(config && config->style){
+        config->style(sheet, row, column, &style, config->user);
+    }
+
+    return w95_sheet_parse_cell(text, w95_sheet_get(sheet, row, column).type, style, value);
+}
+
+/*========================================================================*/
+
+//<----- decode fields in place, keeping trailing empty fields but ignoring the final record terminator.
+static bool w95_sheet_paste(s_w95 *ctx, s_w95_sheet *sheet, const s_w95_sheet_view *view, const s_w95_sheet_config *config){
+    const char *source = ctx->platform.get_clipboard ? ctx->platform.get_clipboard(ctx->platform.user) : NULL;
+
+    if(!source || strlen(source) > W95_SHEET_CLIP_LIMIT || !w95_sheet_valid(sheet, view->row, view->column)){
+        return false;
+    }
+
+    char *data = w95_sheet_dup(sheet, source);
+
+    if(!data){
+        return false;
+    }
+
+    char *src = data, *dst = data;
+    int row = w95_sheet_next_axis(sheet, true, view->row, 1);
+    int origin = w95_sheet_next_axis(sheet, false, view->column, 1);
+    int column = origin;
+    s_w95_sheet_batch edits = {0};
+    bool ok = true;
+
+    while(ok && row >= 0){
+        char *field = dst;
+
+        if(*src == '"'){
+            ++src;
+
+            for(;;){
+                if(!*src){
+                    ok = false;
+                    break;
+                }
+
+                if(*src == '"'){
+                    ++src;
+
+                    if(*src != '"'){
+                        break;
+                    }
+                }
+
+                *dst++ = *src++;
+            }
+        }else{
+            while(*src && *src != '\t' && *src != '\r' && *src != '\n'){
+                *dst++ = *src++;
+            }
+        }
+
+        char sep = *src;
+
+        if(!ok || (sep && sep != '\t' && sep != '\r' && sep != '\n')){
+            ok = false;
+            break;
+        }
+
+        if(sep){
+            ++src;
+
+            if(sep == '\r' && *src == '\n'){
+                ++src;
+            }
+        }
+
+        *dst++ = 0;
+
+        if(column >= 0 && w95_sheet_access(sheet, row, column) == W95_SHEET_EDITABLE){
+            s_w95_sheet_value proposed;
+
+            if(!w95_sheet_read_input(sheet, row, column, config, field, &proposed)){
+                w95_sheet_notify(config, sheet, W95_SHEET_VALIDATION_FAILED, row, column);
+                ok = false;
+                break;
+            }
+
+            ok = w95_sheet_batch_add(sheet, &edits, row, column, proposed);
+        }
+
+        if(!sep || (sep != '\t' && !*src)){
+            break;
+        }
+
+        if(sep == '\t'){
+            column = column < 0 ? -1 : w95_sheet_next_axis(sheet, false, column + 1, 1);
+        }else{
+            row = w95_sheet_next_axis(sheet, true, row + 1, 1);
+            column = origin;
+        }
+    }
+
+    ok = ok && w95_sheet_modify(sheet, config, &edits, 0);
+    w95_sheet_free(sheet, edits.entries);
+    w95_sheet_free(sheet, data);
+
+    return ok;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_command(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *config, e_w95_sheet_command command){
+    if(!ctx || !sheet || !view || ctx->disabled || view->editing || view->range_count < 1 || view->range_count > W95_SHEET_MAX_RANGES){
+        return false;
+    }
+
+    s_w95_sheet_control *control = sheet->control;
+
+    if(control && control->callback){
+        return false;
+    }
+
+    if(command == W95_SHEET_COPY || command == W95_SHEET_CUT){
+        bool copied = w95_sheet_copy_selection(ctx, sheet, view);
+
+        if(!copied || command == W95_SHEET_COPY){
+            return copied;
+        }
+    }
+
+    if(command == W95_SHEET_PASTE){
+        return w95_sheet_paste(ctx, sheet, view, config);
+    }
+
+    if(command == W95_SHEET_CUT || command == W95_SHEET_ERASE){
+        s_w95_sheet_batch edits = {0};
+        bool ok = true;
+
+        for(size_t i = 0; ok && i < sheet->entry_count; ++i){
+            int row = sheet->entries[i].row;
+            int column = sheet->entries[i].column;
+
+            if(w95_sheet_selected(view, row, column) && w95_sheet_access(sheet, row, column) == W95_SHEET_EDITABLE){
+                ok = w95_sheet_batch_add(sheet, &edits, row, column, (s_w95_sheet_value){0});
+            }
+        }
+
+        ok = ok && w95_sheet_modify(sheet, config, &edits, 0);
+        w95_sheet_free(sheet, edits.entries);
+
+        return ok;
+    }
+
+    control = w95_sheet_control(sheet);
+
+    if(command == W95_SHEET_UNDO && control && control->cursor){
+        return w95_sheet_modify(sheet, config, &control->history[control->cursor - 1], -1);
+    }
+    if(command == W95_SHEET_REDO && control && control->cursor < control->count){
+        return w95_sheet_modify(sheet, config, &control->history[control->cursor], 1);
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_finish_edit(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *config, s_w95_id id, bool commit){
+    s_w95_sheet_control *control = sheet->control;
+    s_w95_id editor = w95_hash(id, "inline");
+
+    if(!view->editing){
+        return true;
+    }
+
+    if(!control || control->editor != editor){
+        view->editing = false;
+
+        if(ctx->focus == editor){
+            ctx->focus = ctx->sheet_tab_owner = id;
+            ctx->focus_owner = ctx->owner;
+        }
+
+        w95_sheet_notify(config, sheet, W95_SHEET_EDIT_CANCELLED, view->row, view->column);
+        return true;
+    }
+
+    int row = control->row;
+    int column = control->column;
+    bool allowed = !ctx->disabled && control->revision == sheet->revision && w95_sheet_access(sheet, row, column) == W95_SHEET_EDITABLE;
+
+    if(commit && allowed){
+        s_w95_sheet_value value;
+
+        if(!w95_sheet_read_input(sheet, row, column, config, control->buffer, &value)){
+            w95_sheet_notify(config, sheet, W95_SHEET_VALIDATION_FAILED, row, column);
+            return false;
+        }
+
+        if(!w95_sheet_change(sheet, row, column, value, config)){
+            return false;
+        }
+    }
+
+    if(ctx->focus == control->editor){
+        ctx->focus = id;
+        ctx->focus_owner = ctx->owner;
+        ctx->sheet_tab_owner = id;
+    }
+
+    control->editor = 0;
+    view->editing = false;
+    w95_sheet_notify(config, sheet, commit && allowed ? W95_SHEET_EDIT_COMMITTED : W95_SHEET_EDIT_CANCELLED, row, column);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_edit_room(s_w95_sheet *sheet, s_w95_sheet_control *control, size_t needed){
+    char *next = w95_sheet_reserve(sheet, control->buffer, &control->capacity, needed, 1u);
+
+    if(next){
+        control->buffer = next;
+    }
+
+    return next != NULL;
+}
+
+/*========================================================================*/
+
+static void w95_sheet_begin_edit(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *config, s_w95_id id, bool replace){
+    if(w95_sheet_access(sheet, view->row, view->column) != W95_SHEET_EDITABLE){
+        return;
+    }
+
+    s_w95_sheet_control *control = w95_sheet_control(sheet);
+    s_w95_id editor = w95_hash(id, "inline");
+    s_w95_edit_view *cursor = w95_state(ctx, editor, sizeof(*cursor));
+    char temporary[96];
+    const char *initial = replace ? "" : w95_sheet_format(w95_sheet_get(sheet, view->row, view->column), (s_w95_sheet_style){0}, temporary, sizeof(temporary));
+    size_t bytes = strlen(initial);
+
+    if(!control || !cursor || bytes > SIZE_MAX - 512u || !w95_sheet_edit_room(sheet, control, bytes + 512u)){
+        return;
+    }
+
+    memcpy(control->buffer, initial, bytes + 1u);
+    control->row = view->row;
+    control->column = view->column;
+    control->editor = editor;
+    *cursor = (s_w95_edit_view){.caret = bytes, .anchor = bytes};
+    ctx->focus = ctx->sheet_tab_owner = editor;
+    ctx->focus_owner = ctx->owner;
+    view->editing = true;
+    w95_sheet_notify(config, sheet, W95_SHEET_EDIT_STARTED, view->row, view->column);
+}
+
+/*========================================================================*/
+
+static void w95_sheet_editor(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *config, s_w95_id id, s_w95_rect rect){
+    s_w95_sheet_control *control = sheet->control;
+
+    if(!control || control->editor != w95_hash(id, "inline")){
+        view->editing = false;
+        return;
+    }
+
+    size_t length = strlen(control->buffer);
+    size_t extra = sizeof(ctx->input.text);
+    bool paste = ctx->input.ctrl && ctx->input.key[W95_KEY_V] && ctx->platform.get_clipboard;
+
+    if(paste){
+        const char *clip = ctx->platform.get_clipboard(ctx->platform.user);
+        extra = clip ? strlen(clip) : 0u;
+    }
+
+    if(extra >= SIZE_MAX - length || !w95_sheet_edit_room(sheet, control, length + extra + 1u)){
+        ctx->error = "sheet editor allocation failed";
+        return;
+    }
+
+    if(w95_begin_container(ctx, "inline cell", rect, 0)){
+        bool focused = false;
+        w95_next_rect(ctx, (s_w95_rect){0, 0, rect.w, rect.h});
+        w95_widget_edit(ctx, control->editor, control->buffer, control->capacity, false, false, &focused);
+
+        if(focused){
+            ctx->sheet_tab_owner = control->editor;
+        }
+
+        w95_end_container(ctx);
+    }
+
+    (void)config;
+}
+
+/*========================================================================*/
+
+//<----- jump over entire blocked intervals, including disabled or hidden cell ranges.
+static int w95_sheet_reachable(const s_w95_sheet *sheet, bool rows, int fixed, int index, int direction){
+    int count = rows ? sheet->rows : sheet->columns;
+
+    while(index >= 0 && index < count){
+        int row = rows ? index : fixed;
+        int column = rows ? fixed : index;
+        int next = index;
+
+        for(size_t i = 0; i < sheet->rule_count; ++i){
+            const s_w95_sheet_rule *rule = &sheet->rules[i];
+
+            if(rule->access < W95_SHEET_DISABLED || !w95_sheet_covers(rule->range, row, column)){
+                continue;
+            }
+
+            int lo = rows ? rule->range.row0 : rule->range.col0;
+            int hi = rows ? rule->range.row1 : rule->range.col1;
+
+            if(lo < 0){
+                return -1;
+            }
+
+            next = direction > 0 ? w95_max(next, hi + 1) : w95_min(next, lo - 1);
+        }
+
+        if(next == index){
+            return index;
+        }
+
+        index = next;
+    }
+
+    return -1;
+}
+
+/*========================================================================*/
+
+static void w95_sheet_keyboard(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *config, s_w95_id id, int page_rows){
+    bool request = view->edit_requested;
+    view->edit_requested = false;
+    s_w95_id editor = w95_hash(id, "inline");
+    bool keys = (ctx->focus == id || ctx->focus == editor) && w95_wm_keys(ctx) && !ctx->disabled;
+    const bool *key = ctx->input.key;
+    bool tab = !ctx->input.ctrl && key[W95_KEY_TAB];
+    bool enter = key[W95_KEY_ENTER];
+
+    if(view->editing){
+        s_w95_sheet_control *control = sheet->control;
+        bool valid = control && control->editor == editor && control->revision == sheet->revision && control->row == view->row && control->column == view->column;
+
+        if(!keys || !valid || key[W95_KEY_ESCAPE]){
+            if(keys && key[W95_KEY_ESCAPE]){
+                ctx->input.key[W95_KEY_ESCAPE] = false;
+            }
+
+            w95_sheet_finish_edit(ctx, sheet, view, config, id, false);
+            return;
+        }
+
+        if(!enter && !tab){
+            ctx->sheet_tab_owner = editor;
+            return;
+        }
+
+        if(!w95_sheet_finish_edit(ctx, sheet, view, config, id, true)){
+            return;
+        }
+    }
+
+    if(!keys || !sheet->rows || !sheet->columns){
+        return;
+    }
+
+    ctx->sheet_tab_owner = id;
+    int row = view->row;
+    int column = view->column;
+
+    if(!view->range_count){
+        row = w95_sheet_next_axis(sheet, true, 0, 1);
+        column = row < 0 ? -1 : w95_sheet_reachable(sheet, false, row, 0, 1);
+
+        if(column < 0){
+            return;
+        }
+
+        w95_sheet_select(view, row, column, false, false);
+        w95_sheet_notify(config, sheet, W95_SHEET_SELECTION_CHANGED, row, column);
+    }
+
+    if(ctx->input.ctrl && key[W95_KEY_A]){
+        view->range_count = 1;
+        view->ranges[0] = (s_w95_sheet_range){0, 0, sheet->rows - 1, sheet->columns - 1};
+        w95_sheet_notify(config, sheet, W95_SHEET_SELECTION_CHANGED, row, column);
+        return;
+    }
+
+    if(ctx->input.ctrl){
+        static const e_w95_key shortcuts[] = {W95_KEY_C, W95_KEY_X, W95_KEY_V, W95_KEY_Z, W95_KEY_Y};
+        static const e_w95_sheet_command commands[] = {W95_SHEET_COPY, W95_SHEET_CUT, W95_SHEET_PASTE, W95_SHEET_UNDO, W95_SHEET_REDO};
+
+        for(size_t i = 0; i < sizeof(shortcuts) / sizeof(shortcuts[0]); ++i){
+            if(key[shortcuts[i]]){
+                w95_sheet_command(ctx, sheet, view, config, commands[i]);
+                return;
+            }
+        }
+    }
+
+    if(key[W95_KEY_DELETE]){
+        w95_sheet_command(ctx, sheet, view, config, W95_SHEET_ERASE);
+        return;
+    }
+
+    bool typed = config && config->type_to_edit && ctx->input.text[0] && !ctx->input.ctrl && !ctx->input.alt && !enter && !tab;
+
+    if(request || key[W95_KEY_F2] || typed){
+        w95_sheet_begin_edit(ctx, sheet, view, config, id, typed);
+        return;
+    }
+
+    int dr = key[W95_KEY_DOWN] - key[W95_KEY_UP];
+    int dc = key[W95_KEY_RIGHT] - key[W95_KEY_LEFT];
+    int direction = ctx->input.shift ? -1 : 1;
+    bool extend = ctx->input.shift && !enter && !tab;
+
+    if(enter){
+        dr = direction;
+        ctx->input.key[W95_KEY_ENTER] = false;
+    }else if(tab){
+        dc = direction;
+    }else if(key[W95_KEY_PAGE_DOWN] || key[W95_KEY_PAGE_UP]){
+        dr = key[W95_KEY_PAGE_DOWN] ? page_rows : -page_rows;
+    }
+
+    if(key[W95_KEY_HOME] || key[W95_KEY_END]){
+        bool end = key[W95_KEY_END];
+        int step = end ? -1 : 1;
+        column = end ? sheet->columns - 1 : 0;
+
+        if(ctx->input.ctrl){
+            row = column = 0;
+
+            if(end){
+                w95_sheet_last(sheet, &row, &column);
+            }
+
+            row = w95_sheet_next_axis(sheet, true, row, step);
+        }
+
+        if(row >= 0){
+            column = w95_sheet_reachable(sheet, false, row, column, step);
+        }
+    }else if(dr){
+        int wanted = w95_clamp(w95_coord((int64_t)row + dr), 0, sheet->rows - 1);
+        row = w95_sheet_reachable(sheet, true, column, wanted, dr > 0 ? 1 : -1);
+    }else if(dc){
+        int wanted = w95_clamp(w95_coord((int64_t)column + dc), 0, sheet->columns - 1);
+        column = w95_sheet_reachable(sheet, false, row, wanted, dc > 0 ? 1 : -1);
+    }else{
+        return;
+    }
+
+    if(row >= 0 && column >= 0 && (row != view->row || column != view->column || (!extend && view->range_count != 1))){
+        w95_sheet_select(view, row, column, extend, false);
+        w95_sheet_notify(config, sheet, W95_SHEET_SELECTION_CHANGED, row, column);
+    }
+}
+
+/*========================================================================*/
+
+bool w95_sheet_select(s_w95_sheet_view *view, int row, int column, bool extend, bool append){
+    if(!view || row < 0 || column < 0 || view->range_count < 0 || view->range_count > W95_SHEET_MAX_RANGES){
+        return false;
+    }
+
+    if(!extend || !view->range_count){
+        if(!append){
+            view->range_count = 0;
+        }else if(view->range_count == W95_SHEET_MAX_RANGES){
+            return false;
+        }
+
+        view->anchor_row = row;
+        view->anchor_column = column;
+        ++view->range_count;
+    }
+
+    view->row = row;
+    view->column = column;
+    view->ranges[view->range_count - 1] = (s_w95_sheet_range){w95_min(row, view->anchor_row), w95_min(column, view->anchor_column), w95_max(row, view->anchor_row), w95_max(column, view->anchor_column)};
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_active(const s_w95_sheet_view *view, int *row, int *column){
+    if(!view || !view->range_count){
+        return false;
+    }
+
+    if(row){
+        *row = view->row;
+    }
+
+    if(column){
+        *column = view->column;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+const s_w95_sheet_range *w95_sheet_selection(const s_w95_sheet_view *view, int *count){
+    if(count){
+        *count = view ? view->range_count : 0;
+    }
+
+    return view && view->range_count ? view->ranges : NULL;
+}
+
+/*========================================================================*/
+
+bool w95_sheet_selected(const s_w95_sheet_view *view, int row, int column){
+    if(!view || view->range_count < 1 || view->range_count > W95_SHEET_MAX_RANGES){
+        return false;
+    }
+
+    for(int i = 0; i < view->range_count; ++i){
+        s_w95_sheet_range r = view->ranges[i];
+
+        if(row >= r.row0 && row <= r.row1 && column >= r.col0 && column <= r.col1){
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
+//<----- scrolling uses logical indices so even an INT_MAX-row sheet fits the scrollbar.
+typedef struct{
+    const s_w95_sheet *sheet;
+    int count;
+    int base;
+    int minimum;
+    int maximum;
+    int frozen;
+    int first;
+    int origin;
+    int length;
+    int scroll_origin;
+    int limit;
+    bool rows;
+} s_w95_sheet_span;
+
+typedef struct{
+    int index;
+    int pos;
+    int size;
+} s_w95_sheet_slot;
+
+/*========================================================================*/
+
+static int w95_sheet_slot_size(const s_w95_sheet_span *span, int index){
+    int size = w95_sheet_axis(span->sheet, span->rows, index).size;
+
+    return w95_clamp(size > 0 ? size : span->base, span->minimum, span->maximum);
+}
+
+/*========================================================================*/
+
+static int w95_sheet_fit_start(const s_w95_sheet_span *span, int last){
+    int first = last;
+    int64_t space = span->origin + (int64_t)span->length - span->scroll_origin - w95_sheet_slot_size(span, last);
+
+    while(first > span->frozen && space > 0){
+        int prev = w95_sheet_next_axis(span->sheet, span->rows, first - 1, -1);
+
+        if(prev < span->frozen){
+            break;
+        }
+
+        space -= w95_sheet_slot_size(span, prev);
+
+        if(space < 0){
+            break;
+        }
+
+        first = prev;
+    }
+
+    return first;
+}
+
+/*========================================================================*/
+
+static void w95_sheet_span_layout(s_w95_sheet_span *span, int length){
+    span->length = w95_max(0, length);
+    int end = w95_coord((int64_t)span->origin + span->length);
+    int pos = span->origin;
+    int index = w95_sheet_next_axis(span->sheet, span->rows, 0, 1);
+
+    while(index >= 0 && index < span->frozen && pos < end){
+        pos = w95_coord((int64_t)pos + w95_sheet_slot_size(span, index));
+        index = w95_sheet_next_axis(span->sheet, span->rows, index + 1, 1);
+    }
+
+    span->scroll_origin = w95_min(pos, end);
+    int last = w95_sheet_next_axis(span->sheet, span->rows, span->count - 1, -1);
+    span->limit = last >= span->frozen && pos < end ? w95_sheet_fit_start(span, last) : span->frozen;
+}
+
+/*========================================================================*/
+
+static int w95_sheet_span_scroll(s_w95_sheet_span *span, int requested){
+    int index = w95_clamp(requested, span->frozen, span->limit);
+    int next = w95_sheet_next_axis(span->sheet, span->rows, index, 1);
+    span->first = next >= 0 ? w95_min(next, span->limit) : span->limit;
+
+    return span->first;
+}
+
+/*========================================================================*/
+
+//<----- slot iteration visits frozen indices followed by visible scrolling indices only.
+static bool w95_sheet_slot_next(const s_w95_sheet_span *span, s_w95_sheet_slot *slot){
+    int next = slot->index + 1;
+    int pos = w95_coord((int64_t)slot->pos + slot->size);
+
+    if(pos >= (int64_t)span->origin + span->length){
+        return false;
+    }
+
+    next = w95_sheet_next_axis(span->sheet, span->rows, next < span->frozen ? next : w95_max(next, span->first), 1);
+
+    if(next >= span->frozen && next < span->first){
+        next = w95_sheet_next_axis(span->sheet, span->rows, span->first, 1);
+    }
+    if(next < 0){
+        return false;
+    }
+
+    *slot = (s_w95_sheet_slot){next, pos, w95_sheet_slot_size(span, next)};
+
+    return true;
+}
+
+/*========================================================================*/
+
+static s_w95_sheet_slot w95_sheet_hit_slot(const s_w95_sheet_span *span, int pixel){
+    s_w95_sheet_slot slot = {-1, span->origin, 0};
+
+    if(pixel >= span->origin && pixel < (int64_t)span->origin + span->length){
+        while(w95_sheet_slot_next(span, &slot)){
+            if(pixel < (int64_t)slot.pos + slot.size){
+                return slot;
+            }
+        }
+    }
+
+    return (s_w95_sheet_slot){.index = -1};
+}
+
+/*========================================================================*/
+
+static void w95_sheet_reveal_slot(s_w95_sheet_span *span, int index){
+    if(index >= span->frozen && index < span->count){
+        w95_sheet_span_scroll(span, w95_clamp(span->first, w95_sheet_fit_start(span, index), index));
+    }
+}
+
+/*========================================================================*/
+
+static const char *w95_sheet_heading_label(const s_w95_sheet_span *span, int index, char buf[24]){
+    const char *label = w95_sheet_axis(span->sheet, span->rows, index).label;
+
+    if(label){
+        return label;
+    }
+
+    if(span->rows){
+        snprintf(buf, 24, "%d", index + 1);
+        return buf;
+    }
+
+    unsigned num = (unsigned)index + 1u;
+    int pos = 23;
+    buf[pos] = '\0';
+
+    while(num){
+        --num;
+        buf[--pos] = (char)('A' + num % 26u);
+        num /= 26u;
+    }
+
+    return buf + pos;
+}
+
+/*========================================================================*/
+
+static const char *w95_sheet_content(s_w95 *ctx, s_w95_sheet *sheet, const s_w95_sheet_config *cfg, int row, int column, s_w95_rect rect, bool selected, bool hovered, bool active){
+    e_w95_sheet_access access = w95_sheet_access(sheet, row, column);
+
+    if(access == W95_SHEET_HIDDEN){
+        return NULL;
+    }
+
+    s_w95_sheet_style style = w95_sheet_style(sheet, row, column);
+
+    if(cfg->style){
+        cfg->style(sheet, row, column, &style, cfg->user);
+    }
+
+    bool disabled = ctx->disabled || access == W95_SHEET_DISABLED;
+    selected &= !disabled;
+    s_w95_color bg = selected ? ctx->style.selection : style.background ? style.background : (cfg->flags & W95_SHEET_STRIPED) && (row & 1) ? ctx->style.alternate : ctx->style.field;
+    s_w95_color fg = selected ? ctx->style.selection_text : style.foreground ? style.foreground : ctx->style.text;
+    w95_fill(ctx, rect, disabled ? ctx->style.face : bg);
+
+    if(!(cfg->flags & W95_SHEET_NO_GRID) || style.border){
+        w95_table_grid(ctx, rect, W95_TABLE_HLINES | W95_TABLE_VLINES, style.border ? style.border : ctx->style.face);
+    }
+
+    int pad = w95_clamp(style.padding, 0, w95_min(rect.w, rect.h) / 2);
+    s_w95_rect inner = w95_inset(rect, pad);
+    bool drawn = false;
+
+    if(cfg->draw){
+        char key[56];
+        snprintf(key, sizeof(key), "cell %d %d", row, column);
+
+        if(w95_table_cell_begin(ctx, key, inner, selected)){
+            bool was_disabled = ctx->disabled;
+            ctx->disabled = was_disabled || access != W95_SHEET_EDITABLE;
+            drawn = cfg->draw(ctx, sheet, row, column, selected, cfg->user);
+            ctx->disabled = was_disabled;
+            w95_end_container(ctx);
+        }
+    }
+
+    if(!drawn){
+        char buf[384];
+        const char *text = w95_sheet_format(w95_sheet_get(sheet, row, column), style, buf, sizeof(buf));
+        size_t bytes = text ? strlen(text) : 0u;
+        int line_h = w95_min(inner.h, w95_max(W95_FONT_LINE, style.image.texture ? style.image.height : 0));
+
+        if(style.valign != W95_SHEET_MIDDLE && (style.image.texture || !bytes || !memchr(text, '\n', bytes))){
+            if(style.valign == W95_SHEET_BOTTOM){
+                inner.y += inner.h - line_h;
+            }
+
+            inner.h = line_h;
+        }
+
+        if(style.image.texture){
+            w95_widget_image(ctx, inner, style.image, text, bytes, style.image_align, fg, disabled);
+        }else{
+            if(bytes && memchr(text, '\n', bytes)){
+                int block = w95_label_height(ctx, text, bytes, 0, false);
+                int y = inner.y;
+                size_t used = 0u;
+
+                if(style.valign != W95_SHEET_TOP && block < inner.h){
+                    y += style.valign == W95_SHEET_BOTTOM ? inner.h - block : (inner.h - block) / 2;
+                }
+
+                while(used < bytes && y < (int64_t)inner.y + inner.h){
+                    size_t consumed = 0u;
+                    size_t n = w95_label_line(ctx, text + used, bytes - used, 0, false, &consumed);
+                    s_w95_rect line = {inner.x, y, inner.w, w95_min(W95_FONT_LINE, inner.y + inner.h - y)};
+                    w95_widget_run(ctx, line, text + used, n, style.align, fg, disabled);
+                    used += consumed;
+                    y = w95_coord((int64_t)y + W95_FONT_LINE + 1);
+                }
+            }else{
+                w95_widget_run(ctx, inner, text, bytes, style.align, fg, disabled);
+            }
+        }
+    }
+
+    if(active && !disabled){
+        w95_outline(ctx, rect, ctx->style.dark);
+        w95_outline(ctx, w95_inset(rect, 1), ctx->style.highlight);
+    }else if(hovered && !disabled){
+        w95_focus_ring(ctx, w95_inset(rect, 1));
+    }
+
+    return hovered ? style.tooltip : NULL;
+}
+
+/*========================================================================*/
+
+static bool w95_sheet_axis_marked(const s_w95_sheet_view *view, bool rows, int index){
+    for(int i = 0; i < view->range_count; ++i){
+        s_w95_sheet_range range = view->ranges[i];
+
+        if(rows ? index >= range.row0 && index <= range.row1 : index >= range.col0 && index <= range.col1){
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
+static void w95_sheet_draw_head(s_w95 *ctx, const s_w95_sheet_span *span, s_w95_sheet_slot slot, s_w95_rect r, const s_w95_sheet_view *view){
+    char label[24];
+    const char *title = w95_sheet_heading_label(span, slot.index, label);
+    w95_table_header_face(ctx, r, w95_sheet_axis_marked(view, span->rows, slot.index));
+    w95_widget_run(ctx, w95_inset(r, 2), title, strlen(title), W95_CENTER, ctx->style.text, ctx->disabled);
+}
+
+/*========================================================================*/
+
+//<----- measure stored values on explicit auto-fit, independent of the sheet's logical dimensions.
+static int w95_sheet_auto_size(s_w95 *ctx, s_w95_sheet *sheet, const s_w95_sheet_span *span, int index, const s_w95_sheet_config *cfg){
+    char title[24];
+    int result = span->rows ? W95_FONT_LINE + 4 : w95_coord((int64_t)w95_text_width(ctx, w95_sheet_heading_label(span, index, title)) + 8);
+
+    for(size_t i = 0; i < sheet->entry_count; ++i){
+        const s_w95_sheet_entry *entry = &sheet->entries[i];
+
+        if((span->rows ? entry->row : entry->column) != index || w95_sheet_access(sheet, entry->row, entry->column) == W95_SHEET_HIDDEN){
+            continue;
+        }
+
+        s_w95_sheet_style style = w95_sheet_style(sheet, entry->row, entry->column);
+
+        if(cfg->style){
+            cfg->style(sheet, entry->row, entry->column, &style, cfg->user);
+        }
+
+        char buf[384];
+        const char *text = w95_sheet_format(entry->value, style, buf, sizeof(buf));
+        int64_t size = span->rows ? w95_label_height(ctx, text, strlen(text), 0, false) : w95_text_width(ctx, text);
+
+        if(style.image.texture){
+            size = span->rows ? w95_max(w95_coord(size), style.image.height) : size + w95_max(0, style.image.width) + ctx->style.spacing;
+        }
+
+        result = w95_max(result, w95_coord(size + 2LL * w95_max(0, style.padding) + 2));
+    }
+
+    for(size_t i = 0; i < sheet->rule_count; ++i){
+        const s_w95_sheet_rule *rule = &sheet->rules[i];
+        int start = span->rows ? rule->range.row0 : rule->range.col0;
+        int end = span->rows ? rule->range.row1 : rule->range.col1;
+
+        if(rule->styled && rule->style.image.texture && (start < 0 || (start <= index && end >= index))){
+            int size = span->rows ? rule->style.image.height : rule->style.image.width;
+            result = w95_max(result, w95_coord((int64_t)size + 2LL * w95_max(0, rule->style.padding) + 2));
+        }
+    }
+
+    return w95_clamp(result, span->minimum, span->maximum);
+}
+
+/*========================================================================*/
+
+static void w95_sheet_resize_axis(s_w95 *ctx, s_w95_sheet *sheet, const s_w95_sheet_span *span, int index, int size){
+    s_w95_sheet_axis axis = w95_sheet_axis(sheet, span->rows, index);
+    size = w95_clamp(size, span->minimum, span->maximum);
+
+    if(axis.size != size){
+        axis.size = size;
+
+        if(!w95_sheet_set_axis(sheet, span->rows, index, axis)){
+            ctx->error = "could not resize spreadsheet heading";
+        }
+    }
+}
+
+/*========================================================================*/
+
+typedef enum{
+    W95_SHEET_DRAG_NONE,
+    W95_SHEET_DRAG_CELLS,
+    W95_SHEET_DRAG_ROWS,
+    W95_SHEET_DRAG_COLS,
+    W95_SHEET_DRAG_ALL,
+    W95_SHEET_SIZE_ROW,
+    W95_SHEET_SIZE_COL
+} e_w95_sheet_drag;
+
+/*========================================================================*/
+
+static void w95_sheet_point_select(s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *cfg, int row, int col, int mode, bool extend, bool append){
+    int rows = w95_sheet_rows(sheet);
+    int cols = w95_sheet_columns(sheet);
+
+    if(!rows || !cols){
+        return;
+    }
+
+    if(mode == W95_SHEET_DRAG_ROWS || mode == W95_SHEET_DRAG_ALL){
+        col = w95_sheet_next_axis(sheet, false, 0, 1);
+    }
+
+    if(mode == W95_SHEET_DRAG_COLS || mode == W95_SHEET_DRAG_ALL){
+        row = w95_sheet_next_axis(sheet, true, 0, 1);
+    }
+
+    if(row >= 0 && mode == W95_SHEET_DRAG_ROWS){
+        col = w95_sheet_reachable(sheet, false, row, 0, 1);
+    }
+
+    if(col >= 0 && mode == W95_SHEET_DRAG_COLS){
+        row = w95_sheet_reachable(sheet, true, col, 0, 1);
+    }
+
+    if(row < 0 || col < 0 || (mode == W95_SHEET_DRAG_CELLS && w95_sheet_access(sheet, row, col) >= W95_SHEET_DISABLED)){
+        return;
+    }
+
+    int before_count = view->range_count;
+    s_w95_sheet_range before = before_count ? view->ranges[before_count - 1] : (s_w95_sheet_range){0};
+    int before_row = view->row;
+    int before_col = view->column;
+
+    if(!w95_sheet_select(view, row, col, extend, append)){
+        return;
+    }
+
+    s_w95_sheet_range *r = &view->ranges[view->range_count - 1];
+
+    if(mode == W95_SHEET_DRAG_ROWS || mode == W95_SHEET_DRAG_ALL){
+        r->col0 = 0;
+        r->col1 = cols - 1;
+    }
+
+    if(mode == W95_SHEET_DRAG_COLS || mode == W95_SHEET_DRAG_ALL){
+        r->row0 = 0;
+        r->row1 = rows - 1;
+    }
+
+    if(before_count != view->range_count || before_row != row || before_col != col || before.row0 != r->row0 || before.col0 != r->col0 || before.row1 != r->row1 || before.col1 != r->col1){
+        w95_sheet_notify(cfg, sheet, W95_SHEET_SELECTION_CHANGED, row, col);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_sheet_pointer(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *cfg, s_w95_id id, s_w95_rect area, s_w95_sheet_span *rows, s_w95_sheet_span *cols){
+    if(ctx->disabled){
+        view->drag_mode = W95_SHEET_DRAG_NONE;
+        return;
+    }
+
+    s_w95_input *in = &ctx->input;
+    bool held = ctx->active == id && (in->down[W95_MOUSE_LEFT] || in->released[W95_MOUSE_LEFT]);
+    bool over = w95_widget_under_mouse(ctx, area);
+    bool pressed = over && !ctx->active && in->pressed[W95_MOUSE_LEFT];
+
+    if(!held){
+        view->drag_mode = W95_SHEET_DRAG_NONE;
+    }
+    if(!held && !over){
+        return;
+    }
+
+    int mx = in->mx;
+    int my = in->my;
+    int mode = view->drag_mode;
+    bool drag = held && mode >= W95_SHEET_DRAG_CELLS && mode <= W95_SHEET_DRAG_COLS;
+
+    if(drag){
+        int right = w95_coord((int64_t)cols->origin + cols->length);
+        int bottom = w95_coord((int64_t)rows->origin + rows->length);
+
+        if(mode != W95_SHEET_DRAG_ROWS){
+            int dir = mx < cols->origin ? -1 : mx >= right;
+
+            if(dir){
+                int first = w95_sheet_next_axis(sheet, false, w95_coord((int64_t)cols->first + dir), dir);
+
+                if(first >= 0){
+                    w95_sheet_span_scroll(cols, first);
+                }
+            }
+
+            mx = w95_clamp(mx, cols->origin, right - 1);
+        }
+
+        if(mode != W95_SHEET_DRAG_COLS){
+            int dir = my < rows->origin ? -1 : my >= bottom;
+
+            if(dir){
+                int first = w95_sheet_next_axis(sheet, true, w95_coord((int64_t)rows->first + dir), dir);
+
+                if(first >= 0){
+                    w95_sheet_span_scroll(rows, first);
+                }
+            }
+
+            my = w95_clamp(my, rows->origin, bottom - 1);
+        }
+    }
+
+    s_w95_sheet_slot row = w95_sheet_hit_slot(rows, my);
+    s_w95_sheet_slot col = w95_sheet_hit_slot(cols, mx);
+    bool rh = mx < cols->origin;
+    bool ch = my < rows->origin;
+    bool size_row = rh && row.index >= 0 && (int64_t)my + 3 >= (int64_t)row.pos + row.size;
+    bool size_col = ch && col.index >= 0 && (int64_t)mx + 3 >= (int64_t)col.pos + col.size;
+    bool grip = (size_row || size_col) && !(cfg->flags & W95_SHEET_FIXED_SIZES);
+
+    if((!held && grip) || mode == W95_SHEET_SIZE_ROW || mode == W95_SHEET_SIZE_COL){
+        bool vertical = held ? mode == W95_SHEET_SIZE_ROW : size_row;
+        s_w95_sheet_span *span = vertical ? rows : cols;
+        s_w95_sheet_slot slot = vertical ? row : col;
+        int pos = vertical ? my : mx;
+        w95_set_cursor(ctx, vertical ? W95_CURSOR_SIZE_Y : W95_CURSOR_SIZE_X);
+
+        if(pressed){
+            if(w95_double_clicked(ctx)){
+                w95_sheet_resize_axis(ctx, sheet, span, slot.index, w95_sheet_auto_size(ctx, sheet, span, slot.index, cfg));
+            }else{
+                view->drag_mode = vertical ? W95_SHEET_SIZE_ROW : W95_SHEET_SIZE_COL;
+                view->drag_index = slot.index;
+                view->drag_origin = pos;
+                view->drag_size = slot.size;
+            }
+        }else if(held && view->drag_index < span->count){
+            w95_sheet_resize_axis(ctx, sheet, span, view->drag_index, w95_coord((int64_t)view->drag_size + pos - view->drag_origin));
+        }
+
+        return;
+    }
+
+    if(pressed){
+        mode = rh && ch ? W95_SHEET_DRAG_ALL : rh ? W95_SHEET_DRAG_ROWS : ch ? W95_SHEET_DRAG_COLS : W95_SHEET_DRAG_CELLS;
+
+        if((!rh && col.index < 0) || (!ch && row.index < 0)){
+            return;
+        }
+
+        bool same = mode == W95_SHEET_DRAG_CELLS && view->row == row.index && view->column == col.index && view->range_count;
+
+        if(view->editing){
+            if(same || !w95_sheet_finish_edit(ctx, sheet, view, cfg, id, true)){
+                return;
+            }
+        }
+
+        if(mode == W95_SHEET_DRAG_CELLS && w95_sheet_access(sheet, row.index, col.index) >= W95_SHEET_DISABLED){
+            return;
+        }
+
+        view->drag_mode = mode;
+        w95_sheet_point_select(sheet, view, cfg, row.index, col.index, mode, in->shift, in->ctrl);
+
+        if(same && w95_double_clicked(ctx) && w95_sheet_access(sheet, row.index, col.index) == W95_SHEET_EDITABLE){
+            view->edit_requested = true;
+        }
+    }else if(drag){
+        w95_sheet_point_select(sheet, view, cfg, row.index, col.index, mode, true, false);
+    }
+}
+
+/*========================================================================*/
+
+static s_w95_sheet_span w95_sheet_span_make(s_w95_sheet *sheet, bool rows, int origin, int base, int minimum, int maximum, int frozen){
+    s_w95_sheet_span span = {.sheet = sheet, .rows = rows, .origin = origin, .base = base};
+    span.count = rows ? w95_sheet_rows(sheet) : w95_sheet_columns(sheet);
+    span.minimum = w95_clamp(minimum > 0 ? minimum : 8, 1, 32767);
+    span.maximum = w95_clamp(maximum > 0 ? maximum : 32767, span.minimum, 32767);
+    span.frozen = w95_clamp(frozen, 0, span.count);
+    span.base = w95_clamp(base, span.minimum, span.maximum);
+
+    return span;
+}
+
+/*========================================================================*/
+
+static void w95_sheet_scroll_axis(s_w95 *ctx, s_w95_sheet_span *span, s_w95_rect rect, int *first, int wheel){
+    int start = w95_sheet_next_axis(span->sheet, span->rows, span->frozen, 1);
+    int index = *first;
+
+    if(start >= 0 && span->limit > start){
+        int page = w95_max(1, span->count - span->limit);
+        int offset = w95_clamp(w95_coord((int64_t)index - start - 3LL * wheel), 0, span->limit - start);
+        w95_scrollbar(ctx, span->rows ? "rows" : "columns", rect, span->rows, &offset, span->limit - start + page, page);
+        index = start + offset;
+
+        if(index < *first){
+            int prev = w95_sheet_next_axis(span->sheet, span->rows, index, -1);
+
+            if(prev >= start){
+                index = prev;
+            }
+        }
+    }
+
+    *first = w95_sheet_span_scroll(span, index);
+}
+
+/*========================================================================*/
+
+static void w95_sheet_clip_selection(s_w95_sheet_view *view, int rows, int columns){
+    int count = 0;
+
+    for(int i = 0; i < view->range_count; ++i){
+        s_w95_sheet_range range = view->ranges[i];
+
+        if(range.row0 >= 0 && range.row0 < rows && range.col0 >= 0 && range.col0 < columns){
+            range.row1 = w95_min(rows - 1, range.row1);
+            range.col1 = w95_min(columns - 1, range.col1);
+            view->ranges[count++] = range;
+        }
+    }
+
+    view->range_count = count;
+    view->row = w95_clamp(view->row, 0, rows - 1);
+    view->column = w95_clamp(view->column, 0, columns - 1);
+    view->anchor_row = w95_clamp(view->anchor_row, 0, rows - 1);
+    view->anchor_column = w95_clamp(view->anchor_column, 0, columns - 1);
+}
+
+/*========================================================================*/
+
+void w95_sheet_view(s_w95 *ctx, const char *label, s_w95_sheet *sheet, int height, s_w95_sheet_view *view, const s_w95_sheet_config *config){
+    if(!ctx || !sheet || !view || !label || view->range_count < 0 || view->range_count > W95_SHEET_MAX_RANGES || !w95_push_id(ctx, label)){
+        return;
+    }
+
+    const s_w95_sheet_config defaults = {0};
+    const s_w95_sheet_config *cfg = config ? config : &defaults;
+    s_w95_rect frame = w95_place(ctx, 0, height > 0 ? height : ctx->style.row_h * 6);
+    w95_fill(ctx, frame, ctx->style.field);
+    w95_bevel(ctx, frame, true);
+    frame = w95_inset(frame, 2);
+
+    if(frame.w < 1 || frame.h < 1 || !w95_push_clip(ctx, frame)){
+        w95_pop_id(ctx);
+        return;
+    }
+
+    char number[24];
+    snprintf(number, sizeof(number), "%d", w95_sheet_rows(sheet));
+    int gutter = cfg->flags & W95_SHEET_NO_ROW_HEADER ? 0 : w95_min(frame.w, w95_max(36, w95_text_width(ctx, number) + 8));
+    int row_h = cfg->row_height > 0 ? cfg->row_height : ctx->style.control_h;
+    int head = cfg->flags & W95_SHEET_NO_COLUMN_HEADER ? 0 : w95_min(frame.h, w95_clamp(row_h, 8, 32767));
+    s_w95_sheet_span rows = w95_sheet_span_make(sheet, true, frame.y + head, row_h, cfg->min_row_height, cfg->max_row_height, cfg->frozen_rows);
+    s_w95_sheet_span cols = w95_sheet_span_make(sheet, false, frame.x + gutter, cfg->column_width > 0 ? cfg->column_width : 88, cfg->min_column_width, cfg->max_column_width, cfg->frozen_columns);
+    int bar = w95_clamp(ctx->style.scrollbar, 1, w95_min(frame.w, frame.h));
+    int row_start = w95_sheet_next_axis(sheet, true, rows.frozen, 1);
+    int col_start = w95_sheet_next_axis(sheet, false, cols.frozen, 1);
+    bool horiz = false;
+    bool vert = false;
+
+    for(int pass = 0; pass < 3; ++pass){
+        w95_sheet_span_layout(&rows, frame.h - head - (horiz ? bar : 0));
+        w95_sheet_span_layout(&cols, frame.w - gutter - (vert ? bar : 0));
+        horiz |= col_start >= 0 && cols.limit > col_start;
+        vert |= row_start >= 0 && rows.limit > row_start;
+    }
+
+    s_w95_rect area = {frame.x, frame.y, frame.w - (vert ? bar : 0), frame.h - (horiz ? bar : 0)};
+    bool over = w95_widget_under_mouse(ctx, frame);
+    int dx = over && horiz ? (ctx->input.wheel_x ? ctx->input.wheel_x : ctx->input.shift ? ctx->input.wheel_y : 0) : 0;
+    int dy = over && vert && !ctx->input.shift ? ctx->input.wheel_y : 0;
+    w95_sheet_scroll_axis(ctx, &rows, (s_w95_rect){frame.x + area.w, frame.y, vert ? bar : 0, area.h}, &view->first_row, dy);
+    w95_sheet_scroll_axis(ctx, &cols, (s_w95_rect){frame.x, frame.y + area.h, area.w, horiz ? bar : 0}, &view->first_column, dx);
+
+    if(dx){
+        ctx->input.wheel_x = 0;
+    }
+
+    if(dy || (dx && ctx->input.shift)){
+        ctx->input.wheel_y = 0;
+    }
+
+    if(horiz && vert){
+        w95_fill(ctx, (s_w95_rect){frame.x + area.w, frame.y + area.h, bar, bar}, ctx->style.face);
+    }
+
+    w95_sheet_clip_selection(view, rows.count, cols.count);
+    s_w95_id id = w95_id(ctx, "selection");
+    w95_sheet_pointer(ctx, sheet, view, cfg, id, area, &rows, &cols);
+
+    int old_row = view->row;
+    int old_col = view->column;
+    w95_sheet_keyboard(ctx, sheet, view, cfg, id, w95_max(1, rows.length / rows.base));
+
+    if(old_row != view->row || old_col != view->column || view->editing){
+        w95_sheet_reveal_slot(&rows, view->row);
+        w95_sheet_reveal_slot(&cols, view->column);
+    }
+
+    view->first_row = rows.first;
+    view->first_column = cols.first;
+
+    const char *tooltip = NULL;
+    int hover_row = -1;
+    int hover_column = -1;
+
+    if(w95_push_clip(ctx, area)){
+        if(head && gutter){
+            w95_table_header_face(ctx, (s_w95_rect){area.x, area.y, gutter, head}, false);
+        }
+
+        s_w95_sheet_slot col = {-1, cols.origin, 0};
+
+        while(head && w95_sheet_slot_next(&cols, &col)){
+            w95_sheet_draw_head(ctx, &cols, col, (s_w95_rect){col.pos, area.y, col.size, head}, view);
+        }
+
+        s_w95_sheet_slot row = {-1, rows.origin, 0};
+
+        while(w95_sheet_slot_next(&rows, &row)){
+            if(gutter){
+                w95_sheet_draw_head(ctx, &rows, row, (s_w95_rect){area.x, row.pos, gutter, row.size}, view);
+            }
+
+            col = (s_w95_sheet_slot){-1, cols.origin, 0};
+
+            while(w95_sheet_slot_next(&cols, &col)){
+                s_w95_rect r = {col.pos, row.pos, col.size, row.size};
+                bool active = view->range_count && row.index == view->row && col.index == view->column;
+
+                if(active && view->editing){
+                    w95_sheet_editor(ctx, sheet, view, cfg, id, r);
+                }else if(w95_intersection(r, ctx->clip).w > 0 && w95_intersection(r, ctx->clip).h > 0){
+                    bool hovered = w95_widget_under_mouse(ctx, r);
+                    const char *tip = w95_sheet_content(ctx, sheet, cfg, row.index, col.index, r, w95_sheet_selected(view, row.index, col.index), hovered, active);
+
+                    if(hovered){
+                        hover_row = row.index;
+                        hover_column = col.index;
+                        tooltip = tip;
+                    }
+                }
+            }
+        }
+
+        w95_pop_clip(ctx);
+    }
+
+    if((cfg->flags & W95_SHEET_CONTEXT_MENU) && !view->editing && !ctx->disabled){
+        static const s_w95_menu commands[] = {
+            {.label = "Cu&t", .command = W95_SHEET_CUT + 1},
+            {.label = "&Copy", .command = W95_SHEET_COPY + 1},
+            {.label = "&Paste", .command = W95_SHEET_PASTE + 1},
+            {.label = "C&lear contents", .command = W95_SHEET_ERASE + 1},
+            {.label = "&Undo", .command = W95_SHEET_UNDO + 1},
+            {.label = "&Redo", .command = W95_SHEET_REDO + 1}
+        };
+        s_w95_rect body = {cols.origin, rows.origin, cols.length, rows.length};
+        bool valid = true;
+
+        if(ctx->input.pressed[W95_MOUSE_RIGHT] && !ctx->active && w95_widget_under_mouse(ctx, body)){
+            int row = w95_sheet_hit_slot(&rows, ctx->input.my).index;
+            int col = w95_sheet_hit_slot(&cols, ctx->input.mx).index;
+            valid = row >= 0 && col >= 0 && w95_sheet_access(sheet, row, col) < W95_SHEET_DISABLED;
+
+            if(valid && !w95_sheet_selected(view, row, col)){
+                w95_sheet_point_select(sheet, view, cfg, row, col, W95_SHEET_DRAG_CELLS, false, false);
+            }
+        }
+
+        int cmd = w95_context_menu(ctx, "commands", body, commands, valid && view->range_count ? (int)(sizeof(commands) / sizeof(commands[0])) : 0);
+
+        if(cmd){
+            w95_sheet_command(ctx, sheet, view, cfg, (e_w95_sheet_command)(cmd - 1));
+            ctx->focus = id;
+            ctx->focus_owner = ctx->owner;
+        }
+    }
+
+    if(!view->editing){
+        s_w95_action action = w95_interact(ctx, id, area, true);
+
+        if(action.focused){
+            ctx->sheet_tab_owner = id;
+        }
+    }
+
+    if(view->hover_row != hover_row + 1 || view->hover_column != hover_column + 1){
+        view->hover_row = hover_row + 1;
+        view->hover_column = hover_column + 1;
+        view->hover_since = ctx->input.time;
+    }
+
+    if(tooltip){
+        double since = ctx->hover_since;
+        bool hovered = ctx->last_hovered;
+        ctx->hover_since = view->hover_since;
+        ctx->last_hovered = true;
+        w95_tooltip(ctx, tooltip);
+        ctx->last_hovered = hovered;
+        ctx->hover_since = since;
+    }
+
+    w95_pop_clip(ctx);
+    w95_pop_id(ctx);
 }
 
 /*========================================================================*/
@@ -18890,6 +21911,7 @@ static int w95_glfw_key_code(int key){
     }
 
     switch(key){
+        case GLFW_KEY_F2: return W95_KEY_F2;
         case GLFW_KEY_TAB: return W95_KEY_TAB;
         case GLFW_KEY_ENTER:
         case GLFW_KEY_KP_ENTER: return W95_KEY_ENTER;

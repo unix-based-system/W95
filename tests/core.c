@@ -2,6 +2,9 @@
 #include "../w95.h"
 #include "../w95.h"
 
+void test_sheet_model(void);
+void test_sheet_edit(void);
+void test_sheet_view(void);
 void test_windows(void);
 void test_widgets(void);
 void test_navigation(void);
@@ -217,6 +220,9 @@ int main(void){
     w95_destroy(ctx);
     assert(heap.live == 0);
     test_allocation_failures();
+    test_sheet_model();
+    test_sheet_edit();
+    test_sheet_view();
     test_windows();
     test_widgets();
     test_navigation();
