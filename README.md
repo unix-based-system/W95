@@ -335,7 +335,7 @@ Drag to pan, turn the wheel to zoom at the pointer, Shift-drag to zoom to a rect
 
 ## Plot showcase
 
-![Financial plotting with aligned candlesticks and volume](docs/plots.png)
+![3D surface plot in the Plot Gallery](docs/plots/plot-13-06.png)
 
 Open the gallery to explore **88 examples across 15 tabs**, from a simple trace to vector fields, spectral estimates, projected maps, and orthographic 3D scenes.
 
