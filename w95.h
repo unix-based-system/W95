@@ -5028,17 +5028,21 @@ static void w95_window_drag(s_w95 *ctx, int slot, s_w95_rect r){
 
 /*========================================================================*/
 
-static void w95_window_icon(s_w95 *ctx, s_w95_rect r, int kind, bool pressed){
+static void w95_caption_button(s_w95 *ctx, s_w95_rect r, int kind, bool pressed, bool disabled){
     int x = r.x + (r.w - 8) / 2 + (int)pressed;
     int y = r.y + (r.h - 8) / 2 + (int)pressed;
-    s_w95_color ink = ctx->style.text;
+    s_w95_color ink = disabled ? ctx->style.disabled : ctx->style.text;
     w95_fill(ctx, r, ctx->style.face);
     w95_bevel(ctx, r, pressed);
 
     if(kind == 0){
-        for(int i = 0; i < 7; ++i){
+        int size = w95_min(7, w95_min(r.w, r.h) - 6);
+        x = r.x + (r.w - size - 1) / 2 + (int)pressed;
+        y = r.y + (r.h - size) / 2 + (int)pressed;
+
+        for(int i = 0; i < size; ++i){
             w95_fill(ctx, (s_w95_rect){x + i, y + i, 2, 1}, ink);
-            w95_fill(ctx, (s_w95_rect){x + 6 - i, y + i, 2, 1}, ink);
+            w95_fill(ctx, (s_w95_rect){x + size - 1 - i, y + i, 2, 1}, ink);
         }
     }else if(kind == 1){
         w95_outline(ctx, (s_w95_rect){x, y, 9, 8}, ink);
@@ -5077,7 +5081,7 @@ static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, 
         s_w95_rect button = {right, r.y + 2, size, w95_max(1, r.h - 4)};
         s_w95_action action = w95_interact(ctx, w95_id(ctx, ids[i]), button, false);
         bool restored = (i == 1 && win->maximized) || (i == 2 && win->minimized);
-        w95_window_icon(ctx, button, restored ? 3 : i, action.held && action.hovered);
+        w95_caption_button(ctx, button, restored ? 3 : i, action.held && action.hovered, action.disabled);
 
         if(action.clicked){
             if(i == 0 && open){
@@ -6861,10 +6865,11 @@ static bool w95_tabs_page(s_w95 *ctx, const char *label, const s_w95_tab *tabs, 
 
         s_w95_rect target = tab;
         if(tabs[i].open && w > ctx->style.check_size + 4){
-            target.w -= ctx->style.check_size;
-            s_w95_rect close = {target.x + target.w - 1, tab.y + (tab.h - ctx->style.check_size) / 2, ctx->style.check_size, ctx->style.check_size};
+            int side = w95_min(ctx->style.check_size, w95_max(1, tab.h - 4));
+            target.w -= side + 3;
+            s_w95_rect close = {target.x + target.w, tab.y + (tab.h - side) / 2, side, side};
             s_w95_action a = w95_interact(ctx, w95_id(ctx, "close"), close, false);
-            w95_widget_run(ctx, close, "x", 1, W95_CENTER, ctx->style.text, a.disabled);
+            w95_caption_button(ctx, close, 0, a.held && a.hovered, a.disabled);
 
             if(a.clicked){
                 *tabs[i].open = false;
@@ -11587,9 +11592,7 @@ static bool w95_completion_field(s_w95 *ctx, const char *label, char *buffer, si
 
     if(!combo && arrow_w){
         s_w95_action clear = w95_interact(ctx, w95_id(ctx, "clear"), arrow, false);
-        w95_fill(ctx, arrow, ctx->style.face);
-        w95_bevel(ctx, arrow, clear.held);
-        w95_widget_caption(ctx, arrow, "×", W95_CENTER, ctx->disabled || !text[0]);
+        w95_caption_button(ctx, arrow, 0, clear.held && clear.hovered && text[0], ctx->disabled || !text[0]);
 
         if(clear.clicked && text[0]){
             text[0] = 0;
