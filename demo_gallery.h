@@ -188,11 +188,14 @@ static void gallery_init(s_demo_gallery *g){
     g->ready = true;
 }
 
+#ifndef __EMSCRIPTEN__
+
 /*========================================================================*/
 
 static bool gallery_animating(const s_demo_gallery *g){
     return g->open && ((g->page == GALLERY_LIVE && !g->pause) || g->page == GALLERY_PERF);
 }
+#endif
 
 /*========================================================================*/
 

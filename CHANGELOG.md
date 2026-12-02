@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added an interactive WebAssembly build of Desktop Explorer, including both galleries, with a WebGL 2 renderer and automatic GitHub Pages deployment. [Live demo](https://unix-based-system.github.io/W95/) · [Local build](README.md#run-the-demo-in-a-browser)
 - Bulk spreadsheet edits compact stored cells in batches. The sheet indexes formatting and visibility rules, and numeric cells can round-trip finite subnormal values.
 - Long log messages stop painting at the clip edge. Wrapped labels use the same tab stops as text measurement and drawing.
 - Local source edits reuse cached line layout. Zoomed heatmaps visit visible grid cells and derive automatic colors from the declared grid. Histograms reuse bin counts between fitting and drawing, and hidden statistical plots skip clearing unused result data.

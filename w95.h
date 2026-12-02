@@ -1710,7 +1710,7 @@ int w95_hist_bin(double value, s_w95_range domain, int bins);
 //<----- optional platform and graphics adapters
 
 #if defined(W95_GLFW) || defined(W95_GLFW_OPENGL)
-#if defined(W95_GLFW) && !defined(W95_GLFW_OPENGL) && !defined(GLFW_INCLUDE_NONE)
+#if !defined(GLFW_INCLUDE_NONE) && (!defined(W95_GLFW_OPENGL) || defined(__EMSCRIPTEN__))
 #define GLFW_INCLUDE_NONE
 #define W95_UNDEF_GLFW_INCLUDE_NONE
 #endif
@@ -1737,7 +1737,7 @@ typedef void (*w95_gl_proc)(void);
 
 typedef w95_gl_proc (*w95_gl_loader)(const char *name);
 
-//<----- requires a current desktop opengl 3.3 context for creation, drawing, texture management and destruction.
+//<----- requires current desktop opengl 3.3 or, on emscripten, webgl 2 with a null loader.
 s_w95_gl *w95_gl_create(s_w95 *ctx, w95_gl_loader load);
 void w95_gl_destroy(s_w95_gl *renderer);
 void w95_gl_render(s_w95_gl *renderer, s_w95_draw_data draw, int framebuffer_width, int framebuffer_height);
@@ -26641,10 +26641,14 @@ bool w95_sparkline(s_w95 *ctx, const char *label, s_w95_xy data, int width, int 
 
 /*========================================================================*/
 
-//<----- desktop opengl renderer; load the small subset of the api used by the backend.
+//<----- opengl renderer with a shared draw path for desktop opengl and webgl 2.
 #if defined(W95_OPENGL) || defined(W95_GLFW_OPENGL)
 #include <limits.h>
 #include <string.h>
+
+#ifdef __EMSCRIPTEN__
+#include <GLES3/gl3.h>
+#endif
 
 #if defined(_WIN32)
 #define W95_GL_CALL __stdcall
@@ -26690,6 +26694,8 @@ enum{
     W95_GL_UNPACK_ROW_LENGTH = 0x0CF2,
     W95_GL_UNPACK_SKIP_PIXELS = 0x0CF4,
     W95_GL_UNPACK_SKIP_ROWS = 0x0CF3,
+    W95_GL_UNPACK_FLIP_Y_WEBGL = 0x9240,
+    W95_GL_UNPACK_PREMULTIPLY_ALPHA_WEBGL = 0x9241,
     W95_GL_TEXTURE_WIDTH = 0x1000,
     W95_GL_MAX_TEXTURE_SIZE = 0x0D33,
     W95_GL_CURRENT_PROGRAM = 0x8B8D,
@@ -26735,25 +26741,15 @@ enum{
 
 #define W95_GL_FUNCTIONS(X) \
     X(void, GetIntegerv, (unsigned name, int *value)) \
-    X(void, GetIntegeri_v, (unsigned name, unsigned index, int *value)) \
-    X(void, GetBooleani_v, (unsigned name, unsigned index, unsigned char *value)) \
-    X(const unsigned char *, GetStringi, (unsigned name, unsigned index)) \
     X(unsigned char, IsEnabled, (unsigned cap)) \
-    X(unsigned char, IsEnabledi, (unsigned cap, unsigned index)) \
     X(void, Enable, (unsigned cap)) \
     X(void, Disable, (unsigned cap)) \
-    X(void, Enablei, (unsigned cap, unsigned index)) \
-    X(void, Disablei, (unsigned cap, unsigned index)) \
-    X(void, ColorMaski, (unsigned index, unsigned char r, unsigned char g, unsigned char b, unsigned char a)) \
     X(void, ActiveTexture, (unsigned unit)) \
     X(void, BindSampler, (unsigned unit, unsigned sampler)) \
     X(void, GenTextures, (int count, unsigned *textures)) \
     X(void, DeleteTextures, (int count, const unsigned *textures)) \
     X(void, BindTexture, (unsigned target, unsigned texture)) \
     X(void, TexParameteri, (unsigned target, unsigned name, int value)) \
-    X(void, TexParameteriv, (unsigned target, unsigned name, const int *values)) \
-    X(void, TexImage2D, (unsigned target, int level, int internal, int width, int height, int border, unsigned format, unsigned type, const void *data)) \
-    X(void, GetTexLevelParameteriv, (unsigned target, int level, unsigned name, int *value)) \
     X(void, PixelStorei, (unsigned name, int value)) \
     X(unsigned, CreateShader, (unsigned type)) \
     X(void, ShaderSource, (unsigned shader, int count, const char *const *source, const int *length)) \
@@ -26781,11 +26777,24 @@ enum{
     X(void, Scissor, (int x, int y, int width, int height)) \
     X(void, BlendEquationSeparate, (unsigned rgb, unsigned alpha)) \
     X(void, BlendFuncSeparate, (unsigned src_rgb, unsigned dst_rgb, unsigned src_a, unsigned dst_a)) \
-    X(void, PolygonMode, (unsigned face, unsigned mode)) \
     X(void, DrawElements, (unsigned mode, int count, unsigned type, const void *indices))
+
+#define W95_GL_DESKTOP_FUNCTIONS(X) \
+    X(void, GetIntegeri_v, (unsigned name, unsigned index, int *value)) \
+    X(void, GetBooleani_v, (unsigned name, unsigned index, unsigned char *value)) \
+    X(const unsigned char *, GetStringi, (unsigned name, unsigned index)) \
+    X(unsigned char, IsEnabledi, (unsigned cap, unsigned index)) \
+    X(void, Enablei, (unsigned cap, unsigned index)) \
+    X(void, Disablei, (unsigned cap, unsigned index)) \
+    X(void, ColorMaski, (unsigned index, unsigned char r, unsigned char g, unsigned char b, unsigned char a)) \
+    X(void, PolygonMode, (unsigned face, unsigned mode)) \
+    X(void, TexParameteriv, (unsigned target, unsigned name, const int *values)) \
+    X(void, TexImage2D, (unsigned target, int level, int internal, int width, int height, int border, unsigned format, unsigned type, const void *data)) \
+    X(void, GetTexLevelParameteriv, (unsigned target, int level, unsigned name, int *value))
 
 #define W95_GL_TYPE(result, name, args) typedef result (W95_GL_CALL *w95_gl_fn_##name) args;
 W95_GL_FUNCTIONS(W95_GL_TYPE)
+W95_GL_DESKTOP_FUNCTIONS(W95_GL_TYPE)
 #undef W95_GL_TYPE
 
 typedef void (W95_GL_CALL *w95_gl_blend_eq_i)(unsigned, unsigned, unsigned);
@@ -26795,6 +26804,7 @@ typedef void (W95_GL_CALL *w95_gl_blend_fn_i)(unsigned, unsigned, unsigned, unsi
 struct s_w95_gl{
 #define W95_GL_FIELD(result, name, args) w95_gl_fn_##name name;
     W95_GL_FUNCTIONS(W95_GL_FIELD)
+    W95_GL_DESKTOP_FUNCTIONS(W95_GL_FIELD)
 #undef W95_GL_FIELD
     w95_gl_blend_eq_i blend_eq_i;
     w95_gl_blend_fn_i blend_fn_i;
@@ -26810,16 +26820,29 @@ struct s_w95_gl{
     unsigned white;
     unsigned font;
     int projection;
+#ifdef __EMSCRIPTEN__
+    int font_mask;
+#endif
     int clips;
 };
 
 /*========================================================================*/
 
 static bool w95_gl_load_functions(s_w95_gl *gl, w95_gl_loader load){
+#ifdef __EMSCRIPTEN__
+    (void)load;
+#define W95_GL_BIND(result, name, args) gl->name = gl##name;
+    W95_GL_FUNCTIONS(W95_GL_BIND)
+#undef W95_GL_BIND
+    int major = 0;
+    gl->GetIntegerv(W95_GL_MAJOR_VERSION, &major);
+
+    return major >= 3;
+#else
 #define W95_GL_LOAD(result, name, args) gl->name = (w95_gl_fn_##name)load("gl" #name); if(!gl->name){ return false; }
     W95_GL_FUNCTIONS(W95_GL_LOAD)
+    W95_GL_DESKTOP_FUNCTIONS(W95_GL_LOAD)
 #undef W95_GL_LOAD
-#undef W95_GL_FUNCTIONS
 
     int major = 0, minor = 0;
     gl->GetIntegerv(W95_GL_MAJOR_VERSION, &major);
@@ -26875,7 +26898,10 @@ static bool w95_gl_load_functions(s_w95_gl *gl, w95_gl_loader load){
     gl->GetIntegerv(W95_GL_MAX_CLIP_DISTANCES, &gl->clips);
 
     return true;
+#endif
 }
+#undef W95_GL_FUNCTIONS
+#undef W95_GL_DESKTOP_FUNCTIONS
 
 /*========================================================================*/
 
@@ -26902,15 +26928,26 @@ static unsigned w95_gl_shader(s_w95_gl *gl, unsigned type, const char *source){
 /*========================================================================*/
 
 static unsigned w95_gl_program(s_w95_gl *gl){
+#ifdef __EMSCRIPTEN__
+#define W95_GL_SHADER_VERSION "#version 300 es\nprecision highp float;\n"
+#else
+#define W95_GL_SHADER_VERSION "#version 330 core\n"
+#endif
     static const char vertex[] =
-        "#version 330 core\n"
+        W95_GL_SHADER_VERSION
         "layout(location=0) in vec2 pos; layout(location=1) in vec2 uv; layout(location=2) in vec4 color;\n"
         "uniform vec2 scale; out vec2 texcoord; out vec4 ink;\n"
         "void main(){ gl_Position=vec4(pos*scale+vec2(-1,1),0,1); texcoord=uv; ink=color; }";
     static const char fragment[] =
-        "#version 330 core\n"
+        W95_GL_SHADER_VERSION
         "in vec2 texcoord; in vec4 ink; uniform sampler2D img; layout(location=0) out vec4 pixel;\n"
+#ifdef __EMSCRIPTEN__
+        "uniform bool font_mask;\n"
+        "void main(){ vec4 texel=texture(img,texcoord); pixel=(font_mask?vec4(1,1,1,texel.r):texel)*ink; }";
+#else
         "void main(){ pixel=texture(img,texcoord)*ink; }";
+#endif
+#undef W95_GL_SHADER_VERSION
     unsigned vs = w95_gl_shader(gl, W95_GL_VERTEX_SHADER, vertex);
     unsigned fs = w95_gl_shader(gl, W95_GL_FRAGMENT_SHADER, fragment);
     unsigned program = 0;
@@ -26946,9 +26983,13 @@ static unsigned w95_gl_program(s_w95_gl *gl){
 /*========================================================================*/
 
 static unsigned w95_gl_upload(s_w95_gl *gl, int width, int height, const uint8_t *pixels, bool alpha){
-    static const unsigned unpack[] = {W95_GL_UNPACK_ALIGNMENT, W95_GL_UNPACK_ROW_LENGTH, W95_GL_UNPACK_SKIP_PIXELS, W95_GL_UNPACK_SKIP_ROWS};
-    const int swizzle[] = {W95_GL_ONE, W95_GL_ONE, W95_GL_ONE, W95_GL_RED};
-    int saved[4], binding, unpack_buffer, max_size, actual_width = 0;
+    static const unsigned unpack[] = {
+        W95_GL_UNPACK_ALIGNMENT, W95_GL_UNPACK_ROW_LENGTH, W95_GL_UNPACK_SKIP_PIXELS, W95_GL_UNPACK_SKIP_ROWS,
+#ifdef __EMSCRIPTEN__
+        W95_GL_UNPACK_FLIP_Y_WEBGL, W95_GL_UNPACK_PREMULTIPLY_ALPHA_WEBGL,
+#endif
+    };
+    int saved[sizeof(unpack) / sizeof(unpack[0])], binding, unpack_buffer, max_size;
     unsigned name = 0;
 
     if(!gl || !pixels || width <= 0 || height <= 0){
@@ -26984,12 +27025,28 @@ static unsigned w95_gl_upload(s_w95_gl *gl, int width, int height, const uint8_t
     gl->TexParameteri(W95_GL_TEXTURE_2D, W95_GL_TEXTURE_WRAP_S, W95_GL_CLAMP_TO_EDGE);
     gl->TexParameteri(W95_GL_TEXTURE_2D, W95_GL_TEXTURE_WRAP_T, W95_GL_CLAMP_TO_EDGE);
 
+    unsigned format = alpha ? W95_GL_RED : W95_GL_RGBA;
+    unsigned internal = alpha ? W95_GL_R8 : W95_GL_RGBA8;
+#ifdef __EMSCRIPTEN__
+    //<----- webgl exposes immutable storage status in place of level dimension queries.
+    int uploaded = 0;
+    glTexStorage2D(GL_TEXTURE_2D, 1, internal, width, height);
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_IMMUTABLE_FORMAT, &uploaded);
+
+    if(uploaded){
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, format, GL_UNSIGNED_BYTE, pixels);
+    }
+#else
     if(alpha){
+        const int swizzle[] = {W95_GL_ONE, W95_GL_ONE, W95_GL_ONE, W95_GL_RED};
         gl->TexParameteriv(W95_GL_TEXTURE_2D, W95_GL_TEXTURE_SWIZZLE_RGBA, swizzle);
     }
 
-    gl->TexImage2D(W95_GL_TEXTURE_2D, 0, alpha ? W95_GL_R8 : W95_GL_RGBA8, width, height, 0, alpha ? W95_GL_RED : W95_GL_RGBA, W95_GL_UNSIGNED_BYTE, pixels);
+    int actual_width = 0;
+    gl->TexImage2D(W95_GL_TEXTURE_2D, 0, (int)internal, width, height, 0, format, W95_GL_UNSIGNED_BYTE, pixels);
     gl->GetTexLevelParameteriv(W95_GL_TEXTURE_2D, 0, W95_GL_TEXTURE_WIDTH, &actual_width);
+    bool uploaded = actual_width == width;
+#endif
     gl->BindTexture(W95_GL_TEXTURE_2D, (unsigned)binding);
     gl->BindBuffer(W95_GL_PIXEL_UNPACK_BUFFER, (unsigned)unpack_buffer);
 
@@ -26997,7 +27054,7 @@ static unsigned w95_gl_upload(s_w95_gl *gl, int width, int height, const uint8_t
         gl->PixelStorei(unpack[i], saved[i]);
     }
 
-    if(actual_width != width){
+    if(!uploaded){
         gl->ctx->error = "texture upload failed";
         gl->DeleteTextures(1, &name);
         return 0;
@@ -27009,9 +27066,14 @@ static unsigned w95_gl_upload(s_w95_gl *gl, int width, int height, const uint8_t
 /*========================================================================*/
 
 s_w95_gl *w95_gl_create(s_w95 *ctx, w95_gl_loader load){
-    if(!ctx || !load){
+    if(!ctx){
         return NULL;
     }
+#ifndef __EMSCRIPTEN__
+    if(!load){
+        return NULL;
+    }
+#endif
 
     s_w95_gl *gl = w95_allocate(ctx, sizeof(*gl));
 
@@ -27023,7 +27085,11 @@ s_w95_gl *w95_gl_create(s_w95 *ctx, w95_gl_loader load){
     gl->ctx = ctx;
 
     if(!w95_gl_load_functions(gl, load)){
+#ifdef __EMSCRIPTEN__
+        ctx->error = "WebGL 2 is required";
+#else
         ctx->error = "desktop OpenGL 3.3 is required";
+#endif
         w95_release(ctx, gl, sizeof(*gl));
         return NULL;
     }
@@ -27069,6 +27135,9 @@ s_w95_gl *w95_gl_create(s_w95 *ctx, w95_gl_loader load){
     gl->BindVertexArray((unsigned)old_vao);
     gl->BindBuffer(W95_GL_ARRAY_BUFFER, (unsigned)old_buffer);
     gl->projection = gl->GetUniformLocation(gl->program, "scale");
+#ifdef __EMSCRIPTEN__
+    gl->font_mask = gl->GetUniformLocation(gl->program, "font_mask");
+#endif
 
     return gl;
 }
@@ -27116,9 +27185,11 @@ void w95_gl_delete_texture(s_w95_gl *gl, s_w95_texture texture){
 }
 
 static const unsigned w95_gl_caps[] = {
-    W95_GL_DEPTH_TEST, W95_GL_CULL_FACE, W95_GL_STENCIL_TEST, W95_GL_PRIMITIVE_RESTART,
-    W95_GL_RASTERIZER_DISCARD, W95_GL_FRAMEBUFFER_SRGB, W95_GL_COLOR_LOGIC_OP,
-    W95_GL_SAMPLE_ALPHA_TO_COVERAGE, W95_GL_SAMPLE_COVERAGE, W95_GL_SAMPLE_MASK
+    W95_GL_DEPTH_TEST, W95_GL_CULL_FACE, W95_GL_STENCIL_TEST, W95_GL_RASTERIZER_DISCARD,
+#ifndef __EMSCRIPTEN__
+    W95_GL_PRIMITIVE_RESTART, W95_GL_FRAMEBUFFER_SRGB, W95_GL_COLOR_LOGIC_OP, W95_GL_SAMPLE_MASK,
+#endif
+    W95_GL_SAMPLE_ALPHA_TO_COVERAGE, W95_GL_SAMPLE_COVERAGE
 };
 
 typedef struct{
@@ -27173,10 +27244,14 @@ static void w95_gl_prepare(s_w95_gl *gl, s_w95_gl_state *saved, int viewport_y, 
     gl->GetIntegerv(W95_GL_ACTIVE_TEXTURE, &saved->texture_unit);
     gl->ActiveTexture(W95_GL_TEXTURE0);
     gl->GetIntegerv(W95_GL_TEXTURE_BINDING_2D, &saved->texture);
+#ifdef __EMSCRIPTEN__
+    gl->GetIntegerv(W95_GL_SAMPLER_BINDING, &saved->sampler);
+#else
     gl->GetIntegeri_v(W95_GL_SAMPLER_BINDING, 0, &saved->sampler);
-    gl->BindSampler(0, 0);
     gl->GetIntegerv(W95_GL_POLYGON_MODE, saved->polygon);
     gl->PolygonMode(W95_GL_FRONT_AND_BACK, W95_GL_FILL);
+#endif
+    gl->BindSampler(0, 0);
     gl->GetIntegerv(W95_GL_SCISSOR_BOX, saved->scissor);
     saved->scissor_enabled = gl->IsEnabled(W95_GL_SCISSOR_TEST) != 0;
 
@@ -27209,11 +27284,18 @@ static void w95_gl_prepare(s_w95_gl *gl, s_w95_gl_state *saved, int viewport_y, 
         gl->GetIntegerv(blend_queries[i], &saved->blend[i]);
     }
 
+#ifdef __EMSCRIPTEN__
+    saved->blend_enabled = gl->IsEnabled(W95_GL_BLEND) != 0;
+    gl->Enable(W95_GL_BLEND);
+    glGetBooleanv(GL_COLOR_WRITEMASK, saved->colors);
+    glColorMask(1, 1, 1, 1);
+#else
     saved->blend_enabled = gl->IsEnabledi(W95_GL_BLEND, 0) != 0;
     gl->Enablei(W95_GL_BLEND, 0);
-    w95_gl_blend(gl, W95_GL_FUNC_ADD, W95_GL_FUNC_ADD, W95_GL_SRC_ALPHA, W95_GL_ONE_MINUS_SRC_ALPHA, W95_GL_ONE, W95_GL_ONE_MINUS_SRC_ALPHA);
     gl->GetBooleani_v(W95_GL_COLOR_WRITEMASK, 0, saved->colors);
     gl->ColorMaski(0, 1, 1, 1, 1);
+#endif
+    w95_gl_blend(gl, W95_GL_FUNC_ADD, W95_GL_FUNC_ADD, W95_GL_SRC_ALPHA, W95_GL_ONE_MINUS_SRC_ALPHA, W95_GL_ONE, W95_GL_ONE_MINUS_SRC_ALPHA);
 
     for(size_t i = 0; i < sizeof(w95_gl_caps) / sizeof(w95_gl_caps[0]); ++i){
         saved->cap[i] = gl->IsEnabled(w95_gl_caps[i]) != 0;
@@ -27264,6 +27346,13 @@ static void w95_gl_restore(s_w95_gl *gl, const s_w95_gl_state *saved){
 
     w95_gl_blend(gl, saved->blend[0], saved->blend[1], saved->blend[2], saved->blend[3], saved->blend[4], saved->blend[5]);
 
+#ifdef __EMSCRIPTEN__
+    if(!saved->blend_enabled){
+        gl->Disable(W95_GL_BLEND);
+    }
+
+    glColorMask(saved->colors[0], saved->colors[1], saved->colors[2], saved->colors[3]);
+#else
     if(!saved->blend_enabled){
         gl->Disablei(W95_GL_BLEND, 0);
     }
@@ -27276,6 +27365,7 @@ static void w95_gl_restore(s_w95_gl *gl, const s_w95_gl_state *saved){
         gl->PolygonMode(W95_GL_FRONT, (unsigned)saved->polygon[0]);
         gl->PolygonMode(W95_GL_BACK, (unsigned)saved->polygon[1]);
     }
+#endif
 
     for(size_t i = 0; i < sizeof(w95_gl_caps) / sizeof(w95_gl_caps[0]); ++i){
         if(saved->cap[i]){
@@ -27337,6 +27427,9 @@ static void w95_gl_render_view(s_w95_gl *gl, s_w95_draw_data draw, int width, in
 
         if(texture != last_texture){
             gl->BindTexture(W95_GL_TEXTURE_2D, texture);
+#ifdef __EMSCRIPTEN__
+            glUniform1i(gl->font_mask, texture == gl->font);
+#endif
             last_texture = texture;
         }
 
@@ -27359,6 +27452,23 @@ void w95_gl_render(s_w95_gl *gl, s_w95_draw_data draw, int framebuffer_width, in
 //<----- glfw event adapter
 
 #if defined(W95_GLFW) || defined(W95_GLFW_OPENGL)
+#ifdef __EMSCRIPTEN__
+#include <emscripten/em_js.h>
+
+/*========================================================================*/
+
+//<----- the built-in glfw port does not update GLFW_FOCUSED or implement cursor shapes.
+EM_JS(int, w95_glfw_canvas_focused, (void), {
+    return document.hasFocus() && document.activeElement === Module['canvas'];
+})
+
+/*========================================================================*/
+
+EM_JS(void, w95_glfw_canvas_cursor, (int cursor), {
+    Module['canvas'].style.cursor = ['default', 'text', 'pointer', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize'][cursor];
+})
+#endif
+
 struct s_w95_glfw{
     s_w95_glfw *next;
     GLFWwindow *window;
@@ -27693,7 +27803,11 @@ void w95_glfw_cursor(s_w95_glfw *b){
     int cursor = (int)w95_cursor(b->ctx);
 
     if(cursor >= 0 && cursor < W95_CURSOR_COUNT && cursor != b->cursor){
+#ifdef __EMSCRIPTEN__
+        w95_glfw_canvas_cursor(cursor);
+#else
         glfwSetCursor(b->window, b->cursors[cursor]);
+#endif
         b->cursor = cursor;
     }
 }
@@ -27725,7 +27839,13 @@ void w95_glfw_begin(s_w95_glfw *b, int scale){
     in->ctrl = (b->mods & GLFW_MOD_CONTROL) || glfwGetKey(b->window, GLFW_KEY_LEFT_CONTROL) || glfwGetKey(b->window, GLFW_KEY_RIGHT_CONTROL);
     in->alt = (b->mods & GLFW_MOD_ALT) || glfwGetKey(b->window, GLFW_KEY_LEFT_ALT) || glfwGetKey(b->window, GLFW_KEY_RIGHT_ALT);
 
-    if(!glfwGetWindowAttrib(b->window, GLFW_FOCUSED)){
+#ifdef __EMSCRIPTEN__
+    bool focused = w95_glfw_canvas_focused();
+#else
+    bool focused = glfwGetWindowAttrib(b->window, GLFW_FOCUSED) != 0;
+#endif
+
+    if(!focused){
         for(int i = 0; i < W95_MOUSE_COUNT; ++i){
             in->released[i] |= in->down[i];
             in->down[i] = false;
@@ -27767,7 +27887,11 @@ s_w95_glfw *w95_glfw_create(GLFWwindow *window, s_w95 *ctx){
     s_w95_glfw *b = w95_glfw_attach(window, ctx);
 
     if(b){
+#ifdef __EMSCRIPTEN__
+        b->renderer = w95_gl_create(ctx, NULL);
+#else
         b->renderer = w95_gl_create(ctx, glfwGetProcAddress);
+#endif
 
         if(!b->renderer){
             w95_glfw_detach(b);

@@ -9,6 +9,11 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <emscripten/html5.h>
+#endif
+
 enum{
     ICON_COMPUTER,
     ICON_DRIVE,
@@ -121,6 +126,27 @@ typedef struct{
     double render_ms;
     s_w95_draw_data last;
 } s_demo;
+
+typedef struct{
+    GLFWwindow *window;
+    s_w95 *ctx;
+    s_w95_glfw *backend;
+    s_demo *app;
+    bool smoke;
+    bool widgets_smoke;
+    bool gallery_smoke;
+    int requested_scale;
+    int frames;
+    int result;
+#ifdef __EMSCRIPTEN__
+    GLFWkeyfun key;
+    const char *paste;
+#else
+    bool settle;
+    double hover_deadline;
+#endif
+    double last_frame;
+} s_demo_loop;
 
 static const char *const demo_kinds[] = {"File folder", "Text document", "Bitmap image", "Application"};
 static const char *const demo_patterns[] = {"(None)", "Brick", "Crosshatch", "Dots", "Grid", "Tiles", "Weave", "Wide stripes", "Diagonal", "Fine mesh"};
@@ -998,6 +1024,8 @@ static void demo_glfw_error(int code, const char *description){
     fprintf(stderr, "GLFW error %d: %s\n", code, description);
 }
 
+#ifndef __EMSCRIPTEN__
+
 /*========================================================================*/
 
 static bool demo_input_changed(const s_w95_input *in, int mx, int my){
@@ -1020,16 +1048,286 @@ static bool demo_input_changed(const s_w95_input *in, int mx, int my){
     return false;
 }
 
+#endif
+
 /*========================================================================*/
 
-int main(int argc, char **argv){
-    bool smoke = false, gallery_open = false, gallery_smoke = false, widgets_open = false;
-    int requested_scale = 0;
-    bool sheet_open = false, dock_open = false, widgets_smoke = false;
+static bool demo_step(s_demo_loop *loop){
+    s_demo *app = loop->app;
+    s_w95 *ctx = loop->ctx;
+    s_w95_glfw *backend = loop->backend;
+    GLFWwindow *window = loop->window;
+
+#ifdef __EMSCRIPTEN__
+    double css_w, css_h;
+    int window_w, window_h;
+    glfwGetWindowSize(window, &window_w, &window_h);
+
+    if(emscripten_get_element_css_size("#canvas", &css_w, &css_h) == EMSCRIPTEN_RESULT_SUCCESS && css_w >= 1 && css_h >= 1){
+        int width = (int)lround(css_w);
+        int height = (int)lround(css_h);
+
+        if(width != window_w || height != window_h){
+            glfwSetWindowSize(window, width, height);
+        }
+    }
+#else
+    bool widget_animation = app->widgets.open && (app->widgets.page == WIDGET_ORGANIZERS || app->widgets.extended.progress_open);
+    bool continuous = loop->smoke || widget_animation || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+
+    if(continuous || loop->settle){
+        glfwPollEvents();
+    }else if(loop->hover_deadline > 0){
+        double remaining = loop->hover_deadline - glfwGetTime();
+
+        if(remaining > 0){
+            glfwWaitEventsTimeout(remaining);
+        }
+
+        if(glfwGetTime() >= loop->hover_deadline){
+            loop->hover_deadline = 0;
+        }
+    }else{
+        glfwWaitEvents();
+    }
+
+#ifdef GLFW_SCALE_TO_MONITOR
+    if(!loop->requested_scale){
+        float horizontal, vertical;
+        glfwGetWindowContentScale(window, &horizontal, &vertical);
+        app->scale = (int)fminf(8.0f, fmaxf(1.0f, fmaxf(horizontal, vertical) + 0.5f));
+    }
+#endif
+#endif
+
+    if(loop->widgets_smoke){
+        int pass = loop->frames / (2 * WIDGET_FAMILY_COUNT);
+
+        if(pass == 2){
+            puts("Rendered every widget family at both test scales.");
+            return false;
+        }
+
+        app->scale = pass + 1;
+        app->widgets.page = (loop->frames / 2) % WIDGET_FAMILY_COUNT;
+        app->widgets.hierarchy.variable = pass != 0;
+        app->widgets.extended.field = pass ? 2 : 0;
+        app->widgets.extended.sections[1].expanded = true;
+        app->widgets.extended.progress_open = app->widgets.page == WIDGET_DIALOGS && pass;
+        app->widgets.extended.started = glfwGetTime();
+    }
+
+    if(loop->gallery_smoke){
+        w95_plot_style(ctx)->antialias = (loop->frames % 2) == 0;
+
+        if(!gallery_smoke_frame(&app->gallery, window, loop->frames, &app->scale)){
+            printf("Rendered all plot gallery examples at both test scales.\n");
+            return false;
+        }
+    }
+
+    double start = glfwGetTime();
+#ifndef __EMSCRIPTEN__
+    int old_x = w95_input(ctx)->mx, old_y = w95_input(ctx)->my;
+#endif
+    w95_glfw_begin(backend, app->scale);
+    s_w95_rect desktop = w95_available(ctx);
+    demo_frame(ctx, app, desktop.w, desktop.h);
+#ifndef __EMSCRIPTEN__
+    loop->settle = !loop->frames || demo_input_changed(w95_input(ctx), old_x, old_y) || desktop.w != app->last.width || desktop.h != app->last.height;
+
+    if(loop->settle || continuous){
+        //<----- paint the interaction result on the next frame and the delayed tooltip after a stationary hover.
+        loop->hover_deadline = glfwGetTime() + 0.52;
+    }
+#endif
+
+    w95_end_frame(ctx);
+    double rendered_at = glfwGetTime();
+    w95_glfw_render(backend);
+    double end = glfwGetTime();
+    app->gui_ms = (rendered_at - start) * 1000.0;
+    app->render_ms = (end - rendered_at) * 1000.0;
+    app->last = w95_draw_data(ctx);
+
+    if(loop->frames > 0 && start > loop->last_frame){
+        double sample = 1.0 / (start - loop->last_frame);
+        app->fps = loop->frames == 1 ? sample : 0.9 * app->fps + 0.1 * sample;
+    }
+
+    loop->last_frame = start;
+
+    if(loop->gallery_smoke && !gallery_smoke_rendered(&app->gallery)){
+        fprintf(stderr, "Empty plot in %s / %s at scale %d.\n", gallery_titles[app->gallery.page],
+                gallery_examples[app->gallery.page].names[app->gallery.example[app->gallery.page]], app->scale);
+        loop->result = EXIT_FAILURE;
+        return false;
+    }
+
+    if(w95_error(ctx) || (loop->smoke && (glGetError() != GL_NO_ERROR || !app->last.command_count))){
+        fprintf(stderr, "Frame failed: %s\n", w95_error(ctx) ? w95_error(ctx) : "OpenGL smoke check");
+        loop->result = EXIT_FAILURE;
+        return false;
+    }
+
+    glfwSwapBuffers(window);
+    ++loop->frames;
+
+    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && loop->frames == 3){
+        printf("Rendered %zu batches, %zu vertices, %zu indices.\n", app->last.command_count, app->last.vertex_count, app->last.index_count);
+        return false;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void demo_cleanup(s_demo_loop *loop){
+    s_demo *app = loop->app;
+    s_w95_glfw *backend = loop->backend;
+
+    if(app && backend){
+        w95_glfw_delete_texture(backend, app->patterns);
+        w95_glfw_delete_texture(backend, app->icons);
+    }
+
+    if(app){
+        demo_widget_hierarchy_destroy(&app->widgets.hierarchy);
+        demo_widget_code_destroy(&app->widgets.code);
+        w95_sheet_destroy(app->widgets.sheet.orders);
+        free(app->gallery.large);
+    }
+
+    free(app);
+    w95_glfw_destroy(backend);
+    w95_destroy(loop->ctx);
+    glfwDestroyWindow(loop->window);
+    glfwTerminate();
+}
+
+#ifdef __EMSCRIPTEN__
+
+/*========================================================================*/
+
+EM_JS(void, demo_web_state, (const char *state), {
+    if(Module['onDemoState']){
+        Module['onDemoState'](UTF8ToString(state));
+    }
+})
+
+/*========================================================================*/
+
+//<----- defer keyboard clipboard shortcuts to the browser's copy, cut and paste events.
+static void demo_web_key(GLFWwindow *window, int key, int scancode, int action, int mods){
+    s_demo_loop *loop = glfwGetWindowUserPointer(window);
+
+    if((mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER)) && (key == GLFW_KEY_C || key == GLFW_KEY_X || key == GLFW_KEY_V)){
+        return;
+    }
+
+    loop->key(window, key, scancode, action, mods);
+}
+
+/*========================================================================*/
+
+static const char *demo_web_paste(void *user){
+    return ((s_demo_loop *)user)->paste;
+}
+
+/*========================================================================*/
+
+EM_JS(void, demo_web_copy, (void *user, const char *text), {
+    if(Module['w95Clipboard']){
+        Module['w95Clipboard'].setData('text/plain', UTF8ToString(text));
+    }
+})
+
+/*========================================================================*/
+
+//<----- finish the frame while the browser grants access to the clipboard event's data.
+EMSCRIPTEN_KEEPALIVE void demo_web_clipboard(s_demo_loop *loop, int key, const char *paste){
+    if(!loop->frames || glfwWindowShouldClose(loop->window)){
+        return;
+    }
+
+    loop->paste = paste;
+    loop->key(loop->window, key, 0, GLFW_PRESS, GLFW_MOD_CONTROL);
+    loop->key(loop->window, key, 0, GLFW_RELEASE, GLFW_MOD_CONTROL);
+
+    if(!demo_step(loop)){
+        glfwSetWindowShouldClose(loop->window, GLFW_TRUE);
+    }
+
+    loop->paste = NULL;
+}
+
+EM_JS_DEPS(demo_clipboard, "$stringToNewUTF8")
+
+/*========================================================================*/
+
+EM_JS(void, demo_web_clip_events, (s_demo_loop *loop), {
+    if(!loop){
+        Module['w95ClipListeners'].abort();
+        delete Module['w95ClipListeners'];
+        return;
+    }
+
+    const canvas = Module['canvas'];
+    const listeners = new AbortController();
+    Module['w95ClipListeners'] = listeners;
+    const keys = {copy: 67, cut: 88, paste: 86};
+    for(const type of Object.keys(keys)){
+        document.addEventListener(type, event => {
+            if(document.activeElement !== canvas || !event.clipboardData){
+                return;
+            }
+
+            const text = type === 'paste' ? stringToNewUTF8(event.clipboardData.getData('text/plain')) : 0;
+            Module['w95Clipboard'] = event.clipboardData;
+            try {
+                _demo_web_clipboard(loop, keys[type], text);
+                if(type === 'paste' || event.clipboardData.types.includes('text/plain')){
+                    event.preventDefault();
+                }
+            } finally {
+                delete Module['w95Clipboard'];
+                _free(text);
+            }
+        }, {signal: listeners.signal});
+    }
+})
+
+/*========================================================================*/
+
+static void demo_web_frame(void *user){
+    s_demo_loop *loop = user;
+
+    if(!glfwWindowShouldClose(loop->window) && demo_step(loop)){
+        if(loop->frames == 1){
+            demo_web_state("ready");
+        }
+
+        return;
+    }
+
+    emscripten_cancel_main_loop();
+    demo_web_clip_events(NULL);
+    glfwSetKeyCallback(loop->window, loop->key);
+    demo_cleanup(loop);
+    demo_web_state(loop->result == EXIT_SUCCESS ? "exit" : "error");
+}
+#endif
+
+/*========================================================================*/
+
+static int demo_run(int argc, char **argv){
+    static s_demo_loop loop;
+    bool gallery_open = false, widgets_open = false, sheet_open = false, dock_open = false;
 
     for(int i = 1; i < argc; ++i){
         if(!strcmp(argv[i], "--smoke")){
-            smoke = true;
+            loop.smoke = true;
         }else if(!strcmp(argv[i], "--gallery")){
             gallery_open = true;
         }else if(!strcmp(argv[i], "--sheet")){
@@ -1039,11 +1337,11 @@ int main(int argc, char **argv){
         }else if(!strcmp(argv[i], "--workspace")){
             dock_open = widgets_open = true;
         }else if(!strcmp(argv[i], "--widgets-smoke")){
-            widgets_smoke = widgets_open = smoke = true;
+            loop.widgets_smoke = widgets_open = loop.smoke = true;
         }else if(!strcmp(argv[i], "--gallery-smoke")){
-            smoke = gallery_open = gallery_smoke = true;
+            loop.smoke = gallery_open = loop.gallery_smoke = true;
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
-            requested_scale = argv[++i][0] - '0';
+            loop.requested_scale = argv[++i][0] - '0';
         }else{
             fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke] [--gallery] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
@@ -1056,12 +1354,18 @@ int main(int argc, char **argv){
         return EXIT_FAILURE;
     }
 
+#ifdef __EMSCRIPTEN__
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+#else
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, smoke ? GLFW_FALSE : GLFW_TRUE);
+    glfwWindowHint(GLFW_VISIBLE, loop.smoke ? GLFW_FALSE : GLFW_TRUE);
 #ifdef GLFW_SCALE_TO_MONITOR
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
+#endif
 #endif
     GLFWwindow *window = glfwCreateWindow(960, 652, "Desktop Explorer", NULL, NULL);
 
@@ -1071,15 +1375,21 @@ int main(int argc, char **argv){
     }
 
     glfwMakeContextCurrent(window);
-    glfwSwapInterval(smoke ? 0 : 1);
+#ifndef __EMSCRIPTEN__
+    glfwSwapInterval(loop.smoke ? 0 : 1);
+#endif
     s_w95 *ctx = w95_create(NULL);
     s_w95_glfw *backend = ctx ? w95_glfw_create(window, ctx) : NULL;
     s_demo *app = calloc(1, sizeof(*app));
-    int result = EXIT_FAILURE;
+    loop.window = window;
+    loop.ctx = ctx;
+    loop.backend = backend;
+    loop.app = app;
 
     if(!app || !backend){
-        fprintf(stderr, "Unable to initialize GUI or OpenGL backend.\n");
-        goto cleanup;
+        fprintf(stderr, "Unable to initialize GUI or OpenGL backend: %s\n", ctx && w95_error(ctx) ? w95_error(ctx) : "allocation failed");
+        demo_cleanup(&loop);
+        return EXIT_FAILURE;
     }
 
     app->window = window;
@@ -1088,14 +1398,15 @@ int main(int argc, char **argv){
 
     if(!app->icons || !app->patterns){
         fprintf(stderr, "Unable to upload demo textures.\n");
-        goto cleanup;
+        demo_cleanup(&loop);
+        return EXIT_FAILURE;
     }
 
     w95_style(ctx)->window_overflow = true;
     app->computer = app->drive = app->display = true;
     app->applied = (s_demo_settings){.color = DEMO_MARINE_BLUE, .custom_color = w95_style(ctx)->desktop, .preview = true, .extra_tab = true, .archive = 2, .spacing = 3, .intensity = 0.45f, .zoom = 1.0f,
                                      .window_shadows = w95_style(ctx)->window_shadows};
-    app->scale = requested_scale ? requested_scale : 1;
+    app->scale = loop.requested_scale ? loop.requested_scale : 1;
     app->icon = -1;
     app->columns[0] = (s_w95_column){"Name", W95_COL_WEIGHT, 2, 0};
     app->columns[1] = (s_w95_column){"Type", W95_COL_FIXED, 113, 0};
@@ -1119,131 +1430,35 @@ int main(int argc, char **argv){
         app->widgets.page = WIDGET_SHEET;
     }
 
-    int frames = 0;
-    double last_frame = glfwGetTime(), hover_deadline = 0;
-    bool settle = true;
-    result = EXIT_SUCCESS;
+    loop.last_frame = glfwGetTime();
+    loop.result = EXIT_SUCCESS;
+#ifdef __EMSCRIPTEN__
+    glfwSetWindowUserPointer(window, &loop);
+    loop.key = glfwSetKeyCallback(window, demo_web_key);
+    w95_set_platform(ctx, (s_w95_platform){&loop, demo_web_paste, demo_web_copy});
+    demo_web_clip_events(&loop);
+    emscripten_set_main_loop_arg(demo_web_frame, &loop, 0, false);
+#else
+    loop.settle = true;
 
-    while(!glfwWindowShouldClose(window)){
-        bool widget_animation = app->widgets.open && (app->widgets.page == WIDGET_ORGANIZERS || app->widgets.extended.progress_open);
-        bool continuous = smoke || widget_animation || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    while(!glfwWindowShouldClose(window) && demo_step(&loop)){
+    }
 
-        if(continuous || settle){
-            glfwPollEvents();
-        }else if(hover_deadline > 0){
-            double remaining = hover_deadline - glfwGetTime();
-
-            if(remaining > 0){
-                glfwWaitEventsTimeout(remaining);
-            }
-
-            if(glfwGetTime() >= hover_deadline){
-                hover_deadline = 0;
-            }
-        }else{
-            glfwWaitEvents();
-        }
-
-#ifdef GLFW_SCALE_TO_MONITOR
-        if(!requested_scale){
-            float horizontal, vertical;
-            glfwGetWindowContentScale(window, &horizontal, &vertical);
-            app->scale = (int)fminf(8.0f, fmaxf(1.0f, fmaxf(horizontal, vertical) + 0.5f));
-        }
+    demo_cleanup(&loop);
 #endif
-        if(widgets_smoke){
-            int pass = frames / (2 * WIDGET_FAMILY_COUNT);
 
-            if(pass == 2){
-                puts("Rendered every widget family at both test scales.");
-                break;
-            }
+    return loop.result;
+}
 
-            app->scale = pass + 1;
-            app->widgets.page = (frames / 2) % WIDGET_FAMILY_COUNT;
-            app->widgets.hierarchy.variable = pass != 0;
-            app->widgets.extended.field = pass ? 2 : 0;
-            app->widgets.extended.sections[1].expanded = true;
-            app->widgets.extended.progress_open = app->widgets.page == WIDGET_DIALOGS && pass;
-            app->widgets.extended.started = glfwGetTime();
-        }
+/*========================================================================*/
 
-        if(gallery_smoke){
-            w95_plot_style(ctx)->antialias = (frames % 2) == 0;
-
-            if(!gallery_smoke_frame(&app->gallery, window, frames, &app->scale)){
-                printf("Rendered all plot gallery examples at both test scales.\n");
-                break;
-            }
-        }
-
-        double start = glfwGetTime();
-        int old_x = w95_input(ctx)->mx, old_y = w95_input(ctx)->my;
-        w95_glfw_begin(backend, app->scale);
-        s_w95_rect desktop = w95_available(ctx);
-        demo_frame(ctx, app, desktop.w, desktop.h);
-        settle = !frames || demo_input_changed(w95_input(ctx), old_x, old_y) || desktop.w != app->last.width || desktop.h != app->last.height;
-
-        if(settle || continuous){
-            //<----- paint the interaction result on the next frame and the delayed tooltip after a stationary hover.
-            hover_deadline = glfwGetTime() + 0.52;
-        }
-
-        w95_end_frame(ctx);
-        double rendered_at = glfwGetTime();
-        w95_glfw_render(backend);
-        double end = glfwGetTime();
-        app->gui_ms = (rendered_at - start) * 1000.0;
-        app->render_ms = (end - rendered_at) * 1000.0;
-        app->last = w95_draw_data(ctx);
-
-        if(frames > 0 && start > last_frame){
-            double sample = 1.0 / (start - last_frame);
-            app->fps = frames == 1 ? sample : 0.9 * app->fps + 0.1 * sample;
-        }
-
-        last_frame = start;
-
-        if(gallery_smoke && !gallery_smoke_rendered(&app->gallery)){
-            fprintf(stderr, "Empty plot in %s / %s at scale %d.\n", gallery_titles[app->gallery.page],
-                    gallery_examples[app->gallery.page].names[app->gallery.example[app->gallery.page]], app->scale);
-            result = EXIT_FAILURE;
-            break;
-        }
-
-        if(w95_error(ctx) || (smoke && (glGetError() != GL_NO_ERROR || !app->last.command_count))){
-            fprintf(stderr, "Frame failed: %s\n", w95_error(ctx) ? w95_error(ctx) : "OpenGL smoke check");
-            result = EXIT_FAILURE;
-            break;
-        }
-
-        glfwSwapBuffers(window);
-        ++frames;
-
-        if(smoke && !widgets_smoke && !gallery_smoke && frames == 3){
-            printf("Rendered %zu batches, %zu vertices, %zu indices.\n", app->last.command_count, app->last.vertex_count, app->last.index_count);
-            break;
-        }
+int main(int argc, char **argv){
+    int result = demo_run(argc, argv);
+#ifdef __EMSCRIPTEN__
+    if(result != EXIT_SUCCESS){
+        demo_web_state("error");
     }
-
-cleanup:
-    if(app && backend){
-        w95_glfw_delete_texture(backend, app->patterns);
-        w95_glfw_delete_texture(backend, app->icons);
-    }
-
-    if(app){
-        demo_widget_hierarchy_destroy(&app->widgets.hierarchy);
-        demo_widget_code_destroy(&app->widgets.code);
-        w95_sheet_destroy(app->widgets.sheet.orders);
-        free(app->gallery.large);
-    }
-
-    free(app);
-    w95_glfw_destroy(backend);
-    w95_destroy(ctx);
-    glfwDestroyWindow(window);
-    glfwTerminate();
+#endif
 
     return result;
 }

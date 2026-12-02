@@ -1,10 +1,10 @@
 # w95
 
-A single-header, immediate-mode GUI library written in C99. Each frame, the application submits windows and widgets to an explicit context. The core handles layout, input, focus, and window ordering, then emits clipped, textured triangles. The bundled GLFW and desktop OpenGL adapters can be enabled independently.
+A single-header, immediate-mode GUI library written in C99. Each frame, the application submits windows and widgets to an explicit context. The core handles layout, input, focus, and window ordering, then emits clipped, textured triangles. The bundled GLFW input adapter and OpenGL renderer can be enabled independently. The renderer supports desktop OpenGL 3.3 and WebGL 2 through Emscripten.
 
 > Classic desktop controls, interactive spreadsheets, scientific plotting, and 3D scenes in one C99 header.
 
-[Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
 
@@ -49,6 +49,19 @@ make run
 ```
 
 Run `build/demo --scale 2` for two physical pixels per logical pixel. The initial window is 960 × 652. The demo starts with a Marine Blue desktop and window shadows off. Its MDI workspace follows the client area as the application is resized. You can drag or resize a restored child across any workspace edge. Select its button on the task strip above the status bar to restore it or bring an off-screen title bar back into reach.
+
+## Run the demo in a browser
+
+The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
+
+To build locally, activate the Emscripten SDK (the Pages build uses 4.0.22), then run the following commands. [Emscripten installation guide](https://emscripten.org/docs/getting_started/downloads.html)
+
+```sh
+make web
+python3 -m http.server 8000 --bind 127.0.0.1 --directory build/web
+```
+
+Open [localhost:8000](http://localhost:8000/) to try the build. The Pages workflow builds on pushes to `main`, runs an interactive Chrome smoke test, and publishes the contents of `build/web`. To deploy a fork, select **Settings → Pages → Build and deployment → Source → GitHub Actions**, then run **Publish WebAssembly demo** from the Actions tab. [Pages workflow](.github/workflows/pages.yml)
 
 ## Explore the demo
 
