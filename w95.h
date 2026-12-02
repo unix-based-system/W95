@@ -21,6 +21,15 @@ typedef struct{
 } s_w95_rect;
 
 #define W95_RGBA(r, g, b, a) (((uint32_t)(r) << 24) | ((uint32_t)(g) << 16) | ((uint32_t)(b) << 8) | (uint32_t)(a))
+
+#define W95_COLOR_GREEN 0x21ce48ffu
+#define W95_COLOR_BLUE 0x307bffffu
+#define W95_COLOR_RED 0xe43935ffu
+#define W95_COLOR_ORANGE 0xff8c20ffu
+#define W95_COLOR_YELLOW 0xffda28ffu
+#define W95_COLOR_INDIGO 0x5538b5ffu
+#define W95_COLOR_VIOLET 0xb852ebffu
+
 #define W95_WHITE_TEXTURE ((s_w95_texture)0)
 #define W95_FONT_TEXTURE ((s_w95_texture)1)
 #define W95_FONT_WIDTH 256
@@ -5653,10 +5662,10 @@ void w95_status_light(s_w95 *ctx, const char *label, e_w95_light color, bool lit
 
     if(lit){
         static const s_w95_color colors[] = {
-            [W95_LIGHT_RED] = 0xe43935ffu,    [W95_LIGHT_ORANGE] = 0xff8c20ffu,
-            [W95_LIGHT_YELLOW] = 0xffda28ffu, [W95_LIGHT_GREEN] = 0x21ce48ffu,
-            [W95_LIGHT_BLUE] = 0x307bffffu,   [W95_LIGHT_INDIGO] = 0x5538b5ffu,
-            [W95_LIGHT_VIOLET] = 0xb852ebffu
+            [W95_LIGHT_RED] = W95_COLOR_RED,    [W95_LIGHT_ORANGE] = W95_COLOR_ORANGE,
+            [W95_LIGHT_YELLOW] = W95_COLOR_YELLOW, [W95_LIGHT_GREEN] = W95_COLOR_GREEN,
+            [W95_LIGHT_BLUE] = W95_COLOR_BLUE,   [W95_LIGHT_INDIGO] = W95_COLOR_INDIGO,
+            [W95_LIGHT_VIOLET] = W95_COLOR_VIOLET
         };
         lens = colors[(unsigned)color < sizeof(colors) / sizeof(colors[0]) ? (unsigned)color : W95_LIGHT_GREEN];
     }
@@ -5873,9 +5882,9 @@ void w95_level_meter(s_w95 *ctx, float level, float warning, float critical, con
     int filled = (int)(span * fmin(1.0, fmax(0.0, level)) + 0.5);
     int warn = w95_min(filled, (int)(span * fmin(1.0, fmax(0.0, warning)) + 0.5));
     int danger = w95_clamp((int)(span * fmin(1.0, fmax(0.0, critical)) + 0.5), warn, filled);
-    w95_meter_band(ctx, area, vertical, 0, warn, ctx->disabled ? ctx->style.shadow : 0x21ce48ffu);
-    w95_meter_band(ctx, area, vertical, warn, danger, ctx->disabled ? ctx->style.shadow : 0xffda28ffu);
-    w95_meter_band(ctx, area, vertical, danger, filled, ctx->disabled ? ctx->style.shadow : 0xe43935ffu);
+    w95_meter_band(ctx, area, vertical, 0, warn, ctx->disabled ? ctx->style.shadow : W95_COLOR_GREEN);
+    w95_meter_band(ctx, area, vertical, warn, danger, ctx->disabled ? ctx->style.shadow : W95_COLOR_YELLOW);
+    w95_meter_band(ctx, area, vertical, danger, filled, ctx->disabled ? ctx->style.shadow : W95_COLOR_RED);
 
     if(peak && isfinite(*peak)){
         int marker = (int)((span - 1) * fmin(1.0, fmax(0.0, *peak)) + 0.5);
@@ -9024,6 +9033,25 @@ static int w95_table_col_width(s_w95 *ctx, const s_w95_column *col, int64_t *wei
 
 /*========================================================================*/
 
+static void w95_table_grid(s_w95 *ctx, s_w95_rect r, unsigned flags, s_w95_color border){
+    if(flags & W95_TABLE_HLINES){
+        w95_fill(ctx, (s_w95_rect){r.x, r.y + r.h - 1, r.w, 1}, border);
+    }
+
+    if(flags & W95_TABLE_VLINES){
+        w95_fill(ctx, (s_w95_rect){w95_coord((int64_t)r.x + r.w - 1), r.y, 1, r.h}, border);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_table_header_face(s_w95 *ctx, s_w95_rect r, bool recessed){
+    w95_fill(ctx, r, ctx->style.face);
+    w95_bevel(ctx, r, recessed);
+}
+
+/*========================================================================*/
+
 static void w95_table_row_headers(s_w95 *ctx, s_w95_rect body, int width, int height, int first, int end, s_w95_table_state *state){
     s_w95_rect col = {body.x, body.y, width, body.h};
 
@@ -9034,8 +9062,7 @@ static void w95_table_row_headers(s_w95 *ctx, s_w95_rect body, int width, int he
     for(int i = first; i < end; ++i){
         s_w95_rect r = {col.x, col.y + (i - first) * height, width, height};
         bool selected = state && state->selected_row == i;
-        w95_fill(ctx, r, ctx->style.face);
-        w95_bevel(ctx, r, selected);
+        w95_table_header_face(ctx, r, selected);
         char text[24];
         snprintf(text, sizeof(text), "%d", i + 1);
         w95_widget_run(ctx, r, text, strlen(text), W95_CENTER, ctx->style.text, ctx->disabled);
@@ -9048,8 +9075,7 @@ static void w95_table_row_headers(s_w95 *ctx, s_w95_rect body, int width, int he
 
 static bool w95_table_heading(s_w95 *ctx, s_w95_rect r, s_w95_column *col, int index, unsigned flags, s_w95_table_view *view, s_w95_table_state *state){
     bool sort = false;
-    w95_fill(ctx, r, ctx->style.face);
-    w95_bevel(ctx, r, false);
+    w95_table_header_face(ctx, r, false);
 
     if(flags & W95_TABLE_RESIZE){
         s_w95_rect edge = {w95_coord((int64_t)r.x + r.w - 4), r.y, 4, r.h};
@@ -9109,13 +9135,7 @@ static void w95_table_cells(s_w95 *ctx, s_w95_rect r, int column, int first, int
         s_w95_color bg = selected ? ctx->style.selection : (flags & W95_TABLE_STRIPED) && (i & 1) ? ctx->style.alternate : ctx->style.field;
         w95_fill(ctx, r, bg);
 
-        if(flags & W95_TABLE_HLINES){
-            w95_fill(ctx, (s_w95_rect){r.x, r.y + r.h - 1, r.w, 1}, ctx->style.face);
-        }
-
-        if(flags & W95_TABLE_VLINES){
-            w95_fill(ctx, (s_w95_rect){w95_coord((int64_t)r.x + r.w - 1), r.y, 1, r.h}, ctx->style.face);
-        }
+        w95_table_grid(ctx, r, flags, ctx->style.face);
 
         char key[24];
         snprintf(key, sizeof(key), "row %d", i);
@@ -9274,8 +9294,7 @@ bool w95_table(s_w95 *ctx, const char *label, s_w95_column *columns, int column_
     if(row_head){
         if(show_head){
             s_w95_rect corner = {area.x, area.y, row_head, head_h};
-            w95_fill(ctx, corner, ctx->style.face);
-            w95_bevel(ctx, corner, false);
+            w95_table_header_face(ctx, corner, false);
         }
 
         w95_table_row_headers(ctx, data, row_head, row_height, first, last, state);
