@@ -1,6 +1,6 @@
 # W95 API reference
 
-The public declarations appear at the beginning of the header. Functions below take an explicit `s_w95 *ctx` unless they create a context, consume a backend object or operate on geometry alone. Coordinates are integer logical pixels with the origin at the desktop’s upper left. A rectangle includes its left and top edges and ends just before `x + w` and `y + h`. [Public declarations](w95.h)
+The public declarations appear at the beginning of the header. GUI functions take an explicit `s_w95 *ctx`. Spreadsheet model functions operate directly on an `s_w95_sheet`. Coordinates are integer logical pixels with the origin at the desktop’s upper left. A rectangle includes its left and top edges and ends just before `x + w` and `y + h`. [Public declarations](w95.h)
 
 ## Context and frame lifetime
 
@@ -123,7 +123,11 @@ The provider callback takes a directory ID and fills an `s_w95_file_listing` wit
 
 Users can browse icons or details, enter folders, go up, or type a filename. Open accepts an existing file. Save accepts a new name and asks for confirmation before returning an existing file. Name matching is case-sensitive and names are single components. The host performs the actual read or write. The Widget Gallery's **Open and save files** page demonstrates the full flow with in-memory documents.
 
+The supplementary palette provides packed RGBA constants usable wherever an `s_w95_color` is accepted: `W95_COLOR_GREEN`, `W95_COLOR_BLUE`, `W95_COLOR_RED`, `W95_COLOR_ORANGE`, `W95_COLOR_YELLOW`, `W95_COLOR_INDIGO` and `W95_COLOR_VIOLET`. The built-in status lights and level meter use these colors. The system colors in `s_w95_style` can still be themed independently.
+
 ### Tables
+
+Use `w95_sheet_view` for editable worksheets with typed values, ranges and clipboard operations. For an application-owned list, `w95_table` accepts a callback that supplies each visible cell. [Spreadsheet API and examples for both views](docs/spreadsheet.md)
 
 `w95_table(ctx, label, columns, column_count, row_count, row_height, height, flags, state, cell, user)` calls `cell(ctx, row, column, user)` for visible data cells using zero-based indices. Each cell has a clipped layout and its own ID scope, so a callback can submit ordinary labels, images, editors or buttons. Render from the application’s current row order. The table iterates the visible row range directly.
 
@@ -390,9 +394,9 @@ The implementation translation unit enables its adapters with `W95_GLFW`, `W95_O
 
 ### Writing a platform adapter
 
-1. Create the host window and accumulate host events into an `s_w95_input`. Map mouse buttons and keys to the library enums. Preserve held state in `down` and `key_down`. Accumulate press/release edges in `pressed` and `released`, and key presses or repeats in `key`. A press and release can both arrive in one frame.
+1. Create the host window and accumulate host events into an `s_w95_input`. Map mouse buttons and keys to the library enums, including `W95_KEY_F2` for spreadsheet editing. Preserve held state in `down` and `key_down`. Accumulate press/release edges in `pressed` and `released`, and key presses or repeats in `key`. A press and release can both arrive in one frame.
 2. Translate character input to complete UTF-8 sequences in `text`, leaving room for the terminator. Supply current modifiers, wheel steps and monotonic time in seconds. Convert pointer coordinates to the same logical space as the frame. For integer scaling, divide the pointer position in framebuffer pixels by the scale.
-3. Pass the snapshot to `w95_begin_frame`, then clear the host’s transient event fields. Install clipboard callbacks with `w95_set_platform`. After submission, apply `w95_cursor` and query the two capture flags. Deliver focus loss to the next frame by clearing held keys and releasing held buttons.
+3. Pass the snapshot to `w95_begin_frame`, then clear the host’s transient event fields. Install clipboard callbacks with `w95_set_platform`. Preserve tabs, quotes and line breaks in clipboard text so spreadsheet ranges can round-trip. After submission, apply `w95_cursor` and query the two capture flags. Deliver focus loss to the next frame by clearing held keys and releasing held buttons.
 
 ### Writing a renderer
 

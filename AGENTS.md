@@ -122,3 +122,8 @@ typedef struct{
 bool w95_tabs_begin(s_w95 *ctx, const char *label, const s_w95_tab *tabs, int count, int *selected, int height);
 void w95_tabs_end(s_w95 *ctx);
 ```
+
+## Table widgets
+
+- Keep the callback table usable with externally managed data and without a spreadsheet allocation. Share table painting primitives and existing input, text editor, clipboard and scrolling infrastructure when changing either view.
+- Keep the spreadsheet model and UI in `w95.h`. Check permissions and validation on every user editing path. Programmatic setters operate independently of view permissions. Test model mutations and frame-by-frame interaction through the public header.

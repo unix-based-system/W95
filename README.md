@@ -39,7 +39,19 @@ build/demo --widgets
 build/demo --widgets --scale 2
 ```
 
-The gallery contains **16 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
+The gallery contains **17 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
+
+### Spreadsheet
+
+Open **Widget Gallery → Spreadsheet**, or launch the supply-order sheet directly:
+
+```sh
+build/demo --sheet
+```
+
+Edit quantities and prices with F2 or by typing. Drag across cells or headers to select a range, then use the clipboard or right-click menu. The sheet has a million logical rows, a frozen title row and item column, currency and percentage columns, and yellow reorder warnings for quantities below ten. Ctrl+End jumps to the final populated row. The stock column and title row are read-only, and the archive-box row is disabled.
+
+[Spreadsheet API, shortcuts and examples](docs/spreadsheet.md) · [Demo source](demo_widget_sheet.h)
 
 ### Widget screenshots
 
@@ -52,7 +64,7 @@ Captured from the current renderer with the embedded antialiased font and gradie
 | ![Expandable tree and split panes](docs/widgets/widget-08.png) | ![Property inspector and time fields](docs/widgets/widget-13.png) |
 
 <details>
-<summary>Browse all 24 widget screenshots</summary>
+<summary>Browse all 25 widget screenshots</summary>
 
 #### Display
 
@@ -150,6 +162,10 @@ Captured from the current renderer with the embedded antialiased font and gradie
 
 ![Multiple-selection list in the Widget Gallery window](docs/widgets/widget-23.png)
 
+#### Spreadsheet
+
+![Supply orders with currency, discount, received checkboxes and stock indicators](docs/widgets/spreadsheet.png)
+
 </details>
 
 ### Text, buttons, and choices
@@ -195,6 +211,7 @@ Captured from the current renderer with the embedded antialiased font and gradie
 | Tree | Expandable hierarchies with disclosure boxes and Left/Right navigation. |
 | Icon view | Large-icon browsing with selection, optional multiple selection, double-click, and Enter activation. |
 | Table | Visible-row callbacks, fixed/automatic/weighted columns, sortable and resizable headings, row or cell selection, grid lines, and striped rows. |
+| Spreadsheet | Typed cells, range selection, clipboard editing, frozen panes, permissions, formatting and custom cell rendering. |
 | Editable table cells | Place ordinary editors, buttons, labels, or images inside a cell's scoped layout. |
 | Property inspector | Categorized properties, expandable sections, custom value editors, modified-value reset actions, and a resizable name column. |
 | Log viewer | Severity filters, text search, follow mode, source-index selection, and copying the selected message. |
