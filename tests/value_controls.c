@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <limits.h>
 #include <math.h>
@@ -22,11 +23,11 @@ static void value_frame(s_w95 *ctx, s_value_test *sample, s_w95_input input){
     input.time = sample->time;
     w95_begin_frame(ctx, 360, 280, &input);
     w95_set_disabled(ctx, sample->disabled);
-    w95_next_rect(ctx, (s_w95_rect){8, 8, 132, 24});
+    test_layout_fixture(ctx, (s_w95_rect){8, 8, 132, 24});
     sample->integer_changes += w95_stepper_int(ctx, "count", &sample->number, INT_MIN, INT_MAX, 3);
-    w95_next_rect(ctx, (s_w95_rect){8, 40, 132, 24});
+    test_layout_fixture(ctx, (s_w95_rect){8, 40, 132, 24});
     sample->real_changes += w95_stepper_float(ctx, "scale", &sample->real, -1.0f, 1.0f, 0.25f);
-    w95_next_rect(ctx, (s_w95_rect){8, 72, 132, 24});
+    test_layout_fixture(ctx, (s_w95_rect){8, 72, 132, 24});
     sample->color_changes += w95_color_picker(ctx, "ink", &sample->color, sample->alpha);
     w95_set_disabled(ctx, false);
     w95_end_frame(ctx);

@@ -13,8 +13,7 @@ static void number_cell(s_w95 *ctx, int row, int column, void *user){
 
 void show_numbers(s_w95 *ctx){
     static s_w95_column columns[] = {{"Record", W95_COL_WEIGHT, 1, 0}};
-    w95_table(ctx, "numbers", columns, 1, 1000000, 20, 240,
-              W95_TABLE_HEADER | W95_TABLE_FIXED_HEADER, NULL, number_cell, NULL);
+    w95_table(ctx, "numbers", columns, 1, 1000000, 20, W95_TABLE_HEADER | W95_TABLE_FIXED_HEADER, NULL, number_cell, NULL);
 }
 ```
 
@@ -49,7 +48,7 @@ bool order_form_init(s_order_form *form){
 
 void order_form_frame(s_w95 *ctx, s_order_form *form){
     s_w95_sheet_config config = {.type_to_edit = true, .frozen_columns = 1, .flags = W95_SHEET_CONTEXT_MENU};
-    w95_sheet_view(ctx, "order lines", form->sheet, 240, &form->view, &config);
+    w95_sheet_view(ctx, "order lines", form->sheet, &form->view, &config);
 }
 ```
 
@@ -93,7 +92,7 @@ Call `w95_sheet_set_style(sheet, range, &style)` to assign a complete `s_w95_she
 
 ## View, selection and editing
 
-Pass a distinct, zero-initialized `s_w95_sheet_view` for each persistent widget and a stable label. `w95_sheet_view(ctx, label, sheet, height, &view, config)` consumes one layout slot. A NULL config uses the defaults. The default view draws both headers, gridlines and resize grips. Row numbers begin at 1. Column letters continue from Z to AA.
+Pass a distinct, zero-initialized `s_w95_sheet_view` for each persistent widget and a stable label. `w95_sheet_view(ctx, label, sheet, &view, config)` consumes one layout slot. A NULL config uses the defaults. The default view draws both headers, gridlines and resize grips. Row numbers begin at 1. Column letters continue from Z to AA.
 
 | Configuration in `s_w95_sheet_config` | Behaviour |
 | --- | --- |

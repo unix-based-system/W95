@@ -1,6 +1,6 @@
 # Docking and splitters
 
-The layout functions use logical pixels and desktop coordinates, the same coordinate system as `w95_begin_container`. A splitter produces rectangles for arbitrary children. A dockspace puts selected panel callbacks inside those containers. Detached panels run the same callback inside the existing MDI window manager.
+The layout functions use logical pixels and desktop coordinates, the coordinate system returned by `w95_client_rect`. A splitter returns a handle for each pane. A dockspace puts selected panel callbacks inside those containers. Detached panels run the same callback inside the existing MDI window manager.
 
 ## Multi-pane splitters
 
@@ -16,17 +16,16 @@ s_w95_split_position positions[3] = {0};
 Keep `positions` in application state between frames. Submit the split before its children.
 
 ```c
-s_w95_rect area = w95_place(ctx, 0, 180);
-s_w95_rect bounds[3];
-w95_splitter_regions(ctx, "inspector", area, true, 5, false, panes, positions, 3, bounds);
+s_w95_split_region regions[3];
+w95_splitter_regions(ctx, "inspector", true, 5, false, panes, positions, 3, regions);
 
-if(w95_begin_container(ctx, "properties", bounds[0], 4)){
+if(w95_split_region_begin(ctx, "properties", regions[0], 4)){
     w95_label(ctx, "Properties");
     w95_end_container(ctx);
 }
 ```
 
-Pass one child rectangle as the input rectangle of another splitter to nest them. The same calls work inside a tab, dock callback, scroll panel, ordinary container or MDI client.
+To nest splitters, open a returned pane with `w95_split_region_begin` and submit the second splitter inside it. The same calls work inside a tab, dock callback, scroll panel, ordinary container or MDI client.
 
 ### Pane descriptors and saved positions
 
@@ -45,12 +44,12 @@ The allocation first reserves the separator space and pane minima. It applies pi
 | Function | Parameters and result |
 | --- | --- |
 | `w95_split_measure(rect, vertical, thickness, panes, positions, count, bounds)` | Computes geometry without input or drawing. True `vertical` gives side-by-side panes, false gives stacked panes. `thickness` is a positive separator size. Supply at least one descriptor and one output rectangle per pane. A null positions array uses all defaults. Returns true on success. Invalid sizes, limits or positions return false. |
-| `w95_splitter_regions(ctx, label, rect, vertical, thickness, deferred, panes, positions, count, bounds)` | Computes the same bounds and submits the separators. Pass a unique scoped label and writable positions. Returns true when the user changes positions or restores defaults. False also covers invalid input. `deferred` draws a proposed divider and commits on release. Otherwise dragging resizes live. |
-| `w95_splitter(ctx, label, rect, vertical, first_size, min_first, min_second, first, second)` | The existing two-pane API uses the same divider capture, cursor, keyboard input and painting. Its five-pixel divider and caller-managed first-pane size retain their original semantics. |
+| `w95_splitter_regions(ctx, label, vertical, thickness, deferred, panes, positions, count, regions)` | Fills an array of pane handles and submits the separators. Pass a unique scoped label and writable positions. Returns true when the user changes positions or restores defaults. False also covers invalid input. `deferred` draws a proposed divider and commits on release. Otherwise dragging resizes live. |
+| `w95_splitter(ctx, label, vertical, first_size, min_first, min_second, first, second)` | The existing two-pane API uses the same divider capture, cursor, keyboard input and painting. Its five-pixel divider and caller-managed first-pane size retain their original semantics. |
 
 Tab focuses a separator. Arrow keys move it one pixel and Shift moves it eight pixels. Home/End choose an extreme. Double-clicking an advanced splitter handle restores the defaults for all its panes. A drag retains capture outside the initial rectangle.
 
-Read actual sizes from `bounds[i].w` or `bounds[i].h`. Set an override or collapse flag in `positions[i]` before the next submission to change the split programmatically. Copy the complete positions array to save the current preferences and copy it back to restore. Persist the three named position fields against stable pane IDs when writing an application file. Zeroing the array restores the original defaults. All descriptors, positions, and output bounds belong to the caller. Keep the output array separate from the input arrays.
+Read a pane’s assigned rectangle with `w95_split_region_bounds(ctx, regions[i])`. Open the pane from the client that submitted its splitter, in the same frame. Set an override or collapse flag in `positions[i]` before the next submission to change the split programmatically. Copy the complete positions array to save the current preferences and copy it back to restore. Persist the three named position fields against stable pane IDs when writing an application file. Zeroing the array restores the original defaults. The application owns the descriptors, positions and output handle array. Keep the output array separate from the input arrays.
 
 ## Docking
 
@@ -68,8 +67,7 @@ Initialize a persistent `s_w95_dock_layout layout` once with `w95_dock_init(&lay
 
 ```c
 if(w95_begin_window(ctx, "Workbench", initial, &open, W95_WINDOW_DEFAULT)){
-    s_w95_rect host = w95_available(ctx);
-    w95_dockspace(ctx, "workbench panels", host, panels, 3, &layout, draw_panel, user);
+    w95_dockspace(ctx, "workbench panels", panels, 3, &layout, draw_panel, user);
     w95_end_window(ctx);
 }
 
@@ -116,7 +114,7 @@ Drag a tab to the first or second half of another tab to insert before or after 
 | `w95_dock_init(layout, panels, count)` | Initializes caller-supplied layout storage from descriptors. Returns false for invalid dimensions, count, title or duplicate identity. Failure preserves the previous layout. A null panels pointer is permitted for an empty layout. |
 | `w95_dock_restore(layout, saved, count)` | Validates and copies a saved layout for that registered count. Returns false and preserves the destination for an invalid index, region, permutation, size, selected index or count. The caller associates the snapshot with the same stable list of panel identities. |
 | `w95_dock_move(layout, panel, region, before)` | Moves a registered panel programmatically. Pass the original index of a destination tab to insert before it, or −1 to append. Sets the moved visible panel active in its new dock region. Returns true on success, including moving before itself. Invalid indices, regions and destination anchors leave the layout untouched. This administrative operation can restore a placement regardless of interactive restrictions. |
-| `w95_dockspace(ctx, label, rect, panels, count, layout, draw, user)` | Draws the host in the specified desktop rectangle. Borrows descriptions, layout and optional callback data. Calls `draw` for each selected visible docked panel. A null callback draws empty panels. Returns void. |
+| `w95_dockspace(ctx, label, panels, count, layout, draw, user)` | Draws the host in the next layout slot. Borrows descriptions, layout and optional callback data. Calls `draw` for each selected visible docked panel. A null callback draws empty panels. Returns void. |
 | `w95_dock_floats(ctx, label, panels, count, layout, draw, user)` | Submits floating panels and completes the matching host's pending drag. Use the same context, label, descriptions and layout as the host. Returns void. |
 
 Save with `s_w95_dock_layout saved = layout;` and restore with `w95_dock_restore(&layout, &saved, count)`. Snapshots contain no pointers or transient input state. For cross-version or cross-platform files, serialize the named fields and a version plus the application's panel IDs. The core leaves file I/O and application schema migrations to the host. Docking view state and ordinary widget input state are owned by the GUI context and released at destruction. Limits on simultaneously submitted MDI windows apply to floating panels.

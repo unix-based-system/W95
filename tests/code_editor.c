@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,8 +38,8 @@ static void code_free_test(void *user, void *ptr){
 
 static bool code_test_frame(s_w95 *ctx, s_w95_code *code, const s_w95_code_options *opt, s_w95_input input){
     w95_begin_frame(ctx, 360, 240, &input);
-    w95_next_rect(ctx, (s_w95_rect){10, 10, 320, 170});
-    bool changed = w95_code_editor(ctx, "Source", code, opt, 170);
+    test_layout_fixture(ctx, (s_w95_rect){10, 10, 320, 170});
+    bool changed = w95_code_editor(ctx, "Source", code, opt);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 

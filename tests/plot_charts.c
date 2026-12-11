@@ -6,7 +6,8 @@
 
 static void charts_begin(s_w95 *ctx, const char *name){
     w95_begin_frame(ctx, 600, 400, NULL);
-    assert(w95_plot_begin(ctx, name, 570, 360, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 570, .policy = W95_SIZE_FIXED}, .y = {.preferred = 360, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, name, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
 }
 
 /*========================================================================*/

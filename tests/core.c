@@ -2,6 +2,7 @@
 #include "../w95.h"
 #include "../w95.h"
 
+void test_layout(void);
 void test_extended_controls(void);
 void test_hierarchy(void);
 void test_code_editor(void);
@@ -70,14 +71,15 @@ static void test_ids_and_layout(s_w95 *ctx){
 
     for(int frame = 0; frame < 3; ++frame){
         w95_begin_frame(ctx, 200, 100, NULL);
-        assert(w95_begin_container(ctx, "Inspector", (s_w95_rect){10, 5, 170, 90}, 4));
-        s_w95_rect r = w95_place(ctx, 30, 22);
+        w95_layout_margins(w95_layout_tree_current(ctx), 10, 5, 20, 5);
+        assert(w95_panel_begin(ctx, "Inspector", 4));
+        assert(w95_layout_box(ctx, W95_LAYOUT_HBOX));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 30, .policy = W95_SIZE_FIXED}, .y = {.preferred = 22, .policy = W95_SIZE_FIXED}});
+        s_w95_rect r = w95_layout_slot(ctx);
         assert(r.x == 14 && r.y == 9 && r.w == 30);
-        w95_same_line(ctx);
-        r = w95_place(ctx, 40, 18);
-        assert(r.x == 48 && r.y == 9);
-        r = w95_place(ctx, 0, 12);
-        assert(r.x == 14 && r.y == 35 && r.w == 162);
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 40, .policy = W95_SIZE_FIXED}, .y = {.preferred = 18, .policy = W95_SIZE_FIXED}});
+        r = w95_layout_slot(ctx);
+        assert(r.x == 48 && r.y == 9 && r.w == 40);
         s_w95_id ids[3];
         ids[0] = w95_id(ctx, "Run");
         ids[1] = w95_id(ctx, "Run");
@@ -122,18 +124,16 @@ static void test_ids_and_layout(s_w95 *ctx){
 static void test_wrapped_height(s_w95 *ctx){
     w95_begin_frame(ctx, 300, 200, NULL);
     int width = w95_text_width(ctx, "three");
-    w95_next_size(ctx, width, 0);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = width, .policy = W95_SIZE_FIXED}});
     w95_label_ex(ctx, "one two three", W95_LEFT, w95_style(ctx)->text, 0u, true);
-    assert(w95_available(ctx).y == 3 * (W95_FONT_LINE + 1) + w95_style(ctx)->spacing);
-    int top = w95_available(ctx).y;
+    assert(w95_last_rect(ctx).h == 3 * (W95_FONT_LINE + 1));
     width = w95_text_width(ctx, "W\tX");
-    w95_next_size(ctx, width, 0);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = width, .policy = W95_SIZE_FIXED}});
     w95_label_ex(ctx, "W\tX", W95_LEFT, w95_style(ctx)->text, 0u, true);
-    assert(w95_available(ctx).y - top == W95_FONT_LINE + 1 + w95_style(ctx)->spacing);
-    top = w95_available(ctx).y;
-    w95_next_size(ctx, width - 1, 0);
+    assert(w95_last_rect(ctx).h == W95_FONT_LINE + 1);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = width - 1, .policy = W95_SIZE_FIXED}});
     w95_label_ex(ctx, "W\tX", W95_LEFT, w95_style(ctx)->text, 0u, true);
-    assert(w95_available(ctx).y - top == 2 * (W95_FONT_LINE + 1) + w95_style(ctx)->spacing);
+    assert(w95_last_rect(ctx).h == 2 * (W95_FONT_LINE + 1));
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 }
@@ -188,8 +188,9 @@ static void allocation_plot(s_w95 *ctx){
     const s_w95_series styles[] = {{.label = "Low", .order = 2}, {.label = "High", .order = 1}};
     s_w95_xy group[] = {w95_xy(NULL, samples, 4), w95_xy(NULL, samples, 3)};
 
-    if(w95_subplots_begin(ctx, "Plot allocation", 1, 1, 170, 2, NULL, NULL, W95_SUBPLOT_LEGEND)){
-        if(w95_subplot_cell(ctx, 0, 0) && w95_plot_begin(ctx, "Samples", 0, 140, 0)){
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 170, .policy = W95_SIZE_FIXED}});
+    if(w95_subplots_begin(ctx, "Plot allocation", 1, 1, 2, NULL, NULL, W95_SUBPLOT_LEGEND)){
+        if(w95_subplot_cell(ctx, 0, 0) && w95_plot_begin(ctx, "Samples", 0)){
             w95_plot_bar_groups(ctx, styles, group, 2, 0.75, true, false);
             w95_plot_histogram(ctx, (s_w95_series){.label = "Counts"}, w95_values(samples, 4), 4, (s_w95_range){-2, 8}, 0);
             w95_plot_end(ctx);
@@ -266,6 +267,7 @@ int main(void){
     test_dialog_controls();
     test_views();
     test_editors();
+    test_layout();
     test_extended_controls();
     test_hierarchy();
     test_code_editor();

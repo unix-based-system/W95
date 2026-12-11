@@ -8,11 +8,15 @@ static int demo_widget_clamp(int value, int minimum, int maximum){
 
 /*========================================================================*/
 
-static void demo_widget_field_caption(s_w95 *ctx, const char *caption){
-    int width = w95_fraction(ctx, 0.43f);
-    w95_next_size(ctx, width < 112 ? width : 112, w95_style(ctx)->control_h);
+static bool demo_field_begin(s_w95 *ctx, const char *caption){
+    if(!demo_row_begin(ctx, caption)){
+        return false;
+    }
+
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 112, .maximum = 112}});
     w95_label(ctx, caption);
-    w95_same_line(ctx);
+
+    return true;
 }
 
 /*========================================================================*/
@@ -82,6 +86,7 @@ static void demo_light_selector(s_w95 *ctx, e_w95_light *color, bool list){
 #include "demo_widget_code.h"
 #include "demo_widget_arrangement.h"
 #include "demo_widget_extended.h"
+#include "demo_widget_layouts.h"
 
 enum{
     WIDGET_DISPLAY,
@@ -108,6 +113,7 @@ enum{
     WIDGET_CALENDAR,
     WIDGET_ORGANIZERS,
     WIDGET_DIALOGS,
+    WIDGET_LAYOUTS,
     WIDGET_FAMILY_COUNT
 };
 
@@ -127,6 +133,7 @@ typedef struct{
     s_demo_widget_code code;
     s_demo_widget_arrangement arrangement;
     s_demo_extended extended;
+    s_demo_layouts layouts;
     bool open;
     bool sample_open;
     bool message_open;
@@ -144,6 +151,7 @@ typedef struct{
 
 static void demo_widgets_init(s_demo_widgets *g){
     *g = (s_demo_widgets){.command_enabled = true, .light_on = true, .window_flags = W95_WINDOW_DEFAULT, .message = "Your changes have been saved."};
+    g->layouts = (s_demo_layouts){.name = "Signal preview", .split = 275, .columns = {{"Channel", W95_COL_WEIGHT, 2, 0}, {"Gain", W95_COL_WEIGHT, 1, 0}}, .table = {.selected_row = -1}};
     demo_widget_controls_init(&g->controls);
     demo_widget_data_init(&g->data);
     demo_widget_tree_init(&g->tree);
@@ -188,11 +196,10 @@ static void demo_widget_menus(s_w95 *ctx, s_demo_widgets *g){
     w95_checkbox(ctx, "Enable the Show message command", &g->command_enabled);
     w95_separator(ctx);
     w95_label(ctx, "Menu bar");
-    int command = w95_menu_bar(ctx, w95_place(ctx, 0, style->control_h), &menu, 1);
-    s_w95_rect target = w95_available(ctx);
-    target.h = style->control_h + 8;
-    w95_next_size(ctx, target.w, target.h);
+    int command = w95_menu_bar(ctx, &menu, 1);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = style->control_h + 8, .policy = W95_SIZE_FIXED}});
     w95_label_ex(ctx, "Right-click here for light commands", W95_CENTER, style->text, style->field, false);
+    s_w95_rect target = w95_last_rect(ctx);
     int context_command = w95_context_menu(ctx, "##light commands", target, items, 4);
 
     if(context_command){
@@ -216,15 +223,11 @@ static void demo_widget_menus(s_w95 *ctx, s_demo_widgets *g){
 
     w95_status_light(ctx, "Sample light", g->light_color, g->light_on);
     s_w95_id popup = w95_id(ctx, "light settings popup");
-    s_w95_rect anchor = w95_available(ctx);
-    anchor.w = 142;
-    anchor.h = style->control_h;
-    w95_next_size(ctx, anchor.w, anchor.h);
-
     if(w95_button(ctx, "Light settings...")){
         w95_popup_open(ctx, popup);
     }
 
+    s_w95_rect anchor = w95_last_rect(ctx);
     s_w95_rect panel;
     int list_height = 4 + DEMO_LIGHT_COUNT * style->row_h;
     int popup_height = 2 * style->padding + 2 * style->control_h + W95_FONT_LINE + 1 + list_height + 3 * style->spacing;
@@ -233,11 +236,10 @@ static void demo_widget_menus(s_w95 *ctx, s_demo_widgets *g){
         w95_fill(ctx, panel, style->face);
         w95_bevel(ctx, panel, false);
 
-        if(w95_begin_container(ctx, "light settings", panel, style->padding)){
+        if(w95_popup_client_begin(ctx, "light settings", style->padding)){
             w95_checkbox(ctx, "Light on", &g->light_on);
             w95_label(ctx, "Lens color");
-            int height = panel.h - (popup_height - list_height);
-            w95_next_size(ctx, 0, height > 0 ? height : 1);
+            w95_layout_next_hint(ctx, (s_w95_layout_hint){.y.policy = W95_SIZE_EXPANDING});
             demo_light_selector(ctx, &g->light_color, true);
 
             if(w95_button(ctx, "Done")){
@@ -285,16 +287,16 @@ static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
         {"Horizontal scrollbar", W95_WINDOW_SCROLL_X}, {"Vertical scrollbar", W95_WINDOW_SCROLL_Y}
     };
 
-    int column = w95_fraction(ctx, 0.5f);
     w95_label(ctx, "Sample window properties");
 
-    for(size_t i = 0; i < sizeof(options) / sizeof(options[0]); ++i){
-        if(i % 2 && column >= 135){
-            w95_same_line(ctx);
+    if(w95_panel_begin(ctx, "window flags", 0)){
+        w95_layout_grid(ctx, w95_client_rect(ctx).w >= 270 ? 2 : 1);
+
+        for(size_t i = 0; i < sizeof(options) / sizeof(options[0]); ++i){
+            demo_widget_flag(ctx, options[i].label, &g->window_flags, options[i].flag);
         }
 
-        w95_next_size(ctx, column >= 135 ? column - w95_style(ctx)->spacing : 0, 0);
-        demo_widget_flag(ctx, options[i].label, &g->window_flags, options[i].flag);
+        w95_end_container(ctx);
     }
 
     w95_separator(ctx);
@@ -308,15 +310,18 @@ static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
 /*========================================================================*/
 
 static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_w95_image image){
-    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet", "Hierarchies and virtual lists", "Source editor", "Docked workspace", "Search and completion", "Calendar", "Toolbox and commands", "Standard dialogs"};
+    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet", "Hierarchies and virtual lists", "Source editor", "Docked workspace", "Search and completion", "Calendar", "Toolbox and commands", "Standard dialogs", "Hierarchical layouts"};
     int preferred_width = g->page == WIDGET_DOCK ? 860 : 570;
     int width = workspace.w < preferred_width ? workspace.w : preferred_width;
     int height = workspace.h < 536 ? workspace.h : 536;
     s_w95_rect initial = {workspace.x + (workspace.w - width) / 2, workspace.y + (workspace.h - height) / 2, width, height};
 
     if(w95_begin_window(ctx, WIDGETS_TITLE, initial, &g->open, W95_WINDOW_DEFAULT)){
-        demo_widget_field_caption(ctx, "Widget family");
-        w95_combo(ctx, "##widget family", families, (int)(sizeof(families) / sizeof(families[0])), &g->page);
+        if(demo_field_begin(ctx, "Widget family")){
+            w95_combo(ctx, "##widget family", families, (int)(sizeof(families) / sizeof(families[0])), &g->page);
+            w95_end_container(ctx);
+        }
+
         w95_separator(ctx);
 
         if(w95_push_id(ctx, families[g->page])){
@@ -375,6 +380,9 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
                 case WIDGET_CODE:
                     demo_widget_code(ctx, &g->code);
                     break;
+                case WIDGET_LAYOUTS:
+                    demo_widget_layouts(ctx, &g->layouts);
+                    break;
                 case WIDGET_DOCK:
                     demo_widget_arrangement(ctx, &g->arrangement, &g->hierarchy, &g->code);
                     break;
@@ -426,7 +434,7 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
             g->sample_open = false;
         }
 
-        w95_next_rect(ctx, (s_w95_rect){220, 118, 100, W95_FONT_LINE});
+        w95_layout_spacer(ctx, (s_w95_layout_hint){.y = {.minimum = 70, .policy = W95_SIZE_EXPANDING}});
         w95_label(ctx, "End of content");
         w95_end_window(ctx);
     }

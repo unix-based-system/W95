@@ -90,6 +90,9 @@ typedef struct{
     s_w95_point corner_b;
     s_w95_point cursor_x;
     s_w95_point cursor_y;
+    s_w95_layout_tree *signals;
+    uint64_t signal_labels[3];
+    uint64_t signal_plots[3];
     int emitted;
     double plot_ms;
     s_w95_plot_metrics metrics;
@@ -294,8 +297,8 @@ static void gallery_end(s_w95 *ctx, s_demo_gallery *g){
 
 /*========================================================================*/
 
-static bool gallery_begin(s_w95 *ctx, const char *title, int height, const char *x, const char *y, unsigned flags){
-    if(!w95_plot_begin(ctx, title, 0, height, flags | W95_PLOT_TOOLTIPS)){
+static bool gallery_begin(s_w95 *ctx, const char *title, const char *x, const char *y, unsigned flags){
+    if(!w95_plot_begin(ctx, title, flags | W95_PLOT_TOOLTIPS)){
         return false;
     }
 
@@ -339,20 +342,18 @@ static void gallery_inspection_marker(void *user, size_t index, s_w95_series *sa
 
 /*========================================================================*/
 
-static void gallery_standard(s_w95 *ctx, s_demo_gallery *g, int height, int example){
+static void gallery_standard(s_w95 *ctx, s_demo_gallery *g, int example){
     static const double coolant[] = {12, 17, 15, 13, 18}, feed[] = {9, 15, 17, 10, 16};
     static const double error[] = {1.3, 2.1, 0.8, 1.5, 2.2};
     s_w95_xy raw = w95_xy(g->x, g->wave, GALLERY_SAMPLES);
 
     if(example == 1 || example == 2){
         w95_checkbox(ctx, "Stack series", &g->stack[example - 1]);
-        height -= 27;
     }else if(example == 6){
         w95_checkbox(ctx, "Horizontal bars", &g->horizontal_bars);
-        height -= 27;
     }
 
-    if(example == 0 && gallery_begin(ctx, "Coolant temperature", height, "Time (s)", "Temperature (°C)", W95_PLOT_CROSSHAIR | W95_PLOT_COORDS)){
+    if(example == 0 && gallery_begin(ctx, "Coolant temperature", "Time (s)", "Temperature (°C)", W95_PLOT_CROSSHAIR | W95_PLOT_COORDS)){
         s_w95_xy band = w95_xy(g->x, g->high, GALLERY_SAMPLES);
         w95_plot_series(ctx, W95_SHADED, (s_w95_series){.label = "Tolerance", .fill = 0x98b9d9ffu, .opacity = 0.48f, .order = -1}, band,
                         (s_w95_plot_options){.a = w95_values(g->low, GALLERY_SAMPLES)});
@@ -363,7 +364,7 @@ static void gallery_standard(s_w95 *ctx, s_demo_gallery *g, int height, int exam
         w95_plot_series(ctx, W95_STAIRS, gallery_series("Set point"), samples, (s_w95_plot_options){.flags = W95_DATA_PRE_STEP});
         w95_plot_series(ctx, W95_SCATTER, (s_w95_series){.label = "Samples", .marker = W95_MARKER_DIAMOND, .marker_size = 3}, samples, (s_w95_plot_options){.style_at = gallery_inspection_marker, .user = g->smooth});
         gallery_end(ctx, g);
-    }else if((example == 1 || example == 2) && gallery_begin(ctx, "Pump throughput", height, NULL, NULL, 0)){
+    }else if((example == 1 || example == 2) && gallery_begin(ctx, "Pump throughput", NULL, NULL, 0)){
         bool horizontal = example == 2;
         gallery_category(ctx, horizontal, gallery_sites, 5);
         w95_plot_axis(ctx, !horizontal, 0, (s_w95_axis){.label = "Flow (L/min)"});
@@ -371,7 +372,7 @@ static void gallery_standard(s_w95 *ctx, s_demo_gallery *g, int height, int exam
         s_w95_xy groups[] = {w95_xy(NULL, coolant, 5), w95_xy(NULL, feed, 5)};
         w95_plot_bar_groups(ctx, labels, groups, 2, 0.76, g->stack[example - 1], horizontal);
         gallery_end(ctx, g);
-    }else if((example == 3 || example == 4) && gallery_begin(ctx, "Pump measurements", height, NULL, NULL, 0)){
+    }else if((example == 3 || example == 4) && gallery_begin(ctx, "Pump measurements", NULL, NULL, 0)){
         bool horizontal = example == 4;
         unsigned flags = horizontal ? W95_DATA_HORIZONTAL : 0u;
         static const double limit[] = {16.0}, event[] = {2.5};
@@ -383,12 +384,12 @@ static void gallery_standard(s_w95 *ctx, s_demo_gallery *g, int height, int exam
         w95_plot_series(ctx, W95_REFERENCE, (s_w95_series){.label = "Nominal", .pattern = W95_PATTERN_DASH}, w95_xy(NULL, limit, 1), (s_w95_plot_options){.flags = horizontal ? 0u : W95_DATA_HORIZONTAL});
         w95_plot_series(ctx, W95_REFERENCE, gallery_series("Changeover"), w95_xy(NULL, event, 1), (s_w95_plot_options){.flags = flags});
         gallery_end(ctx, g);
-    }else if(example == 5 && gallery_begin(ctx, "Thermal deviation", height, "Time (s)", "Deviation (°C)", W95_PLOT_CROSSHAIR)){
+    }else if(example == 5 && gallery_begin(ctx, "Thermal deviation", "Time (s)", "Deviation (°C)", W95_PLOT_CROSSHAIR)){
         s_w95_xy signal = {.x = w95_values(g->x, GALLERY_SAMPLES), .y = {.data = g->wave, .count = GALLERY_SAMPLES, .get = gallery_deviation}};
         w95_plot_series(ctx, W95_SHADED, (s_w95_series){.label = "Envelope", .opacity = 0.35f}, signal, (s_w95_plot_options){.baseline = 0});
         w95_plot_series(ctx, W95_LINE, gallery_series("Sample pairs"), signal, (s_w95_plot_options){.flags = W95_DATA_SEGMENTS});
         gallery_end(ctx, g);
-    }else if(example == 6 && gallery_begin(ctx, "Inlet throughput", height, NULL, NULL, 0)){
+    }else if(example == 6 && gallery_begin(ctx, "Inlet throughput", NULL, NULL, 0)){
         gallery_category(ctx, g->horizontal_bars, gallery_sites, 5);
         w95_plot_axis(ctx, !g->horizontal_bars, 0, (s_w95_axis){.label = "Flow (L/min)"});
         w95_plot_series(ctx, W95_BARS, gallery_series("Inlet A"), w95_xy(NULL, coolant, 5), (s_w95_plot_options){.width = 0.72, .flags = g->horizontal_bars ? W95_DATA_HORIZONTAL : 0u});
@@ -405,25 +406,26 @@ static void gallery_value_label(double value, char *text, size_t size, void *use
 
 /*========================================================================*/
 
-static void gallery_statistical(s_w95 *ctx, s_demo_gallery *g, int height, int example){
+static void gallery_statistical(s_w95 *ctx, s_demo_gallery *g, int example){
     s_w95_values values = w95_values(g->cloud_x, GALLERY_SAMPLES);
     static const char *const bins[] = {"Rice bins", "Sturges bins", "Square-root bins", "Scott bins"};
     static const int rules[] = {W95_BINS_RICE, W95_BINS_STURGES, W95_BINS_SQRT, W95_BINS_SCOTT};
 
     if(example < 3){
-        w95_next_size(ctx, 125, 0);
-        w95_combo(ctx, "##binning", bins, 4, &g->bin_rule);
-        w95_same_line(ctx);
-        w95_checkbox(ctx, "Horizontal", &g->horizontal_hist);
-        w95_same_line(ctx);
-        w95_checkbox(ctx, "Include outliers", &g->outliers);
-        height -= 27;
+        if(demo_row_begin(ctx, "histogram options")){
+            w95_combo(ctx, "##binning", bins, 4, &g->bin_rule);
+
+            w95_checkbox(ctx, "Horizontal", &g->horizontal_hist);
+
+            w95_checkbox(ctx, "Include outliers", &g->outliers);
+            w95_end_container(ctx);
+        }
+
     }else if(example == 4){
         w95_checkbox(ctx, "Label cells", &g->value_labels);
-        height -= 27;
     }
 
-    if(example < 3 && gallery_begin(ctx, "Calibration residuals", height, NULL, NULL, 0)){
+    if(example < 3 && gallery_begin(ctx, "Calibration residuals", NULL, NULL, 0)){
         unsigned flags = example == 1 ? W95_HIST_CUMULATIVE : example == 2 ? W95_HIST_DENSITY : 0;
         flags |= g->horizontal_hist ? W95_HIST_HORIZONTAL : 0u;
         flags |= g->outliers ? W95_HIST_INCLUDE_OUTLIERS : 0u;
@@ -431,10 +433,10 @@ static void gallery_statistical(s_w95 *ctx, s_demo_gallery *g, int height, int e
         w95_plot_axis(ctx, !g->horizontal_hist, 0, (s_w95_axis){.label = example == 2 ? "Density" : "Samples"});
         w95_plot_histogram(ctx, gallery_series("Channel A"), values, rules[g->bin_rule], (s_w95_range){-3, 3}, flags);
         gallery_end(ctx, g);
-    }else if(example == 3 && gallery_begin(ctx, "Sensor correlation", height, "Channel A (mV)", "Channel B (mV)", W95_PLOT_NO_LEGEND)){
+    }else if(example == 3 && gallery_begin(ctx, "Sensor correlation", "Channel A (mV)", "Channel B (mV)", W95_PLOT_NO_LEGEND)){
         w95_plot_histogram2d(ctx, gallery_series("Samples"), w95_xy(g->cloud_x, g->cloud_y, GALLERY_SAMPLES), 18, 14, (s_w95_range){-3, 3}, (s_w95_range){-3, 3}, 0);
         gallery_end(ctx, g);
-    }else if(example == 4 && gallery_begin(ctx, "Surface temperature", height - 48, "Width (cm)", "Height (cm)", W95_PLOT_NO_LEGEND)){
+    }else if(example == 4 && gallery_begin(ctx, "Surface temperature", "Width (cm)", "Height (cm)", W95_PLOT_NO_LEGEND)){
         s_w95_values cells = {.data = g->raster, .count = 240, .type = W95_I16};
         static const s_w95_color paper[] = {0xfffce8ffu, 0xeecf72ffu, 0xe38860ffu};
         s_w95_colormap saved = w95_plot_style(ctx)->colormap;
@@ -447,9 +449,9 @@ static void gallery_statistical(s_w95 *ctx, s_demo_gallery *g, int height, int e
 
         w95_plot_heatmap_ex(ctx, gallery_series("Thermocouples"), cells, 12, 20, (s_w95_point){0, 0}, (s_w95_point){20, 12}, (s_w95_range){20, 96}, false, labels);
         gallery_end(ctx, g);
-        w95_color_scale(ctx, "Temperature (°C)", 20, 96, 40);
+        w95_color_scale(ctx, "Temperature (°C)", 20, 96);
         w95_plot_style(ctx)->colormap = saved;
-    }else if(example == 5 && gallery_begin(ctx, "Production by shift", height, NULL, NULL, W95_PLOT_EQUAL)){
+    }else if(example == 5 && gallery_begin(ctx, "Production by shift", NULL, NULL, W95_PLOT_EQUAL)){
         static const double production[] = {48, 35, 17}, forecast[] = {42, 34, 24};
         static const s_w95_series actual[] = {
             {.label = "Day", .color = 0x274e88ffu}, {.label = "Evening", .color = 0x007070ffu}, {.label = "Night", .color = 0x993e25ffu}
@@ -465,7 +467,7 @@ static void gallery_statistical(s_w95 *ctx, s_demo_gallery *g, int height, int e
         w95_plot_annotation(ctx, "Actual", (s_w95_point){-1.25, -1.08}, 0x101010ffu);
         w95_plot_annotation(ctx, "Plan", (s_w95_point){1.25, -1.08}, 0x101010ffu);
         gallery_end(ctx, g);
-    }else if(example == 6 && gallery_begin(ctx, "Batch distributions", height, NULL, "Diameter (mm)", 0)){
+    }else if(example == 6 && gallery_begin(ctx, "Batch distributions", NULL, "Diameter (mm)", 0)){
         static const double median[] = {25.1, 24.9, 25.6, 25.2, 24.8};
         static const double q1[] = {24.5, 24.0, 25.2, 24.8, 24.0}, q3[] = {25.9, 25.4, 26.3, 26.0, 25.5};
         static const double low[] = {24.1, 23.7, 24.9, 24.4, 23.8}, high[] = {26.2, 25.8, 26.8, 26.2, 26.1};
@@ -535,51 +537,66 @@ static void gallery_polar_grid(s_w95 *ctx, bool radar){
 
 /*========================================================================*/
 
-static void gallery_special(s_w95 *ctx, s_demo_gallery *g, int height, int example, s_w95_texture texture, float u0){
-    if(example == 0 && gallery_begin(ctx, "Logic analyzer", height, "Time (ms)", NULL, W95_PLOT_CROSSHAIR)){
+static void gallery_special(s_w95 *ctx, s_demo_gallery *g, int example, s_w95_texture texture, float u0){
+    if(example == 0 && gallery_begin(ctx, "Logic analyzer", "Time (ms)", NULL, W95_PLOT_CROSSHAIR)){
         w95_plot_axis(ctx, true, 0, (s_w95_axis){.flags = W95_AXIS_NO_TICKS | W95_AXIS_NO_GRID | W95_AXIS_NO_LABELS});
         s_w95_xy data = w95_xy(g->x, g->bit, GALLERY_SAMPLES);
-        double row = fmax(8, (height - 53) * 0.22);
+        double row = fmax(8, (w95_last_rect(ctx).h - 53) * 0.22);
         w95_plot_series(ctx, W95_DIGITAL, gallery_series("Clock"), data, (s_w95_plot_options){.width = row * 0.65, .baseline = row});
         data.y.data = g->bit + 9;
         data.y.count -= 9;
         data.x.count -= 9;
         w95_plot_series(ctx, W95_DIGITAL, gallery_series("Data"), data, (s_w95_plot_options){.width = row * 0.65, .baseline = row * 2.6});
         gallery_end(ctx, g);
-    }else if(example == 1 && gallery_begin(ctx, "Registration target", height, "x (mm)", "y (mm)", W95_PLOT_EQUAL)){
+    }else if(example == 1 && gallery_begin(ctx, "Registration target", "x (mm)", "y (mm)", W95_PLOT_EQUAL)){
         s_w95_image icon = {texture, 16, 16, u0, 0, 1, 1};
         w95_plot_image(ctx, gallery_series("Test pattern"), (s_w95_point){1, 1}, (s_w95_point){9, 9}, icon);
         w95_plot_text_ex(ctx, gallery_series("Origin label"), (s_w95_point){1, 1}, "Origin", 3, -16, false);
         w95_plot_dummy(ctx, (s_w95_series){.label = "Fixture 02", .color = 0x808080ffu});
         gallery_end(ctx, g);
-    }else if(example == 2 && gallery_begin(ctx, "Antenna response", height, NULL, NULL, W95_PLOT_EQUAL)){
+    }else if(example == 2 && gallery_begin(ctx, "Antenna response", NULL, NULL, W95_PLOT_EQUAL)){
         static const double theta[] = {0,.39,.79,1.18,1.57,1.96,2.36,2.75,3.14,3.53,3.93,4.32,4.71,5.10,5.50,5.89,6.283};
         static const double gain[] = {9,8,6,3,1,1.6,3.4,5,6,5,3.4,1.6,1,3,6,8,9};
         gallery_polar_grid(ctx, false);
         w95_plot_series(ctx, W95_POLAR, gallery_series("Gain"), w95_xy(theta, gain, 17), (s_w95_plot_options){.flags = W95_DATA_LOOP});
         gallery_end(ctx, g);
-    }else if(example == 3 && gallery_begin(ctx, "Receiver comparison", height, NULL, NULL, W95_PLOT_EQUAL)){
+    }else if(example == 3 && gallery_begin(ctx, "Receiver comparison", NULL, NULL, W95_PLOT_EQUAL)){
         static const double a[] = {7, 8, 6, 9, 4, 7}, b[] = {8, 6, 9, 5, 8, 4};
         gallery_polar_grid(ctx, true);
         w95_plot_series(ctx, W95_RADAR, (s_w95_series){.label = "Receiver A", .opacity = 0.28f}, w95_xy(NULL, a, 6), (s_w95_plot_options){.flags = W95_DATA_FILL});
         w95_plot_series(ctx, W95_RADAR, gallery_series("Receiver B"), w95_xy(NULL, b, 6), (s_w95_plot_options){0});
         gallery_end(ctx, g);
     }else if(example == 4){
-        w95_label(ctx, "Temperature (°C)");
-        if(w95_sparkline(ctx, "##temperature", w95_xy(NULL, g->wave, GALLERY_SAMPLES), 0, height / 4, 0x135d8affu)){
-            gallery_count(ctx, g);
+        static const char *const labels[] = {"Temperature (°C)", "Control voltage (mV)", "Chamber pressure (kPa)"};
+        static const s_w95_color colors[] = {0x135d8affu, 0xa44624ffu, 0x317248ffu};
+        const double *samples[] = {g->wave, g->cloud_x, g->temp};
+
+        if(!g->signals){
+            g->signals = w95_layout_create(W95_LAYOUT_VBOX);
+            w95_layout_spacing(g->signals, 0, w95_style(ctx)->spacing);
+
+            for(int i = 0; i < 3; ++i){
+                g->signal_labels[i] = w95_layout_add_widget(g->signals, (s_w95_cell){0}, (s_w95_layout_hint){.y = {.preferred = W95_FONT_LINE, .policy = W95_SIZE_FIXED}});
+                g->signal_plots[i] = w95_layout_add_widget(g->signals, (s_w95_cell){0}, (s_w95_layout_hint){.y = {.minimum = 12, .policy = W95_SIZE_EXPANDING}});
+            }
         }
 
-        w95_label(ctx, "Control voltage (mV)");
-        if(w95_sparkline(ctx, "##voltage", w95_xy(NULL, g->cloud_x, GALLERY_SAMPLES), 0, height / 4, 0xa44624ffu)){
-            gallery_count(ctx, g);
-        }
+        if(w95_panel_begin(ctx, "Sensor traces", 0)){
+            w95_layout_bind(ctx, g->signals);
 
-        w95_label(ctx, "Chamber pressure (kPa)");
-        if(w95_sparkline(ctx, "##pressure", w95_xy(NULL, g->temp, GALLERY_SAMPLES), 0, height / 4, 0x317248ffu)){
-            gallery_count(ctx, g);
+            for(int i = 0; i < 3; ++i){
+                if(w95_layout_select(ctx, g->signals, g->signal_labels[i])){
+                    w95_label(ctx, labels[i]);
+                }
+
+                if(w95_layout_select(ctx, g->signals, g->signal_plots[i]) && w95_sparkline(ctx, labels[i], w95_xy(NULL, samples[i], GALLERY_SAMPLES), colors[i])){
+                    gallery_count(ctx, g);
+                }
+            }
+
+            w95_end_container(ctx);
         }
-    }else if(example == 5 && gallery_begin(ctx, "Inspection map", height, "Distance (m)", "Offset (m)", W95_PLOT_EQUAL)){
+    }else if(example == 5 && gallery_begin(ctx, "Inspection map", "Distance (m)", "Offset (m)", W95_PLOT_EQUAL)){
         static const double px[] = {0, 8, 8, 4.5, 4.5, 0}, py[] = {0, 0, 7, 7, 4, 4};
         static const double bx[] = {1.3, 2.7, 4.5, 6.0}, by[] = {1.5, 2.4, 2.2, 4.5}, radii[] = {0.32, 0.46, 0.28, 0.69};
         w95_plot_series(ctx, W95_POLYGON, (s_w95_series){.label = "Floor plan", .opacity = 0.3f}, w95_xy(px, py, 6), (s_w95_plot_options){.flags = W95_DATA_CONCAVE | W95_DATA_FILL});
@@ -596,15 +613,15 @@ static s_w95_values gallery_field(const double *first){
 
 /*========================================================================*/
 
-static void gallery_financial(s_w95 *ctx, s_demo_gallery *g, int height){
-    if(!w95_subplots_begin(ctx, "market", 2, 1, height, 3, g->market_rows, NULL, W95_SUBPLOT_LINK_X | W95_SUBPLOT_CROSSHAIR | W95_SUBPLOT_RESIZE)){
+static void gallery_financial(s_w95 *ctx, s_demo_gallery *g){
+    if(!w95_subplots_begin(ctx, "market", 2, 1, 3, g->market_rows, NULL, W95_SUBPLOT_LINK_X | W95_SUBPLOT_CROSSHAIR | W95_SUBPLOT_RESIZE)){
         return;
     }
 
     s_gallery_quote *q = g->quote;
     s_w95_xy prices = {.x = gallery_field(&q->day), .y = gallery_field(&q->open)};
 
-    if(w95_subplot_cell(ctx, 0, 0) && gallery_begin(ctx, "Daily prices", 0, NULL, "Price (USD)", W95_PLOT_CROSSHAIR)){
+    if(w95_subplot_cell(ctx, 0, 0) && gallery_begin(ctx, "Daily prices", NULL, "Price (USD)", W95_PLOT_CROSSHAIR)){
         w95_plot_axis(ctx, false, 0, (s_w95_axis){.scale = W95_SCALE_TIME});
         w95_plot_series(ctx, W95_CANDLES, (s_w95_series){.label = "OHLC", .color = 0x1e7649ffu}, prices, (s_w95_plot_options){
             .a = gallery_field(&q->high), .b = gallery_field(&q->low), .c = gallery_field(&q->close), .down_color = 0xa43e2dffu, .width = 57600.0
@@ -612,7 +629,7 @@ static void gallery_financial(s_w95 *ctx, s_demo_gallery *g, int height){
         gallery_end(ctx, g);
     }
 
-    if(w95_subplot_cell(ctx, 1, 0) && gallery_begin(ctx, "Volume", 0, NULL, "Shares", W95_PLOT_NO_LEGEND | W95_PLOT_CROSSHAIR)){
+    if(w95_subplot_cell(ctx, 1, 0) && gallery_begin(ctx, "Volume", NULL, "Shares", W95_PLOT_NO_LEGEND | W95_PLOT_CROSSHAIR)){
         prices.y = gallery_field(&q->volume);
         w95_plot_axis(ctx, false, 0, (s_w95_axis){.scale = W95_SCALE_TIME});
         w95_plot_series(ctx, W95_VOLUME, gallery_series("Trade volume"), prices, (s_w95_plot_options){.width = 57600.0});
@@ -624,25 +641,24 @@ static void gallery_financial(s_w95 *ctx, s_demo_gallery *g, int height){
 
 /*========================================================================*/
 
-static void gallery_quality(s_w95 *ctx, s_demo_gallery *g, int height, int example){
+static void gallery_quality(s_w95 *ctx, s_demo_gallery *g, int example){
     if(example == 0){
-        w95_next_size(ctx, 72, 18);
-        w95_label(ctx, "Control ± °C");
-        w95_same_line(ctx);
-        w95_next_size(ctx, 60, 20);
-        w95_input_float(ctx, "Control band", &g->control_band);
-        w95_same_line(ctx);
-        w95_next_size(ctx, 66, 18);
-        w95_label(ctx, "Spec ± °C");
-        w95_same_line(ctx);
-        w95_next_size(ctx, 60, 20);
-        w95_input_float(ctx, "Specification band", &g->spec_band);
+        if(demo_row_begin(ctx, "quality limits")){
+            w95_label(ctx, "Control ± °C");
+
+            w95_input_float(ctx, "Control band", &g->control_band);
+
+            w95_label(ctx, "Spec ± °C");
+
+            w95_input_float(ctx, "Specification band", &g->spec_band);
+            w95_end_container(ctx);
+        }
     }
 
-    if(example == 0 && gallery_begin(ctx, "Bath temperature", height - 27, "Sample", "Temperature (°C)", W95_PLOT_CROSSHAIR)){
+    if(example == 0 && gallery_begin(ctx, "Bath temperature", "Sample", "Temperature (°C)", W95_PLOT_CROSSHAIR)){
         w95_plot_control(ctx, gallery_series("Bath"), w95_xy(NULL, g->temp, GALLERY_SAMPLES), 23.0, (s_w95_range){23.0 - fabs(g->control_band), 23.0 + fabs(g->control_band)}, (s_w95_range){23.0 - fabs(g->spec_band), 23.0 + fabs(g->spec_band)});
         gallery_end(ctx, g);
-    }else if(example == 1 && gallery_begin(ctx, "Defects by cause", height, NULL, "Count", 0)){
+    }else if(example == 1 && gallery_begin(ctx, "Defects by cause", NULL, "Count", 0)){
         static const char *const names[] = {"Surface", "Bore", "Leak", "Seal", "Other"};
         static const double counts[] = {50, 26, 14, 8, 2};
         gallery_category(ctx, false, names, 5);
@@ -654,7 +670,7 @@ static void gallery_quality(s_w95 *ctx, s_demo_gallery *g, int height, int examp
 
 /*========================================================================*/
 
-static void gallery_live(s_w95 *ctx, s_demo_gallery *g, int height){
+static void gallery_live(s_w95 *ctx, s_demo_gallery *g){
     w95_toggle(ctx, "Pause acquisition", &g->pause);
     double now = glfwGetTime() - g->time_origin;
 
@@ -678,7 +694,7 @@ static void gallery_live(s_w95 *ctx, s_demo_gallery *g, int height){
         }
     }
 
-    if(gallery_begin(ctx, "Live acquisition", height - 28, "Elapsed (s)", "Voltage (V)", W95_PLOT_COORDS)){
+    if(gallery_begin(ctx, "Live acquisition", "Elapsed (s)", "Voltage (V)", W95_PLOT_COORDS)){
         double end = g->next_time;
         w95_plot_axis(ctx, false, 0, (s_w95_axis){.label = "Elapsed (s)", .range = {end - 12.0, end}, .flags = W95_AXIS_MANUAL | W95_AXIS_LOCK});
         w95_plot_axis(ctx, true, 0, (s_w95_axis){.label = "Voltage (V)", .range = {-2.1, 2.1}, .flags = W95_AXIS_MANUAL});
@@ -714,15 +730,19 @@ static void gallery_percent(double value, char *out, size_t capacity, void *user
 
 /*========================================================================*/
 
-static void gallery_interactive(s_w95 *ctx, s_demo_gallery *g, int height, int example){
+static void gallery_interactive(s_w95 *ctx, s_demo_gallery *g, int example){
     static const char *const axis_modes[] = {"Phase A", "Phase B", "Phase C", "Phase D", "Phase E"};
-    w95_checkbox(ctx, "Invert X", &g->invert);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Lock X", &g->lock);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Hide grid", &g->hide_grid);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Ctrl+drag to zoom", &g->alternate_bindings);
+    if(demo_row_begin(ctx, "interactive axes")){
+        w95_checkbox(ctx, "Invert X", &g->invert);
+
+        w95_checkbox(ctx, "Lock X", &g->lock);
+
+        w95_checkbox(ctx, "Hide grid", &g->hide_grid);
+
+        w95_checkbox(ctx, "Ctrl+drag to zoom", &g->alternate_bindings);
+        w95_end_container(ctx);
+    }
+
     unsigned xf = (g->invert ? W95_AXIS_INVERT : 0u) | (g->lock ? W95_AXIS_LOCK : 0u) | (g->hide_grid ? W95_AXIS_NO_GRID : 0u);
     s_w95_plot_bindings *bindings = w95_plot_bindings(ctx);
     s_w95_plot_bindings saved = *bindings;
@@ -732,7 +752,7 @@ static void gallery_interactive(s_w95 *ctx, s_demo_gallery *g, int height, int e
         bindings->x_only_mod = W95_PLOT_SHIFT;
     }
 
-    if(gallery_begin(ctx, gallery_examples[GALLERY_INTERACT].names[example], height - 52, "Time (s)", "Reading", W95_PLOT_CROSSHAIR | W95_PLOT_COORDS)){
+    if(gallery_begin(ctx, gallery_examples[GALLERY_INTERACT].names[example], "Time (s)", "Reading", W95_PLOT_CROSSHAIR | W95_PLOT_COORDS)){
         s_w95_axis x = {.label = "Time (s)", .flags = xf, .limits = {-40, 40}, .min_span = 0.2, .max_span = 60.0};
         s_w95_xy series = w95_xy(g->x, g->wave, GALLERY_SAMPLES);
         s_w95_axis y = {.label = "Reading", .flags = g->hide_grid ? W95_AXIS_NO_GRID : 0};
@@ -787,7 +807,6 @@ static void gallery_interactive(s_w95 *ctx, s_demo_gallery *g, int height, int e
             snprintf(readout, sizeof(readout), "Visible X %.3g to %.3g.   %s+drag to select. Double-click to fit.", shown.min, shown.max, g->alternate_bindings ? "Ctrl" : "Shift");
         }
 
-        w95_next_size(ctx, 0, 16);
         w95_label(ctx, readout);
     }
 
@@ -796,14 +815,14 @@ static void gallery_interactive(s_w95 *ctx, s_demo_gallery *g, int height, int e
 
 /*========================================================================*/
 
-static void gallery_grid(s_w95 *ctx, s_demo_gallery *g, int height){
+static void gallery_grid(s_w95 *ctx, s_demo_gallery *g){
     static const char *const names[] = {"Inlet temperature", "Return temperature", "Cooling bath", "Set point"};
     const double *channels[] = {g->wave, g->smooth, g->temp, g->low};
     unsigned flags = W95_SUBPLOT_LINK_X | W95_SUBPLOT_LINK_Y | W95_SUBPLOT_CROSSHAIR | W95_SUBPLOT_LEGEND | W95_SUBPLOT_RESIZE;
 
-    if(w95_subplots_begin(ctx, "telemetry", 2, 2, height, 6, g->rows, g->cols, flags)){
+    if(w95_subplots_begin(ctx, "telemetry", 2, 2, 6, g->rows, g->cols, flags)){
         for(int i = 0; i < 4; ++i){
-            if(w95_subplot_cell(ctx, i / 2, i % 2) && gallery_begin(ctx, names[i], 0, NULL, NULL, W95_PLOT_CROSSHAIR)){
+            if(w95_subplot_cell(ctx, i / 2, i % 2) && gallery_begin(ctx, names[i], NULL, NULL, W95_PLOT_CROSSHAIR)){
                 w95_plot_series(ctx, W95_LINE, gallery_series("Reading"), w95_xy(g->x, channels[i], GALLERY_SAMPLES), (s_w95_plot_options){.flags = W95_DATA_SORTED});
                 gallery_end(ctx, g);
             }
@@ -843,17 +862,20 @@ static bool gallery_allocate_samples(s_demo_gallery *g, size_t count){
 
 /*========================================================================*/
 
-static void gallery_performance(s_w95 *ctx, s_demo_gallery *g, int height, size_t count){
-    w95_checkbox(ctx, "Draw every segment", &g->full);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Zoom to last 1%", &g->zoom_slice);
+static void gallery_performance(s_w95 *ctx, s_demo_gallery *g, size_t count){
+    if(demo_row_begin(ctx, "benchmark options")){
+        w95_checkbox(ctx, "Draw every segment", &g->full);
+
+        w95_checkbox(ctx, "Zoom to last 1%", &g->zoom_slice);
+        w95_end_container(ctx);
+    }
 
     if(!g->large || g->large_count < count){
         w95_label(ctx, "The sample buffer could not be allocated.");
         return;
     }
 
-    if(gallery_begin(ctx, "Recorder benchmark", height - 30, "Sample", "Amplitude", W95_PLOT_CROSSHAIR)){
+    if(gallery_begin(ctx, "Recorder benchmark", "Sample", "Amplitude", W95_PLOT_CROSSHAIR)){
         s_w95_xy stream = {.y = {.data = g->large, .count = count, .type = W95_F32}, .x_step = 1.0};
         unsigned flags = W95_DATA_SORTED | (g->full ? 0u : W95_DATA_LOD);
         double from = g->zoom_slice ? (double)(count - count / 100) : 0.0;
@@ -866,14 +888,7 @@ static void gallery_performance(s_w95 *ctx, s_demo_gallery *g, int height, size_
 
 /*========================================================================*/
 
-static void gallery_style_caption(s_w95 *ctx, const char *text, int width){
-    w95_next_size(ctx, width, 16);
-    w95_label(ctx, text);
-}
-
-/*========================================================================*/
-
-static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g, int height){
+static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
     static const char *const maps[] = {"Categorical", "Sequential", "Diverging", "Custom"};
     static const char *const patterns[] = {"Solid", "Dashed", "Dotted"};
     static const char *const marks[] = {"None", "Circle", "Square", "Diamond", "Up", "Down", "Left", "Right", "Cross", "Plus", "Asterisk"};
@@ -881,52 +896,39 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g, int height){
     static const s_w95_color custom[] = {0x163b5bffu, 0x237e78ffu, 0xe4d99effu, 0xb65b32ffu};
     s_w95_plot_style *style = w95_plot_style(ctx);
     s_w95_plot_style saved = *style;
-    s_w95_rect room = w95_available(ctx);
-    int col = room.w > 560 ? 128 : (room.w - 12) / 4;
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 4 * (w95_style(ctx)->control_h + w95_style(ctx)->spacing), .policy = W95_SIZE_FIXED}});
 
-    gallery_style_caption(ctx, "Colormap", col);
-    w95_same_line(ctx);
-    gallery_style_caption(ctx, "Line pattern", col);
-    w95_same_line(ctx);
-    gallery_style_caption(ctx, "Marker", col);
-    w95_same_line(ctx);
-    gallery_style_caption(ctx, "Legend", col);
+    if(w95_panel_begin(ctx, "plot styling", 0)){
+        w95_layout_grid(ctx, 4);
+        w95_label(ctx, "Colormap");
+        w95_label(ctx, "Line pattern");
+        w95_label(ctx, "Marker");
+        w95_label(ctx, "Legend");
 
-    w95_next_size(ctx, col, 0);
-    w95_combo(ctx, "##colormap", maps, 4, &g->map);
-    w95_tooltip(ctx, "Colormap");
-    w95_same_line(ctx);
-    w95_next_size(ctx, col, 0);
-    w95_combo(ctx, "##pattern", patterns, 3, &g->pattern);
-    w95_tooltip(ctx, "Line pattern");
-    w95_same_line(ctx);
-    w95_next_size(ctx, col, 0);
-    w95_combo(ctx, "##markers", marks, 11, &g->marker);
-    w95_tooltip(ctx, "Marker");
-    w95_same_line(ctx);
-    w95_next_size(ctx, col, 0);
-    w95_combo(ctx, "##legend", positions, 4, &g->legend);
-    w95_tooltip(ctx, "Legend position");
-    gallery_style_caption(ctx, "Line thickness", col);
-    w95_same_line(ctx);
-    gallery_style_caption(ctx, "Marker size", col);
-    w95_same_line(ctx);
-    gallery_style_caption(ctx, "Fill opacity", col);
+        w95_combo(ctx, "##colormap", maps, 4, &g->map);
+        w95_tooltip(ctx, "Colormap");
+        w95_combo(ctx, "##pattern", patterns, 3, &g->pattern);
+        w95_tooltip(ctx, "Line pattern");
+        w95_combo(ctx, "##markers", marks, 11, &g->marker);
+        w95_tooltip(ctx, "Marker");
+        w95_combo(ctx, "##legend", positions, 4, &g->legend);
+        w95_tooltip(ctx, "Legend position");
+        w95_label(ctx, "Line thickness");
+        w95_label(ctx, "Marker size");
+        w95_label(ctx, "Fill opacity");
 
-    w95_next_size(ctx, col, 0);
-    w95_slider(ctx, "Thickness", &g->weight, 1.0f, 6.0f);
-    w95_tooltip(ctx, "Line thickness");
-    w95_same_line(ctx);
-    w95_next_size(ctx, col, 0);
-    w95_slider(ctx, "Marker size", &g->marker_size, 1.0f, 7.0f);
-    w95_tooltip(ctx, "Marker size");
-    w95_same_line(ctx);
-    w95_next_size(ctx, col, 0);
-    w95_slider(ctx, "Area opacity", &g->opacity, 0.05f, 1.0f);
-    w95_tooltip(ctx, "Fill opacity");
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Smooth lines", &style->antialias);
-    w95_tooltip(ctx, "Smooth lines in all plots");
+        w95_layout_spacer(ctx, (s_w95_layout_hint){0});
+        w95_slider(ctx, "Thickness", &g->weight, 1.0f, 6.0f);
+        w95_tooltip(ctx, "Line thickness");
+        w95_slider(ctx, "Marker size", &g->marker_size, 1.0f, 7.0f);
+        w95_tooltip(ctx, "Marker size");
+        w95_slider(ctx, "Area opacity", &g->opacity, 0.05f, 1.0f);
+        w95_tooltip(ctx, "Fill opacity");
+        w95_checkbox(ctx, "Smooth lines", &style->antialias);
+        w95_tooltip(ctx, "Smooth lines in all plots");
+        w95_end_container(ctx);
+    }
+
     saved.antialias = style->antialias;
     w95_checkbox(ctx, "Tinted paper", &g->tinted_sheet);
 
@@ -943,7 +945,7 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g, int height){
         style->tick_length = 6;
     }
 
-    if(gallery_begin(ctx, "Thermal response", (int)fmax(84, height - 173), "Time (s)", "Temperature (°C)", 0)){
+    if(gallery_begin(ctx, "Thermal response", "Time (s)", "Temperature (°C)", 0)){
         s_w95_xy band = w95_xy(g->x, g->high, GALLERY_SAMPLES);
         w95_plot_series(ctx, W95_SHADED, (s_w95_series){.label = "Tolerance", .opacity = g->opacity}, band,
                         (s_w95_plot_options){.a = w95_values(g->low, GALLERY_SAMPLES)});
@@ -953,7 +955,7 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g, int height){
         gallery_end(ctx, g);
     }
 
-    w95_color_scale(ctx, maps[g->map], 0.0, 1.0, 34);
+    w95_color_scale(ctx, maps[g->map], 0.0, 1.0);
     *style = saved;
 }
 
@@ -983,26 +985,16 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
         tabs[p] = (s_w95_tab){.label = gallery_titles[p]};
     }
 
-    s_w95_rect room = w95_available(ctx);
-    int min_height = g->page == GALLERY_STYLE ? 420 : g->page == GALLERY_GRID ? 345 : 305;
-
-    if(g->page == GALLERY_STATS && g->example[g->page] == 4 && g->value_labels){
-        min_height = 420;
-    }
-
-    int height = (int)fmax(min_height, room.h) - 42;
-
-    if(w95_tabs_begin(ctx, "gallery pages", tabs, GALLERY_PAGES, &g->page, height)){
+    if(w95_tabs_begin(ctx, "gallery pages", tabs, GALLERY_PAGES, &g->page)){
         int page = g->page;
         const s_gallery_examples *examples = &gallery_examples[page];
 
         if(examples->count > 1){
-            w95_next_size(ctx, (int)fmin(240, w95_available(ctx).w), 0);
+            w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 240, .maximum = 240}});
             w95_combo(ctx, "##example", examples->names, examples->count, &g->example[page]);
         }
 
         int ex = g->example[page];
-        int plot_h = (int)fmax(120, w95_available(ctx).h);
         g->metrics = (s_w95_plot_metrics){0};
 
         if(page == GALLERY_PERF){
@@ -1014,49 +1006,49 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
         if(w95_push_id(ctx, examples->names[ex])){
             switch(page){
                 case GALLERY_STANDARD:
-                    gallery_standard(ctx, g, plot_h, ex);
+                    gallery_standard(ctx, g, ex);
                     break;
                 case GALLERY_STATS:
-                    gallery_statistical(ctx, g, plot_h, ex);
+                    gallery_statistical(ctx, g, ex);
                     break;
                 case GALLERY_SPECIAL:
-                    gallery_special(ctx, g, plot_h, ex, texture, chart_u);
+                    gallery_special(ctx, g, ex, texture, chart_u);
                     break;
                 case GALLERY_FINANCE:
-                    gallery_financial(ctx, g, plot_h);
+                    gallery_financial(ctx, g);
                     break;
                 case GALLERY_QUALITY:
-                    gallery_quality(ctx, g, plot_h, ex);
+                    gallery_quality(ctx, g, ex);
                     break;
                 case GALLERY_LIVE:
-                    gallery_live(ctx, g, plot_h);
+                    gallery_live(ctx, g);
                     break;
                 case GALLERY_INTERACT:
-                    gallery_interactive(ctx, g, plot_h, ex);
+                    gallery_interactive(ctx, g, ex);
                     break;
                 case GALLERY_GRID:
-                    gallery_grid(ctx, g, plot_h);
+                    gallery_grid(ctx, g);
                     break;
                 case GALLERY_PERF:
-                    gallery_performance(ctx, g, plot_h, gallery_benchmark_sizes[ex]);
+                    gallery_performance(ctx, g, gallery_benchmark_sizes[ex]);
                     break;
                 case GALLERY_CHARTS:
-                    gallery_charts(ctx, g, plot_h, ex);
+                    gallery_charts(ctx, g, ex);
                     break;
                 case GALLERY_MAPS:
-                    gallery_maps(ctx, g, plot_h, ex);
+                    gallery_maps(ctx, g, ex);
                     break;
                 case GALLERY_FIELDS:
-                    gallery_fields(ctx, g, plot_h, ex);
+                    gallery_fields(ctx, g, ex);
                     break;
                 case GALLERY_SPATIAL:
-                    gallery_spatial(ctx, g, plot_h, ex);
+                    gallery_spatial(ctx, g, ex);
                     break;
                 case GALLERY_ANALYSIS:
-                    gallery_analysis(ctx, g, plot_h, ex);
+                    gallery_analysis(ctx, g, ex);
                     break;
                 case GALLERY_STYLE:
-                    gallery_style_controls(ctx, g, plot_h);
+                    gallery_style_controls(ctx, g);
                     break;
             }
 
@@ -1070,11 +1062,9 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
     char line[192];
     snprintf(line, sizeof(line), "%.1f FPS    Plot CPU %.3f ms    Render CPU %.3f ms    %zu points processed    %zu visible",
              fps, g->plot_ms, render_ms, g->metrics.processed, g->metrics.visible);
-    w95_next_size(ctx, 0, 16);
     w95_label(ctx, line);
     snprintf(line, sizeof(line), "%zu plot vertices    %zu indices    %zu commands    %zu KiB GUI memory    %zu KiB benchmark buffer",
              g->metrics.vertices, g->metrics.indices, g->metrics.commands, w95_memory_used(ctx) / 1024, g->large_count * sizeof(float) / 1024);
-    w95_next_size(ctx, 0, 16);
     w95_label(ctx, line);
     w95_end_window(ctx);
 }

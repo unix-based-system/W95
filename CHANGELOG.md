@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Widget geometry now comes from hierarchical grid, horizontal box and vertical box layouts. Widget calls use intrinsic size hints, optional per-axis constraints and the active client. This is a breaking change for applications using the former positioning calls or passing widget frame dimensions. [Layout guide](docs/layout.md)
+
 - Added an interactive WebAssembly build of Desktop Explorer, including both galleries, with a WebGL 2 renderer and automatic GitHub Pages deployment. [Live demo](https://unix-based-system.github.io/W95/) · [Local build](README.md#run-the-demo-in-a-browser)
 - Bulk spreadsheet edits compact stored cells in batches. The sheet indexes formatting and visibility rules, and numeric cells can round-trip finite subnormal values.
 - Long log messages stop painting at the clip edge. Wrapped labels use the same tab stops as text measurement and drawing.

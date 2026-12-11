@@ -38,36 +38,30 @@ static void demo_widget_code(s_w95 *ctx, s_demo_widget_code *g){
     }
 
     bool read_only = (g->options.flags & W95_CODE_READ_ONLY) != 0;
-    w95_next_size(ctx, 55, 0);
+    if(demo_row_begin(ctx, "editor commands")){
+        if(w95_button(ctx, "Find...")){
+            w95_code_open_find(g->code, false);
+        }
 
-    if(w95_button(ctx, "Find...")){
-        w95_code_open_find(g->code, false);
+        w95_set_disabled(ctx, read_only);
+
+        if(w95_button(ctx, "Replace...")){
+            w95_code_open_find(g->code, true);
+        }
+
+        if(w95_button(ctx, "Undo")){
+            w95_code_undo(g->code);
+        }
+
+        if(w95_button(ctx, "Redo")){
+            w95_code_redo(g->code);
+        }
+
+        w95_set_disabled(ctx, false);
+        w95_end_container(ctx);
     }
 
-    w95_same_line(ctx);
-    w95_next_size(ctx, 72, 0);
-    w95_set_disabled(ctx, read_only);
-
-    if(w95_button(ctx, "Replace...")){
-        w95_code_open_find(g->code, true);
-    }
-
-    w95_same_line(ctx);
-    w95_next_size(ctx, 52, 0);
-
-    if(w95_button(ctx, "Undo")){
-        w95_code_undo(g->code);
-    }
-
-    w95_same_line(ctx);
-    w95_next_size(ctx, 52, 0);
-
-    if(w95_button(ctx, "Redo")){
-        w95_code_redo(g->code);
-    }
-
-    w95_set_disabled(ctx, false);
-    w95_code_editor(ctx, "Source", g->code, &g->options, 250);
+    w95_code_editor(ctx, "Source", g->code, &g->options);
     demo_widget_flag(ctx, "Wrap lines", &g->options.flags, W95_CODE_WRAP);
     demo_widget_flag(ctx, "Show whitespace", &g->options.flags, W95_CODE_WHITESPACE);
     demo_widget_flag(ctx, "Read only", &g->options.flags, W95_CODE_READ_ONLY);
@@ -78,8 +72,11 @@ static void demo_widget_code(s_w95 *ctx, s_demo_widget_code *g){
     demo_widget_flag(ctx, "Show caret position", &g->options.flags, W95_CODE_POSITION);
     demo_widget_flag(ctx, "Automatic indentation", &g->options.flags, W95_CODE_INDENT);
     demo_widget_flag(ctx, "Insert spaces for Tab", &g->options.flags, W95_CODE_SPACES);
-    demo_widget_field_caption(ctx, "Tab width");
-    w95_stepper_int(ctx, "##code tab width", &g->options.tab_width, 1, 32, 1);
+
+    if(demo_field_begin(ctx, "Tab width")){
+        w95_stepper_int(ctx, "##code tab width", &g->options.tab_width, 1, 32, 1);
+        w95_end_container(ctx);
+    }
 }
 
 /*========================================================================*/

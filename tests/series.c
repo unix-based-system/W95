@@ -71,7 +71,8 @@ static size_t series_vertex_count(s_w95_draw_data draw, double *highest){
 
 static size_t series_frame(s_w95 *ctx, s_w95_xy xy, unsigned flags, s_w95_range xr, double *highest, s_w95_plot_metrics *metrics){
     w95_begin_frame(ctx, 640, 320, NULL);
-    assert(w95_plot_begin(ctx, "Envelope", 600, 300, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 600, .policy = W95_SIZE_FIXED}, .y = {.preferred = 300, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Envelope", W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
     w95_plot_axis(ctx, false, 0, (s_w95_axis){.range = xr, .flags = W95_AXIS_MANUAL});
     w95_plot_axis(ctx, true, 0, (s_w95_axis){.range = {-1, 11}, .flags = W95_AXIS_MANUAL});
     s_w95_series series = {.label = "Samples", .color = W95_RGBA(123, 45, 67, 255)};
@@ -88,7 +89,8 @@ static size_t series_frame(s_w95 *ctx, s_w95_xy xy, unsigned flags, s_w95_range 
 
 static void series_axes(s_w95 *ctx, const char *label, s_w95_range x, s_w95_range y, e_w95_scale scale){
     w95_begin_frame(ctx, 640, 320, NULL);
-    assert(w95_plot_begin(ctx, label, 600, 300, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 600, .policy = W95_SIZE_FIXED}, .y = {.preferred = 300, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, label, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
     w95_plot_axis(ctx, false, 0, (s_w95_axis){.range = x, .flags = W95_AXIS_MANUAL});
     w95_plot_axis(ctx, true, 0, (s_w95_axis){.range = y, .scale = scale, .flags = W95_AXIS_MANUAL});
 }
@@ -215,7 +217,8 @@ static void test_dense_fit_pick(s_w95 *ctx){
 
     for(int frame = 0; frame < 2; ++frame){
         w95_begin_frame(ctx, 420, 250, &input);
-        assert(w95_plot_begin(ctx, "Dense fit and pick", 400, 230, W95_PLOT_NEAREST | W95_PLOT_NO_LEGEND));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 400, .policy = W95_SIZE_FIXED}, .y = {.preferred = 230, .policy = W95_SIZE_FIXED}});
+        assert(w95_plot_begin(ctx, "Dense fit and pick", W95_PLOT_NEAREST | W95_PLOT_NO_LEGEND));
         w95_plot_axis(ctx, false, 0, (s_w95_axis){.range = {700, 3600}, .flags = W95_AXIS_MANUAL});
         w95_plot_axis(ctx, true, 0, (s_w95_axis){.flags = W95_AXIS_RANGE_FIT});
         assert(w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Dense"}, w95_xy(NULL, values, 4096), (s_w95_plot_options){.flags = W95_DATA_LOD}));

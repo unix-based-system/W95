@@ -1,12 +1,12 @@
 /*========================================================================*/
 
-static void gallery_charts(s_w95 *ctx, s_demo_gallery *g, int height, int example){
+static void gallery_charts(s_w95 *ctx, s_demo_gallery *g, int example){
     const char *name = gallery_examples[GALLERY_CHARTS].names[example];
     unsigned flags = example >= 4 && example <= 7 ? W95_PLOT_EQUAL : 0;
     const char *x_label = example <= 1 ? "Hour" : example <= 3 ? "Time (ms)" : NULL;
     const char *y_label = example <= 1 ? "Traffic (MB/s)" : NULL;
 
-    if(!gallery_begin(ctx, name, height, x_label, y_label, flags)){
+    if(!gallery_begin(ctx, name, x_label, y_label, flags)){
         return;
     }
 
@@ -75,12 +75,12 @@ static bool gallery_curved_projection(s_w95_point p, s_w95_point *out, void *use
 
 /*========================================================================*/
 
-static void gallery_maps(s_w95 *ctx, s_demo_gallery *g, int height, int example){
+static void gallery_maps(s_w95 *ctx, s_demo_gallery *g, int example){
     const char *name = gallery_examples[GALLERY_MAPS].names[example];
     s_w95_projection projection = {.kind = (e_w95_projection)example, .skew = 30, .forward = gallery_curved_projection};
     bool geographic = projection.kind <= W95_PROJ_MERCATOR;
 
-    if(!gallery_begin(ctx, name, height, NULL, NULL, geographic ? W95_PLOT_EQUAL : 0)){
+    if(!gallery_begin(ctx, name, NULL, NULL, geographic ? W95_PLOT_EQUAL : 0)){
         return;
     }
 

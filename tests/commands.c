@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 
 typedef struct{
@@ -33,8 +34,9 @@ static void commands_frame(s_w95 *ctx, s_command_test *t, s_w95_input input){
     input.time = t->time += 0.5;
     w95_begin_frame(ctx, 420, 260, &input);
     w95_set_disabled(ctx, t->disabled);
-    t->command = w95_toolbar(ctx, "Actions", (s_w95_rect){10, 10, t->width, 32}, tools, 6);
-    w95_next_rect(ctx, (s_w95_rect){10, 75, t->width, 24});
+    test_layout_fixture(ctx, (s_w95_rect){10, 10, t->width, 32});
+    t->command = w95_toolbar(ctx, "Actions", tools, 6);
+    test_layout_fixture(ctx, (s_w95_rect){10, 75, t->width, 24});
     t->folder = w95_breadcrumb_bar(ctx, "Path", path, 3);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));

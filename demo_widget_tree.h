@@ -23,7 +23,7 @@ static void demo_widget_tree(s_w95 *ctx, s_demo_widget_tree *g){
     int count = (int)(sizeof(g->nodes) / sizeof(g->nodes[0]));
     w95_checkbox(ctx, "Stack panes vertically", &g->stacked);
     bool expand = w95_button(ctx, "Expand all");
-    w95_same_line(ctx);
+
     bool collapse = w95_button(ctx, "Collapse all");
 
     if(expand || collapse){
@@ -34,17 +34,16 @@ static void demo_widget_tree(s_w95 *ctx, s_demo_widget_tree *g){
         }
     }
 
-    s_w95_rect tree, details;
-    s_w95_rect area = w95_place(ctx, 0, 224);
-    w95_splitter(ctx, "##tree divider", area, !g->stacked, g->stacked ? &g->height : &g->width, g->stacked ? 50 : 96, 56, &tree, &details);
+    s_w95_split_region tree, details;
+    w95_splitter(ctx, "##tree divider", !g->stacked, g->stacked ? &g->height : &g->width, g->stacked ? 50 : 96, 56, &tree, &details);
 
-    if(w95_begin_container(ctx, "folders pane", tree, 0)){
-        w95_next_size(ctx, 0, tree.h);
+    if(w95_split_region_begin(ctx, "folders pane", tree, 0)){
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y.policy = W95_SIZE_EXPANDING});
         w95_tree(ctx, "folders", g->nodes, count, &g->selected);
         w95_end_container(ctx);
     }
 
-    if(w95_begin_container(ctx, "selection pane", details, w95_style(ctx)->padding)){
+    if(w95_split_region_begin(ctx, "selection pane", details, w95_style(ctx)->padding)){
         const s_w95_tree_node *node = &g->nodes[g->selected];
         w95_label(ctx, "Selected item");
         w95_value_label(ctx, node->label, W95_LEFT, w95_style(ctx)->text, 2);

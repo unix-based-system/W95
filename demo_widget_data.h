@@ -55,20 +55,36 @@ static void demo_widget_data_init(s_demo_widget_data *state){
 /*========================================================================*/
 
 static void demo_widget_inputs(s_w95 *ctx, s_demo_widget_data *state){
-    demo_widget_field_caption(ctx, "Single-line text");
-    w95_edit(ctx, "##single", state->title, sizeof(state->title), false);
-    demo_widget_field_caption(ctx, "Multiline text");
-    w95_next_size(ctx, 0, 3 * (W95_FONT_LINE + 1) + 6);
+    if(demo_field_begin(ctx, "Single-line text")){
+        w95_edit(ctx, "##single", state->title, sizeof(state->title), false);
+        w95_end_container(ctx);
+    }
+
+    w95_label(ctx, "Multiline text");
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 3 * (W95_FONT_LINE + 1) + 6, .policy = W95_SIZE_FIXED}});
     w95_edit(ctx, "##multiline", state->notes, sizeof(state->notes), true);
-    demo_widget_field_caption(ctx, "Password");
-    w95_password(ctx, "##masked", state->password, sizeof(state->password));
+
+    if(demo_field_begin(ctx, "Password")){
+        w95_password(ctx, "##masked", state->password, sizeof(state->password));
+        w95_end_container(ctx);
+    }
+
     w95_separator(ctx);
-    demo_widget_field_caption(ctx, "Minimum (integer)");
-    w95_input_int(ctx, "##minimum", &state->minimum);
-    demo_widget_field_caption(ctx, "Maximum (integer)");
-    w95_input_int(ctx, "##maximum", &state->maximum);
-    demo_widget_field_caption(ctx, "Value (decimal)");
-    w95_input_float(ctx, "##decimal", &state->value);
+
+    if(demo_field_begin(ctx, "Minimum (integer)")){
+        w95_input_int(ctx, "##minimum", &state->minimum);
+        w95_end_container(ctx);
+    }
+
+    if(demo_field_begin(ctx, "Maximum (integer)")){
+        w95_input_int(ctx, "##maximum", &state->maximum);
+        w95_end_container(ctx);
+    }
+
+    if(demo_field_begin(ctx, "Value (decimal)")){
+        w95_input_float(ctx, "##decimal", &state->value);
+        w95_end_container(ctx);
+    }
 
     float minimum = (float)state->minimum, maximum = (float)state->maximum;
 
@@ -77,29 +93,44 @@ static void demo_widget_inputs(s_w95 *ctx, s_demo_widget_data *state){
         return;
     }
 
-    demo_widget_field_caption(ctx, "Step size");
-    w95_stepper_float(ctx, "##step-size", &state->step, 0.25f, 100.0f, 0.25f);
-    demo_widget_field_caption(ctx, "Decimal stepper");
-    w95_stepper_float(ctx, "##step-value", &state->value, minimum, maximum, state->step);
-    demo_widget_field_caption(ctx, "Slider");
-    w95_slider(ctx, "##range", &state->value, minimum, maximum);
+    if(demo_field_begin(ctx, "Step size")){
+        w95_stepper_float(ctx, "##step-size", &state->step, 0.25f, 100.0f, 0.25f);
+        w95_end_container(ctx);
+    }
+
+    if(demo_field_begin(ctx, "Decimal stepper")){
+        w95_stepper_float(ctx, "##step-value", &state->value, minimum, maximum, state->step);
+        w95_end_container(ctx);
+    }
+
+    if(demo_field_begin(ctx, "Slider")){
+        w95_slider(ctx, "##range", &state->value, minimum, maximum);
+        w95_end_container(ctx);
+    }
+
     float fraction = (float)(((double)state->value - minimum) / ((double)maximum - minimum));
     char percent[32];
     snprintf(percent, sizeof(percent), "Progress (%.0f%%)", 100.0 * fraction);
-    demo_widget_field_caption(ctx, percent);
-    w95_progress(ctx, fraction);
+    if(demo_field_begin(ctx, percent)){
+        w95_progress(ctx, fraction);
+        w95_end_container(ctx);
+    }
 }
 
 /*========================================================================*/
 
 static void demo_widget_lists(s_w95 *ctx, s_demo_widget_data *state){
-    demo_widget_field_caption(ctx, "Item count (0-8)");
-    w95_stepper_int(ctx, "##count", &state->list_count, 0, DEMO_PROGRAM_COUNT, 1);
-    demo_widget_field_caption(ctx, "Visible rows (1-8)");
-    w95_stepper_int(ctx, "##visible", &state->list_rows, 1, DEMO_PROGRAM_COUNT, 1);
+    if(demo_field_begin(ctx, "Item count (0-8)")){
+        w95_stepper_int(ctx, "##count", &state->list_count, 0, DEMO_PROGRAM_COUNT, 1);
+        w95_end_container(ctx);
+    }
+
+    if(demo_field_begin(ctx, "Visible rows (1-8)")){
+        w95_stepper_int(ctx, "##visible", &state->list_rows, 1, DEMO_PROGRAM_COUNT, 1);
+        w95_end_container(ctx);
+    }
 
     w95_checkbox(ctx, "Multiple selection", &state->multiple);
-    w95_same_line(ctx);
 
     if(w95_button(ctx, "Clear selection")){
         memset(state->selection, 0, sizeof(state->selection));
@@ -111,8 +142,8 @@ static void demo_widget_lists(s_w95 *ctx, s_demo_widget_data *state){
     }
 
     w95_separator(ctx);
-    demo_widget_field_caption(ctx, "List box");
-    w95_next_size(ctx, 0, 4 + state->list_rows * w95_style(ctx)->row_h);
+    w95_label(ctx, "List box");
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 4 + state->list_rows * w95_style(ctx)->row_h, .policy = W95_SIZE_FIXED}});
 
     if(state->multiple){
         w95_listbox_multi(ctx, "##multiple-programs", demo_widget_programs, state->list_count, state->selection);
@@ -130,8 +161,11 @@ static void demo_widget_lists(s_w95 *ctx, s_demo_widget_data *state){
     }
 
     w95_listbox(ctx, "##program-list", demo_widget_programs, state->list_count, &state->selected);
-    demo_widget_field_caption(ctx, "Combo box");
-    w95_combo(ctx, "##program-combo", demo_widget_programs, state->list_count, &state->selected);
+
+    if(demo_field_begin(ctx, "Combo box")){
+        w95_combo(ctx, "##program-combo", demo_widget_programs, state->list_count, &state->selected);
+        w95_end_container(ctx);
+    }
 
     char status[96] = "No program selected.";
 
@@ -159,7 +193,7 @@ static void demo_widget_table_cell(s_w95 *ctx, int row, int column, void *user){
     int program = state->order[row];
 
     if(column == 2){
-        w95_next_size(ctx, 0, w95_available(ctx).h);
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y.policy = W95_SIZE_EXPANDING});
         w95_edit(ctx, demo_widget_programs[program], state->program_notes[program], sizeof(state->program_notes[program]), true);
     }else{
         w95_label(ctx, demo_widget_cell_text(state, program, column));
@@ -222,16 +256,21 @@ static void demo_widget_table(s_w95 *ctx, s_demo_widget_data *state){
         flags |= W95_TABLE_SELECT_CELL;
     }
 
-    if(w95_table(ctx, "##accessories", state->columns, 3, DEMO_PROGRAM_COUNT, state->row_height, 155, flags, &state->table, demo_widget_table_cell, state)){
+    if(w95_table(ctx, "##accessories", state->columns, 3, DEMO_PROGRAM_COUNT, state->row_height, flags, &state->table, demo_widget_table_cell, state)){
         demo_widget_sort_table(state);
     }
 
-    demo_widget_field_caption(ctx, "Selection");
-    w95_combo(ctx, "##selection-mode", selection_modes, 3, &state->selection_mode);
-    demo_widget_field_caption(ctx, "Row height (20-60)");
-    w95_input_int(ctx, "##row-height", &state->row_height);
+    if(demo_field_begin(ctx, "Selection")){
+        w95_combo(ctx, "##selection-mode", selection_modes, 3, &state->selection_mode);
+        w95_end_container(ctx);
+    }
+
+    if(demo_field_begin(ctx, "Row height (20-60)")){
+        w95_input_int(ctx, "##row-height", &state->row_height);
+        w95_end_container(ctx);
+    }
     state->row_height = demo_widget_clamp(state->row_height, 20, 60);
-    demo_widget_field_caption(ctx, "Program column");
+    w95_label(ctx, "Program column");
 
     if(w95_combo(ctx, "##sizing", width_modes, 3, &state->width_mode)){
         state->columns[0].mode = (e_w95_col_size)state->width_mode;
@@ -246,16 +285,14 @@ static void demo_widget_table(s_w95 *ctx, s_demo_widget_data *state){
     }
 
     w95_separator(ctx);
-    int column_width = w95_fraction(ctx, 0.5f);
+    if(w95_panel_begin(ctx, "table options", 0)){
+        w95_layout_grid(ctx, 2);
 
-    for(size_t i = 0; i < sizeof(options) / sizeof(options[0]); ++i){
-        if(i % 2 == 0){
-            w95_next_size(ctx, column_width, 0);
-        }else{
-            w95_same_line(ctx);
+        for(size_t i = 0; i < sizeof(options) / sizeof(options[0]); ++i){
+            demo_widget_flag(ctx, options[i].title, &state->table_flags, options[i].bit);
         }
 
-        demo_widget_flag(ctx, options[i].title, &state->table_flags, options[i].bit);
+        w95_end_container(ctx);
     }
 
     demo_widget_flag(ctx, "Scroll notes before table", &state->table_flags, W95_TABLE_CHILD_WHEEL);

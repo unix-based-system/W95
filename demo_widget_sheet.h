@@ -155,16 +155,20 @@ static void demo_widget_sheet(s_w95 *ctx, s_demo_sheet *demo, s_w95_image image)
     }
 
     w95_label(ctx, "Supply orders");
-    w95_checkbox(ctx, "Freeze item and title", &demo->freeze);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Striped rows", &demo->stripes);
+
+    if(demo_row_begin(ctx, "sheet options")){
+        w95_checkbox(ctx, "Freeze item and title", &demo->freeze);
+
+        w95_checkbox(ctx, "Striped rows", &demo->stripes);
+        w95_end_container(ctx);
+    }
     demo->config = (s_w95_sheet_config){
         .row_height = 24, .column_width = 92, .type_to_edit = true,
         .frozen_rows = demo->freeze, .frozen_columns = demo->freeze,
         .flags = W95_SHEET_CONTEXT_MENU | (demo->stripes ? W95_SHEET_STRIPED : 0u),
         .style = demo_sheet_style, .draw = demo_sheet_draw, .validate = demo_sheet_validate, .event = demo_sheet_event, .user = demo
     };
-    w95_sheet_view(ctx, "orders", demo->orders, 280, &demo->view, &demo->config);
+    w95_sheet_view(ctx, "orders", demo->orders, &demo->view, &demo->config);
     w95_status(ctx, demo->status);
     w95_label(ctx, "F2 to edit. Drag to select. Ctrl+C / Ctrl+V to copy and paste.");
     w95_label(ctx, "Ctrl+End jumps to the last entry in row 1,000,000.");

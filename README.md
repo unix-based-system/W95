@@ -8,6 +8,14 @@ A single-header, immediate-mode GUI library written in C99. Each frame, the appl
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
 
+## Hierarchical layouts
+
+Run `build/demo --layouts` to open the layout showcase. Resize its window, add a channel, change its alignment, or switch to **Output** and drag the divider between the plot and table.
+
+Every window, tab page, group and panel has a client layout. Controls use a vertical box by default. Choose a horizontal box or grid to share space, span cells or align controls across rows. The C API also supports constructing and measuring a layout tree before submitting the first frame. [Layout guide and migration examples](docs/layout.md) · [Showcase source](demo_widget_layouts.h)
+
+![Signal setup with nested groups, a spanning source panel and resizable channel controls](docs/widgets/hierarchical-layouts.png)
+
 ## Project workspace and extended controls
 
 Run `build/demo --workspace` to open a project tree beside the C source editor. Drag a tab to another edge, hold Ctrl while dragging to detach it, or activate **Splitters** to resize three columns and two nested rows. **Save layout** and **Restore** also preserve the splitter positions.
@@ -329,7 +337,7 @@ Initialize `prefs->open` to true. With a current GLFW OpenGL 3.3 context, create
 ```c
 glfwPollEvents();
 w95_glfw_begin(backend, 1);
-s_w95_rect desktop = w95_available(ctx);
+s_w95_rect desktop = w95_client_rect(ctx);
 w95_fill(ctx, desktop, w95_style(ctx)->desktop);
 w95_workspace(ctx, desktop);
 show_preferences(ctx, prefs);
@@ -346,13 +354,13 @@ The API reference covers identity scopes, input ownership, theme settings, layou
 
 ![The Plot Gallery showing aligned daily candlestick prices and traded volume](docs/plots.png)
 
-Submit a plot anywhere a widget can occupy a layout slot. A width of zero fills the available row. This example uses the sample indices as X coordinates and lets both axes fit the data.
+Submit a plot anywhere a widget can occupy a layout slot. The plot expands to fill its assigned cell. This example uses the sample indices as X coordinates and lets both axes fit the data.
 
 ```c
 void show_temperature(s_w95 *ctx){
     static const double readings[] = {18.4, 19.1, 21.7, 20.8, 19.6};
 
-    if(w95_plot_begin(ctx, "Temperature", 0, 200, W95_PLOT_CROSSHAIR | W95_PLOT_TOOLTIPS)){
+    if(w95_plot_begin(ctx, "Temperature", W95_PLOT_CROSSHAIR | W95_PLOT_TOOLTIPS)){
         w95_plot_axis(ctx, true, 0, (s_w95_axis){.label = "Degrees C"});
         w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Probe A", .marker = W95_MARKER_CIRCLE}, w95_xy(NULL, readings, 5), (s_w95_plot_options){0});
         w95_plot_end(ctx);

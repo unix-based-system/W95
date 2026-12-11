@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -59,31 +60,33 @@ static void widget_frame(s_w95 *ctx, s_widget_test *t, s_w95_input input){
     t->first = INT_MAX;
     input.time = ++t->frame / 60.0;
     w95_begin_frame(ctx, 640, 480, &input);
-    w95_next_rect(ctx, (s_w95_rect){10, 10, 200, 26});
+    test_layout_fixture(ctx, (s_w95_rect){10, 10, 200, 26});
     if(t->masked){
         w95_password(ctx, "name", t->text, sizeof(t->text));
     }else{
         w95_edit(ctx, "name", t->text, sizeof(t->text), false);
     }
-    w95_next_rect(ctx, (s_w95_rect){10, 40, 200, 26});
+    test_layout_fixture(ctx, (s_w95_rect){10, 40, 200, 26});
     w95_checkbox(ctx, "enabled", &t->checked);
-    w95_next_rect(ctx, (s_w95_rect){10, 74, 200, 26});
+    test_layout_fixture(ctx, (s_w95_rect){10, 74, 200, 26});
     w95_combo(ctx, "choice", widget_items, 12, &t->choice);
-    w95_next_rect(ctx, (s_w95_rect){220, 10, 140, 100});
+    test_layout_fixture(ctx, (s_w95_rect){220, 10, 140, 100});
     w95_listbox(ctx, "list", widget_items, 12, &t->list_row);
-    w95_next_rect(ctx, (s_w95_rect){370, 10, 200, 92});
+    test_layout_fixture(ctx, (s_w95_rect){370, 10, 200, 92});
     w95_edit(ctx, "notes", t->notes, sizeof(t->notes), true);
-    w95_next_rect(ctx, (s_w95_rect){220, 130, 200, 120});
+    test_layout_fixture(ctx, (s_w95_rect){220, 130, 200, 120});
     s_w95_tab tabs[] = {{"One", 65, NULL}, {"Two", 65, &t->close_tab}};
 
-    if(w95_tabs_begin(ctx, "tabs", tabs, 2, &t->tab, 120)){
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 120, .policy = W95_SIZE_FIXED}});
+    if(w95_tabs_begin(ctx, "tabs", tabs, 2, &t->tab)){
         w95_label(ctx, tabs[t->tab].label);
         w95_tabs_end(ctx);
     }
 
-    w95_next_rect(ctx, (s_w95_rect){10, 280, 300, 160});
+    test_layout_fixture(ctx, (s_w95_rect){10, 280, 300, 160});
     unsigned flags = W95_TABLE_FIXED_HEADER | W95_TABLE_HEADER | W95_TABLE_SORT | W95_TABLE_RESIZE | W95_TABLE_SELECT_ROW | W95_TABLE_ROW_HEADER;
-    w95_table(ctx, "directory", t->columns, 3, 1000000, 18, 160, flags, &t->table, widget_cell, t);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 160, .policy = W95_SIZE_FIXED}});
+    w95_table(ctx, "directory", t->columns, 3, 1000000, 18, flags, &t->table, widget_cell, t);
     w95_end_frame(ctx);
 
     assert(!w95_error(ctx));
@@ -139,7 +142,7 @@ static void test_value_label(void){
         s_w95_rect cell = cells[i];
         int scale = scales[i];
         w95_begin_frame(ctx, 120, 60, NULL);
-        w95_next_rect(ctx, cell);
+        test_layout_fixture(ctx, cell);
         w95_value_label(ctx, "€\nunused", W95_RIGHT, 0x116622ffu, 2);
         w95_end_frame(ctx);
 
@@ -211,7 +214,7 @@ static void test_status_light_colors(void){
 static bool widget_multi_frame(s_w95 *ctx, uint8_t bits[2], int count, s_w95_input input, bool disabled){
     w95_begin_frame(ctx, 200, 320, &input);
     w95_set_disabled(ctx, disabled);
-    w95_next_rect(ctx, (s_w95_rect){0, 0, 160, 300});
+    test_layout_fixture(ctx, (s_w95_rect){0, 0, 160, 300});
     bool changed = w95_listbox_multi(ctx, "programs", widget_items, count, bits);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
@@ -327,6 +330,9 @@ void test_widgets(void){
     widget_frame(ctx, &t, (s_w95_input){.key = {[W95_KEY_END] = true}});
     assert(t.table.selected_row == 999999 && t.first > 999980);
 
+    //<----- let the layout cache release cells that scrolled off screen before sampling.
+    widget_frame(ctx, &t, (s_w95_input){0});
+    widget_frame(ctx, &t, (s_w95_input){0});
     size_t bytes = w95_memory_used(ctx);
 
     for(int i = 0; i < 60; ++i){

@@ -29,7 +29,8 @@ static bool queue_frame(s_w95 *ctx, int *selected, s_w95_list_move *move, s_w95_
     static const char *const names[] = {"One", "Two", "Three", "Four", "Five", "Six"};
     w95_begin_frame(ctx, 200, 150, &input);
     w95_set_disabled(ctx, disabled);
-    bool changed = w95_reorder_list(ctx, "queue", names, 6, 112, selected, move);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 112, .policy = W95_SIZE_FIXED}});
+    bool changed = w95_reorder_list(ctx, "queue", names, 6, selected, move);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 
@@ -96,7 +97,8 @@ static bool log_frame(s_w95 *ctx, s_log_test *t, s_w95_input input){
     t->calls = 0;
     t->last = -1;
     w95_begin_frame(ctx, 250, 140, &input);
-    bool changed = w95_log_view(ctx, "events", t->count, 58, t->filter, &t->selected, test_log_entry, t);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 58, .policy = W95_SIZE_FIXED}});
+    bool changed = w95_log_view(ctx, "events", t->count, t->filter, &t->selected, test_log_entry, t);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 

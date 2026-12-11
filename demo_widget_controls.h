@@ -57,24 +57,25 @@ static void demo_widget_display(s_w95 *ctx, s_demo_widget_controls *state, s_w95
     s_w95_color bg = state->filled ? style->field : 0u;
     e_w95_align align = (e_w95_align)state->align;
 
-    demo_widget_field_caption(ctx, "Widget");
-    w95_combo(ctx, "##display-sample", samples, 4, &state->display_sample);
+    if(demo_field_begin(ctx, "Widget")){
+        w95_combo(ctx, "##display-sample", samples, 4, &state->display_sample);
+        w95_end_container(ctx);
+    }
 
-    if(w95_group_begin(ctx, "Preview", 118)){
+    if(w95_group_begin(ctx, "Preview")){
         switch(state->display_sample){
             case 0: {
-                int width = w95_available(ctx).w;
-                w95_next_size(ctx, width < 225 ? width : 225, 64);
+                w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 225, .maximum = 225}, .y.preferred = 64});
                 w95_label_ex(ctx, state->label, align, state->ink, bg, state->wrap);
                 break;
             }
             case 1:
-                w95_next_size(ctx, 0, 88);
+                w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 88, .policy = W95_SIZE_FIXED}});
                 w95_value_label(ctx, state->value, align, state->ink, state->max_scale);
                 break;
             case 2:
                 image.width = image.height = 16 + state->icon_size * 8;
-                w95_next_size(ctx, 0, 64);
+                w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 64, .policy = W95_SIZE_FIXED}});
                 w95_image_label(ctx, image, state->image_caption, align, bg);
                 break;
             case 3:
@@ -89,39 +90,57 @@ static void demo_widget_display(s_w95 *ctx, s_demo_widget_controls *state, s_w95
     const size_t capacities[] = {sizeof(state->label), sizeof(state->value), sizeof(state->image_caption), sizeof(state->light_caption)};
     static const char *const caption_ids[] = {"##label-text", "##value-text", "##image-text", "##light-text"};
 
-    demo_widget_field_caption(ctx, "Text");
-    w95_edit(ctx, caption_ids[state->display_sample], captions[state->display_sample], capacities[state->display_sample], false);
+    if(demo_field_begin(ctx, "Text")){
+        w95_edit(ctx, caption_ids[state->display_sample], captions[state->display_sample], capacities[state->display_sample], false);
+        w95_end_container(ctx);
+    }
 
     if(state->display_sample < 3){
-        demo_widget_field_caption(ctx, "Alignment");
-        w95_combo(ctx, "##label-align", alignment, 3, &state->align);
+        if(demo_field_begin(ctx, "Alignment")){
+            w95_combo(ctx, "##label-align", alignment, 3, &state->align);
+            w95_end_container(ctx);
+        }
     }
 
     if(state->display_sample < 2){
-        demo_widget_field_caption(ctx, "Text color");
-        w95_color_picker(ctx, "##label-ink", &state->ink, state->edit_alpha);
+        if(demo_field_begin(ctx, "Text color")){
+            w95_color_picker(ctx, "##label-ink", &state->ink, state->edit_alpha);
+            w95_end_container(ctx);
+        }
+
         w95_checkbox(ctx, "Edit alpha channel", &state->edit_alpha);
     }
 
     switch(state->display_sample){
         case 0:
-            w95_checkbox(ctx, "Word wrap", &state->wrap);
-            w95_same_line(ctx);
-            w95_checkbox(ctx, "Fill background", &state->filled);
+            if(demo_row_begin(ctx, "label options")){
+                w95_checkbox(ctx, "Word wrap", &state->wrap);
+
+                w95_checkbox(ctx, "Fill background", &state->filled);
+                w95_end_container(ctx);
+            }
             break;
         case 1:
-            demo_widget_field_caption(ctx, "Max scale (1-16)");
-            w95_input_int(ctx, "##value-scale", &state->max_scale);
+            if(demo_field_begin(ctx, "Max scale (1-16)")){
+                w95_input_int(ctx, "##value-scale", &state->max_scale);
+                w95_end_container(ctx);
+            }
             state->max_scale = demo_widget_clamp(state->max_scale, 1, 16);
             break;
         case 2:
-            demo_widget_field_caption(ctx, "Image size");
-            w95_combo(ctx, "##image-size", icon_sizes, 3, &state->icon_size);
+            if(demo_field_begin(ctx, "Image size")){
+                w95_combo(ctx, "##image-size", icon_sizes, 3, &state->icon_size);
+                w95_end_container(ctx);
+            }
+
             w95_checkbox(ctx, "Fill background", &state->filled);
             break;
         case 3:
-            demo_widget_field_caption(ctx, "Lens color");
-            demo_light_selector(ctx, &state->light_color, false);
+            if(demo_field_begin(ctx, "Lens color")){
+                demo_light_selector(ctx, &state->light_color, false);
+                w95_end_container(ctx);
+            }
+
             w95_checkbox(ctx, "Lit", &state->lit);
             break;
     }
@@ -134,15 +153,22 @@ static void demo_widget_buttons(s_w95 *ctx, s_demo_widget_controls *state, s_w95
     static const char *const checks[] = {"Clear", "Checked", "Mixed"};
     char status[96];
 
-    demo_widget_field_caption(ctx, "Button style");
-    w95_combo(ctx, "##button-kind", kinds, 3, &state->button_kind);
-    w95_checkbox(ctx, "Disabled", &state->disabled);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Icon only", &state->icon_only);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Show tooltips", &state->tips);
+    if(demo_field_begin(ctx, "Button style")){
+        w95_combo(ctx, "##button-kind", kinds, 3, &state->button_kind);
+        w95_end_container(ctx);
+    }
 
-    if(w95_group_begin(ctx, "Push buttons", 64)){
+    if(demo_row_begin(ctx, "button options")){
+        w95_checkbox(ctx, "Disabled", &state->disabled);
+
+        w95_checkbox(ctx, "Icon only", &state->icon_only);
+
+        w95_checkbox(ctx, "Show tooltips", &state->tips);
+        w95_end_container(ctx);
+    }
+
+    if(w95_group_begin(ctx, "Push buttons")){
+        w95_layout_box(ctx, W95_LAYOUT_HBOX);
         w95_set_disabled(ctx, state->disabled);
 
         if(w95_button_ex(ctx, "Press", (e_w95_button_kind)state->button_kind)){
@@ -153,8 +179,6 @@ static void demo_widget_buttons(s_w95 *ctx, s_demo_widget_controls *state, s_w95
             w95_tooltip(ctx, "Add one to the press count");
         }
 
-        w95_same_line(ctx);
-
         if(w95_image_button(ctx, state->icon_only ? "##image-press" : "Image button##image-press", image)){
             ++state->presses;
         }
@@ -162,8 +186,6 @@ static void demo_widget_buttons(s_w95 *ctx, s_demo_widget_controls *state, s_w95
         if(state->tips){
             w95_tooltip(ctx, "Add one with the image button");
         }
-
-        w95_same_line(ctx);
 
         if(w95_button(ctx, "Reset count")){
             state->presses = 0u;
@@ -177,16 +199,25 @@ static void demo_widget_buttons(s_w95 *ctx, s_demo_widget_controls *state, s_w95
         w95_group_end(ctx);
     }
 
-    if(w95_group_begin(ctx, "Toggle and choices", 122)){
+    if(w95_group_begin(ctx, "Toggle and choices")){
         w95_set_disabled(ctx, state->disabled);
-        w95_toggle(ctx, "Toggle", &state->latched);
-        w95_same_line(ctx);
-        w95_checkbox(ctx, "Check box", &state->checked);
-        w95_same_line(ctx);
-        w95_check3(ctx, "Three-state", &state->check_state);
-        w95_radio(ctx, "Option A", &state->radio, 0);
-        w95_same_line(ctx);
-        w95_radio(ctx, "Option B", &state->radio, 1);
+
+        if(demo_row_begin(ctx, "toggle options")){
+            w95_toggle(ctx, "Toggle", &state->latched);
+
+            w95_checkbox(ctx, "Check box", &state->checked);
+
+            w95_check3(ctx, "Three-state", &state->check_state);
+            w95_end_container(ctx);
+        }
+
+        if(demo_row_begin(ctx, "radio choices")){
+            w95_radio(ctx, "Option A", &state->radio, 0);
+
+            w95_radio(ctx, "Option B", &state->radio, 1);
+            w95_end_container(ctx);
+        }
+
         w95_set_disabled(ctx, false);
 
         snprintf(status, sizeof(status), "Toggle %s   |   Check box %s   |   Three-state %s", state->latched ? "on" : "off", state->checked ? "on" : "off", checks[state->check_state]);
@@ -202,50 +233,67 @@ static void demo_widget_buttons(s_w95 *ctx, s_demo_widget_controls *state, s_w95
 
 static void demo_widget_layout(s_w95 *ctx, s_demo_widget_controls *state){
     static const char *const samples[] = {"Group box", "Tabs", "Scrollbar"};
-    const s_w95_style *style = w95_style(ctx);
-
-    demo_widget_field_caption(ctx, "Widget");
-    w95_combo(ctx, "##layout-sample", samples, 3, &state->layout_sample);
+    if(demo_field_begin(ctx, "Widget")){
+        w95_combo(ctx, "##layout-sample", samples, 3, &state->layout_sample);
+        w95_end_container(ctx);
+    }
 
     if(state->layout_sample == 0){
         static const char *const group_sizes[] = {"Fit contents", "152 pixels"};
-        demo_widget_field_caption(ctx, "Group height");
-        w95_combo(ctx, "##group-height", group_sizes, 2, &state->group_size);
-        w95_checkbox(ctx, "Show group title", &state->titled);
-        w95_same_line(ctx);
-        w95_checkbox(ctx, "Horizontal flow", &state->horizontal);
-        int rows = state->horizontal ? 1 : 3;
-        int height = (state->titled ? W95_FONT_LINE : 2) + 2 * style->padding + rows * style->control_h + (rows - 1) * style->spacing;
+        if(demo_field_begin(ctx, "Group height")){
+            w95_combo(ctx, "##group-height", group_sizes, 2, &state->group_size);
+            w95_end_container(ctx);
+        }
 
-        if(w95_group_begin(ctx, state->titled ? "File properties" : "", state->group_size ? 152 : height)){
+        if(demo_row_begin(ctx, "group options")){
+            w95_checkbox(ctx, "Show group title", &state->titled);
+
+            w95_checkbox(ctx, "Horizontal flow", &state->horizontal);
+            w95_end_container(ctx);
+        }
+
+        if(state->group_size){
+            w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 152, .policy = W95_SIZE_FIXED}});
+        }
+
+        if(w95_group_begin(ctx, state->titled ? "File properties" : "")){
             static const char *const labels[] = {"Readme.txt", "Text file", "1 KB"};
-            w95_horizontal(ctx, state->horizontal);
+            w95_layout_box(ctx, state->horizontal ? W95_LAYOUT_HBOX : W95_LAYOUT_VBOX);
 
             for(size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i){
-                w95_next_size(ctx, 68, 0);
                 w95_status(ctx, labels[i]);
             }
 
             w95_group_end(ctx);
         }
     }else if(state->layout_sample == 1){
-        w95_checkbox(ctx, "Fixed tab width", &state->wide_tabs);
-        w95_same_line(ctx);
-        w95_checkbox(ctx, "Show Notes tab", &state->extra_tab);
+        if(demo_row_begin(ctx, "tab options")){
+            w95_checkbox(ctx, "Fixed tab width", &state->wide_tabs);
+
+            w95_checkbox(ctx, "Show Notes tab", &state->extra_tab);
+            w95_end_container(ctx);
+        }
+
         int width = state->wide_tabs ? 144 : 0;
         s_w95_tab tabs[] = {{"General", width, NULL}, {"Details", width, NULL}, {"Notes", width, &state->extra_tab}};
 
-        if(w95_tabs_begin(ctx, "##layout-tabs", tabs, 3, &state->tab, 114)){
+        if(w95_tabs_begin(ctx, "##layout-tabs", tabs, 3, &state->tab)){
             static const char *const text[] = {"Readme.txt\nText document", "Size: 1,024 bytes\nEncoding: UTF-8", "Close this tab with its x button."};
             w95_label(ctx, text[state->tab]);
             w95_tabs_end(ctx);
         }
     }else{
         w95_checkbox(ctx, "Vertical scrollbar", &state->vertical_scroll);
-        demo_widget_field_caption(ctx, "Total rows");
-        w95_input_int(ctx, "##scroll-items", &state->scroll_items);
-        demo_widget_field_caption(ctx, "Rows per page");
-        w95_input_int(ctx, "##scroll-page", &state->page_size);
+
+        if(demo_field_begin(ctx, "Total rows")){
+            w95_input_int(ctx, "##scroll-items", &state->scroll_items);
+            w95_end_container(ctx);
+        }
+
+        if(demo_field_begin(ctx, "Rows per page")){
+            w95_input_int(ctx, "##scroll-page", &state->page_size);
+            w95_end_container(ctx);
+        }
 
         if(state->scroll_items < 1){
             state->scroll_items = 1;
@@ -253,9 +301,8 @@ static void demo_widget_layout(s_w95 *ctx, s_demo_widget_controls *state){
 
         state->page_size = demo_widget_clamp(state->page_size, 1, state->scroll_items);
 
-        if(w95_group_begin(ctx, "Scroll range", state->vertical_scroll ? 172 : 84)){
-            s_w95_rect bar = w95_place(ctx, state->vertical_scroll ? style->scrollbar : 0, state->vertical_scroll ? 112 : style->scrollbar);
-            w95_scrollbar(ctx, "##sample-scroll", bar, state->vertical_scroll, &state->offset, state->scroll_items, state->page_size);
+        if(w95_group_begin(ctx, "Scroll range")){
+            w95_scrollbar(ctx, "##sample-scroll", state->vertical_scroll, &state->offset, state->scroll_items, state->page_size);
             char range[80];
             snprintf(range, sizeof(range), "Rows %d to %d of %d", state->offset + 1, state->offset + state->page_size, state->scroll_items);
             w95_status(ctx, range);

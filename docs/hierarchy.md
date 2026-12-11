@@ -25,7 +25,7 @@ Creation uses one allocation proportional to node count. Sorts reuse the project
 
 ## Tree table
 
-`w95_tree_table(ctx, label, tree, columns, column_count, row_height, height, view)` places a tree table in the current layout. `columns` points to `column_count` writable `s_w95_column` descriptors. Dragging a heading separator updates `override_width`. The first column holds the hierarchy. Click its heading to sort labels. Supply a comparator to enable sorting of other columns. `row_height` and `height` use logical pixels. A nonpositive row height uses the style row height and a nonpositive height uses six style rows. The return value reports selection, active cell, expansion, content or sort changes. Read the column descriptors directly for width changes.
+`w95_tree_table(ctx, label, tree, columns, column_count, row_height, view)` places a tree table in the current layout. `columns` points to `column_count` writable `s_w95_column` descriptors. Dragging a heading separator updates `override_width`. The first column holds the hierarchy. Click its heading to sort labels. Supply a comparator to enable sorting of other columns. A nonpositive `row_height` uses the style row height. The return value reports selection, active cell, expansion, content or sort changes. Read the column descriptors directly for width changes.
 
 `s_w95_tree_view` is application-owned and persists across frames.
 
@@ -58,7 +58,7 @@ s_w95_column columns[] = {{"Filename", W95_COL_FIXED, 140, 0}};
 s_w95_tree_view view = {.node = -1};
 
 //<----- submit inside the frame while files is available.
-w95_tree_table(ctx, "Project", files, columns, 1, 20, 180, &view);
+w95_tree_table(ctx, "Project", files, columns, 1, 20, &view);
 
 //<----- release at application teardown.
 w95_hierarchy_destroy(files);
@@ -66,12 +66,12 @@ w95_hierarchy_destroy(files);
 
 ## Column browser
 
-`w95_column_view(ctx, label, tree, column_width, height, selected)` displays the roots and successive sibling lists for the selected path. `column_width` must be positive. `height` is the frame height in logical pixels. `selected` is a writable stable node ID or `-1`. Selecting a branch displays its children in the next column, independently of tree-table expansion. Column order follows the shared model's sibling order. Use the horizontal scrollbar for a path wider than its container. The return value reports a selection change. Right enters the highlighted branch and Left returns to its parent. Each sibling list supports mouse selection, Up/Down, Home/End, Page Up/Down and vertical scrolling.
+`w95_column_view(ctx, label, tree, column_width, selected)` displays the roots and successive sibling lists for the selected path. `column_width` must be positive. `selected` is a writable stable node ID or `-1`. Selecting a branch displays its children in the next column, independently of tree-table expansion. Column order follows the shared model's sibling order. Use the horizontal scrollbar for a path wider than its container. The return value reports a selection change. Right enters the highlighted branch and Left returns to its parent. Each sibling list supports mouse selection, Up/Down, Home/End, Page Up/Down and vertical scrolling.
 
 ## Virtual list and checklist
 
-`w95_virtual_list(ctx, label, count, row_height, height, selected, selection, item, offset, user)` displays `count` logical rows. Only clipped-in rows call the existing `w95_icon_fn item(index, user)` to fetch a borrowed caption and optional image. The caption may use a scratch buffer valid until the next call. The callback is required for a nonempty list. Use a fixed `row_height` in logical pixels, or a nonpositive value for the style row height. `height` defaults to six style rows when nonpositive. `selected` is a writable cursor index, initially `-1` if empty. `selection` is an optional application-owned packed bitset with the same convention as the tree table. The return value reports selection or cursor changes. The view stores a scroll position and selection anchor and allocates no per-item storage.
+`w95_virtual_list(ctx, label, count, row_height, selected, selection, item, offset, user)` displays `count` logical rows. Only clipped-in rows call the existing `w95_icon_fn item(index, user)` to fetch a borrowed caption and optional image. The caption may use a scratch buffer valid until the next call. The callback is required for a nonempty list. Use a fixed `row_height` in logical pixels, or a nonpositive value for the style row height. `selected` is a writable cursor index, initially `-1` if empty. `selection` is an optional application-owned packed bitset with the same convention as the tree table. The return value reports selection or cursor changes. The view stores a scroll position and selection anchor and allocates no per-item storage.
 
 For variable row heights provide `w95_row_offset_fn offset(boundary, user)`. It returns the cumulative logical pixel position of the boundary, starting at zero, increasing strictly through `boundary == count`. Each row height must fit in an `int` and the total extent must fit within `INT64_MAX / 2`. The function uses a binary search to find the first clipped-in row. Boundary lookups may occur outside the viewport. For constant-time lookups, compute offsets arithmetically or supply an application index. Very large extents use a scaled scrollbar while keyboard navigation retains exact row indices. A `NULL` callback selects fixed-height arithmetic.
 
-`w95_checklist(ctx, label, items, count, height, selected, selection)` uses the same list view and selection conventions. Supply `count` writable `s_w95_check_item` values. Each record has a borrowed UTF-8 `label`, an independent integer `check` state and optional `flags` from `e_w95_item_flag`. Click a box or press Space to toggle it. Ctrl+Space changes selection without changing its check state. Ctrl+A selects enabled items. Set `items[i].check` directly to change a state programmatically. The return value includes checkbox, selection and cursor changes. A zero count accepts `NULL` items.
+`w95_checklist(ctx, label, items, count, selected, selection)` uses the same list view and selection conventions. Supply `count` writable `s_w95_check_item` values. Each record has a borrowed UTF-8 `label`, an independent integer `check` state and optional `flags` from `e_w95_item_flag`. Click a box or press Space to toggle it. Ctrl+Space changes selection without changing its check state. Ctrl+A selects enabled items. Set `items[i].check` directly to change a state programmatically. The return value includes checkbox, selection and cursor changes. A zero count accepts `NULL` items.

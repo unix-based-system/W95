@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <string.h>
 
@@ -21,16 +22,16 @@ static void editor_frame(s_w95 *ctx, s_editor_test *t, s_w95_input input){
     input.time = t->time += 0.21;
     w95_begin_frame(ctx, 420, 400, &input);
     w95_set_disabled(ctx, t->disabled);
-    w95_next_rect(ctx, (s_w95_rect){12, 12, 180, 24});
+    test_layout_fixture(ctx, (s_w95_rect){12, 12, 180, 24});
     w95_edit_combo(ctx, "choice", t->text, sizeof(t->text), files, 5, &t->index, t->free_text);
-    w95_next_rect(ctx, (s_w95_rect){220, 12, 160, 24});
+    test_layout_fixture(ctx, (s_w95_rect){220, 12, 160, 24});
     int command = w95_split_button(ctx, "Open", 1, menu, 2);
 
     if(command){
         t->command = command;
     }
 
-    w95_next_rect(ctx, (s_w95_rect){12, 250, 180, 24});
+    test_layout_fixture(ctx, (s_w95_rect){12, 250, 180, 24});
     w95_date_picker(ctx, "date", &t->date, &lo, &hi, NULL);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
