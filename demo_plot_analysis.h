@@ -1,7 +1,7 @@
 
 /*========================================================================*/
 
-static void gallery_analysis(s_w95 *ctx, s_demo_gallery *g, int height, int example){
+static void gallery_analysis(s_w95 *ctx, s_demo_gallery *g, int example){
     static const char *const titles[] = {
         "Calibration repeatability", "Paired sensor readings", "Calibration residuals", "Exposure-weighted residuals",
         "Frequency sweep", "Two-tone signal", "Delayed impulse angle", "Delayed impulse phase", "Sensor power",
@@ -20,7 +20,7 @@ static void gallery_analysis(s_w95 *ctx, s_demo_gallery *g, int height, int exam
         return;
     }
 
-    if(!gallery_begin(ctx, titles[example], height, xlabels[example], ylabels[example], 0)){
+    if(!gallery_begin(ctx, titles[example], xlabels[example], ylabels[example], 0)){
         return;
     }
 

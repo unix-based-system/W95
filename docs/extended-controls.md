@@ -43,7 +43,7 @@ With this input, `BTC` matches source indices 0 and 3. `EUR` matches 0, 1 and 2.
 
 ## Calendar
 
-`w95_calendar(ctx, label, calendar, options)` places a permanently visible Gregorian calendar. Override its natural size with `w95_next_size`. The return value is a bit mask. `W95_CALENDAR_NAVIGATED` reports a cursor change. `W95_CALENDAR_SELECTED` reports an accepted selection, including a repeated selection. Zero means no event or invalid input. The popup date picker uses the same grid, bounds and navigation logic.
+`w95_calendar(ctx, label, calendar, options)` places a permanently visible Gregorian calendar. Set a size policy with `w95_layout_next_hint`. The return value is a bit mask. `W95_CALENDAR_NAVIGATED` reports a cursor change. `W95_CALENDAR_SELECTED` reports an accepted selection, including a repeated selection. Zero means no event or invalid input. The popup date picker uses the same grid, bounds and navigation logic.
 
 | Type | Fields and ownership |
 | --- | --- |
@@ -79,8 +79,8 @@ Submit each open dialog at desktop scope once per frame. Use a unique window tit
 | `s_w95_shortcut` | Caller-owned `assigned`, `key` of type `e_w95_key`, and `ctrl`, `alt`, `shift` flags. A zero initializer represents an unassigned shortcut. |
 | `w95_shortcut_format(shortcut, buffer, capacity)` | Writes a NUL-terminated readable label when given storage. Returns the full required character count excluding the NUL. Use a null buffer or zero capacity to measure. |
 | `w95_toolbox(ctx, label, sections, count, accordion, content, user)` | Draws headers and calls `w95_section_fn(ctx, section_index, user)` inside an expanded section's clipped child layout. The callback may submit arbitrary widgets. A null callback draws headers alone. Returns true when expansion changes. Set `accordion` to keep one section expanded at a time. |
-| `s_w95_section` | Each caller-owned record contains a borrowed `label`, optional `image`, content `height` in logical pixels and writable `expanded` flag. Set expansion programmatically before drawing. |
+| `s_w95_section` | Each caller-owned record contains a borrowed `label`, optional `image`, content sizing policy `size` and writable `expanded` flag. Set expansion programmatically before drawing. |
 | `w95_hyperlink(ctx, label, visited, activate, user)` | Draws an underlined link. Click or press Enter/Space while focused to activate, set the optional caller-owned visited flag, and invoke optional `w95_link_fn(user)`. Returns true on activation. The host chooses how to handle the destination. |
-| `w95_activity(ctx, width, height, steps_per_second)` | Draws a moving group of Windows-style progress blocks. Zero width fills the available row and nonpositive height uses the theme. Positive speed advances the indicator using the frame's monotonic input time. Schedule frames while it is visible to animate it. |
+| `w95_activity(ctx, steps_per_second)` | Draws a moving group of Windows-style progress blocks. Its preferred height follows the theme. Positive speed advances the indicator using the frame's monotonic input time. Schedule frames while it is visible to animate it. |
 
 The shortcut editor uses the library's portable key codes. In addition to existing navigation, editing and letter keys, backends can submit `W95_KEY_0` through `W95_KEY_9`, `W95_KEY_F1` through `W95_KEY_F12`, `W95_KEY_INSERT`, `W95_KEY_MINUS`, `W95_KEY_EQUAL`, `W95_KEY_LEFT_BRACKET`, `W95_KEY_RIGHT_BRACKET`, `W95_KEY_SEMICOLON`, `W95_KEY_APOSTROPHE`, `W95_KEY_COMMA`, `W95_KEY_PERIOD`, `W95_KEY_SLASH`, `W95_KEY_BACKSLASH`, and `W95_KEY_GRAVE_ACCENT`. The GLFW adapter maps these physical key identities. Modifier state comes from the existing input flags.

@@ -10,7 +10,7 @@ if(source){
 }
 
 //<----- in the frame loop, inside the source panel.
-bool edited = w95_code_editor(ctx, "Source", source, NULL, 260);
+bool edited = w95_code_editor(ctx, "Source", source, NULL);
 
 //<----- after ending the host window.
 edited |= w95_code_find_dialog(ctx, "Find in source", source, false);
@@ -38,7 +38,7 @@ Physical line indices start at zero. Selections use UTF-8 byte offsets, with an 
 | `w95_code_mark(code, line, markers, color)` | Sets line indicators to any combination of `W95_CODE_BOOKMARK` and `W95_CODE_ERROR`. Zero clears them. Pass a packed color or zero for each indicator’s default. Returns false for an invalid document, line or flag. |
 | `w95_code_markers(code, line, color)` | Reads the marker bit mask and optionally writes its packed color. An invalid document or line yields zero for both. |
 | `w95_code_fold(code, first_line, last_line, collapsed)` | Sets or clears a fold covering the inclusive physical line range. Its first line stays visible. Returns false for invalid endpoints, a single-line range, or failure to allocate a new fold. Folding preserves nested folds. A selection endpoint inside a newly collapsed range moves to the header. |
-| `w95_code_editor(ctx, label, code, options, height)` | Places and draws the widget. The label scopes its ID. A nonpositive height uses 160 logical pixels. Null options select the defaults below. Returns true on a user text mutation in this call, including undo/redo. Selection, marker and view changes return false. |
+| `w95_code_editor(ctx, label, code, options)` | Places and draws the widget. The label scopes its ID. The editor expands on both axes with a preferred height of 160 logical pixels. Null options select the defaults below. Returns true on a user text mutation in this call, including undo/redo. Selection, marker and view changes return false. |
 | `w95_code_open_find(code, replace)` | Requests opening the document’s search window on the next dialog submission. Set `replace` for replacement controls. Accepts a null document. |
 | `w95_code_find_dialog(ctx, title, code, read_only)` | Submits the shared modeless find/replace dialog if open. Pass the same read-only setting as the editor. Its query and replacement fields each hold up to 255 bytes. Returns true if the dialog changed document text. |
 

@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 
 typedef struct{
@@ -21,9 +22,14 @@ static void navigation_frame(s_w95 *ctx, s_navigation_test *t, s_w95_input input
     input.time = t->time;
     w95_begin_frame(ctx, 220, 220, &input);
     w95_set_disabled(ctx, t->disabled);
-    w95_next_rect(ctx, (s_w95_rect){0, 0, 120, 60});
+    test_layout_fixture(ctx, (s_w95_rect){0, 0, 120, 60});
     t->tree_changed = w95_tree(ctx, "tree", t->nodes, 7, &t->selected);
-    t->split_changed = w95_splitter(ctx, "split", (s_w95_rect){10, 80, 120, 100}, !t->horizontal_bar, &t->size, 20, 35, &t->first, &t->second);
+    test_layout_fixture(ctx, (s_w95_rect){10, 80, 120, 100});
+    s_w95_split_region first;
+    s_w95_split_region second;
+    t->split_changed = w95_splitter(ctx, "split", !t->horizontal_bar, &t->size, 20, 35, &first, &second);
+    t->first = w95_split_region_bounds(ctx, first);
+    t->second = w95_split_region_bounds(ctx, second);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 }
@@ -98,7 +104,12 @@ void test_navigation(void){
     int none = 3, size = 100;
     w95_begin_frame(ctx, 128, 128, NULL);
     assert(w95_tree(ctx, "empty", NULL, 0, &none) && none == -1);
-    assert(w95_splitter(ctx, "tiny", (s_w95_rect){4, 8, 3, 10}, true, &size, 20, 40, &t.first, &t.second));
+    test_layout_fixture(ctx, (s_w95_rect){4, 8, 3, 10});
+    s_w95_split_region first;
+    s_w95_split_region second;
+    assert(w95_splitter(ctx, "tiny", true, &size, 20, 40, &first, &second));
+    t.first = w95_split_region_bounds(ctx, first);
+    t.second = w95_split_region_bounds(ctx, second);
     assert(!size && !t.first.w && !t.second.w && t.second.x == 7);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));

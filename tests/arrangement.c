@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -69,7 +70,11 @@ static void arrangement_measure(void){
 static bool arrangement_split_frame(s_w95 *ctx, s_w95_split_position *positions, bool deferred, s_w95_input input, s_w95_rect *bounds){
     const s_w95_split_pane specs[] = {{.pixels = 60, .minimum = 20, .maximum = 120, .collapsible = true}, {.weight = 1, .minimum = 30}};
     w95_begin_frame(ctx, 360, 240, &input);
-    bool changed = w95_splitter_regions(ctx, "nested split", (s_w95_rect){10, 20, 200, 80}, true, 6, deferred, specs, positions, 2, bounds);
+    test_layout_fixture(ctx, (s_w95_rect){10, 20, 200, 80});
+    s_w95_split_region regions[2];
+    bool changed = w95_splitter_regions(ctx, "nested split", true, 6, deferred, specs, positions, 2, regions);
+    bounds[0] = w95_split_region_bounds(ctx, regions[0]);
+    bounds[1] = w95_split_region_bounds(ctx, regions[1]);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 
@@ -118,7 +123,7 @@ typedef struct{
 
 static void arrangement_draw(s_w95 *ctx, int panel, void *user){
     s_arrangement_test *test = user;
-    test->shown[panel] = w95_available(ctx);
+    test->shown[panel] = w95_client_rect(ctx);
     ++test->calls[panel];
     w95_button(ctx, "content button");
 }
@@ -130,7 +135,8 @@ static void arrangement_dock_frame(s_w95 *ctx, s_arrangement_test *test, s_w95_i
     input.time = test->time;
     w95_begin_frame(ctx, 640, 400, &input);
     w95_set_disabled(ctx, test->disabled);
-    w95_dockspace(ctx, "dock", (s_w95_rect){20, 35, 380, 240}, test->panels, 3, &test->layout, arrangement_draw, test);
+    test_layout_fixture(ctx, (s_w95_rect){20, 35, 380, 240});
+    w95_dockspace(ctx, "dock", test->panels, 3, &test->layout, arrangement_draw, test);
     w95_dock_floats(ctx, "dock", test->panels, 3, &test->layout, arrangement_draw, test);
     w95_message_box(ctx, "question", "Confirm?", &test->modal);
     w95_end_frame(ctx);

@@ -71,14 +71,14 @@ static void demo_widget_hierarchy_destroy(s_demo_widget_hierarchy *g){
 
 /*========================================================================*/
 
-static void demo_widget_project_tree(s_w95 *ctx, s_demo_widget_hierarchy *g, int height){
+static void demo_widget_project_tree(s_w95 *ctx, s_demo_widget_hierarchy *g){
     if(!g->tree){
         w95_label(ctx, "Project tree unavailable");
         return;
     }
 
     g->view.selection = g->multiple ? &g->selected_nodes : NULL;
-    w95_tree_table(ctx, "Project files", g->tree, g->columns, 3, 21, height, &g->view);
+    w95_tree_table(ctx, "Project files", g->tree, g->columns, 3, 21, &g->view);
 }
 
 /*========================================================================*/
@@ -102,10 +102,10 @@ static int64_t demo_virtual_offset(int index, void *user){
 
 static void demo_widget_hierarchy(s_w95 *ctx, s_demo_widget_hierarchy *g){
     w95_checkbox(ctx, "Multiple project selections", &g->multiple);
-    demo_widget_project_tree(ctx, g, 166);
+    demo_widget_project_tree(ctx, g);
     w95_label(ctx, "F2 edits notes. Click a heading to sort siblings.");
-    w95_column_view(ctx, "Browse by folder", g->tree, 102, 98, &g->browser_node);
-    w95_checklist(ctx, "Build tasks", g->checks, 4, 80, &g->checklist_row, &g->selected_checks);
+    w95_column_view(ctx, "Browse by folder", g->tree, 102, &g->browser_node);
+    w95_checklist(ctx, "Build tasks", g->checks, 4, &g->checklist_row, &g->selected_checks);
     w95_checkbox(ctx, "Variable record heights", &g->variable);
-    w95_virtual_list(ctx, "500,000 build records", 500000, 17, 119, &g->virtual_row, NULL, demo_virtual_record, g->variable ? demo_virtual_offset : NULL, g);
+    w95_virtual_list(ctx, "500,000 build records", 500000, 17, &g->virtual_row, NULL, demo_virtual_record, g->variable ? demo_virtual_offset : NULL, g);
 }

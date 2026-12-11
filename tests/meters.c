@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <float.h>
 #include <math.h>
@@ -7,7 +8,7 @@
 
 static bool range_frame(s_w95 *ctx, float *low, float *high, float minimum, float maximum, s_w95_input input, bool disabled){
     w95_begin_frame(ctx, 200, 80, &input);
-    w95_next_rect(ctx, (s_w95_rect){5, 5, 111, 24});
+    test_layout_fixture(ctx, (s_w95_rect){5, 5, 111, 24});
     w95_set_disabled(ctx, disabled);
     bool changed = w95_range_slider(ctx, "range", low, high, minimum, maximum);
     w95_end_frame(ctx);
@@ -93,7 +94,7 @@ static void test_level_meter(s_w95 *ctx){
     for(int vertical = 0; vertical <= 1; ++vertical){
         for(int marker = 0; marker <= 1; ++marker){
             w95_begin_frame(ctx, 140, 140, NULL);
-            w95_next_rect(ctx, (s_w95_rect){10, 10, vertical ? 24 : 104, vertical ? 104 : 24});
+            test_layout_fixture(ctx, (s_w95_rect){10, 10, vertical ? 24 : 104, vertical ? 104 : 24});
             w95_level_meter(ctx, 0.85f, 0.5f, 0.75f, marker ? &peak : NULL, vertical != 0);
             w95_end_frame(ctx);
             assert(!w95_error(ctx));

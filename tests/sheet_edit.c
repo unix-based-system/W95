@@ -61,7 +61,8 @@ static void sheet_test_frame(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *v
     s_sheet_edit_fixture *f = cfg->user;
     input.time = f->time += 0.1;
     w95_begin_frame(ctx, 420, 270, &input);
-    w95_sheet_view(ctx, "budget", sheet, 220, view, cfg);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 220, .policy = W95_SIZE_FIXED}});
+    w95_sheet_view(ctx, "budget", sheet, view, cfg);
     w95_button(ctx, "After table");
     w95_end_frame(ctx);
     assert(!w95_error(ctx));

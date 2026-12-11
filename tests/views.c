@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 
 typedef struct{
@@ -42,8 +43,8 @@ static void icon_frame(s_w95 *ctx, s_icon_test *t, s_w95_input input){
         assert(w95_push_clip(ctx, (s_w95_rect){54, 25, 16, 10}));
     }
 
-    w95_next_rect(ctx, (s_w95_rect){0, 0, 124, 80});
-    t->changed = w95_icon_view(ctx, "files", t->count, 50, 20, 80, &t->current, t->multi ? t->bits : NULL, &t->activated, view_item, t);
+    test_layout_fixture(ctx, (s_w95_rect){0, 0, 124, 80});
+    t->changed = w95_icon_view(ctx, "files", t->count, 50, 20, &t->current, t->multi ? t->bits : NULL, &t->activated, view_item, t);
 
     if(t->clipped){
         w95_pop_clip(ctx);
@@ -97,11 +98,12 @@ static void test_icons(s_w95 *ctx){
 
 static s_w95_rect panel_frame(s_w95 *ctx, s_w95_scroll *outer, s_w95_scroll *inner, s_w95_input input){
     w95_begin_frame(ctx, 170, 140, &input);
-    assert(w95_scroll_panel_begin(ctx, "outer", 100, 300, 240, outer));
-    s_w95_rect origin = w95_available(ctx);
-    w95_next_size(ctx, 100, 62);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 100, .policy = W95_SIZE_FIXED}});
+    assert(w95_scroll_panel_begin(ctx, "outer", 300, 240, outer));
+    s_w95_rect origin = w95_client_rect(ctx);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 100, .policy = W95_SIZE_FIXED}, .y = {.preferred = 62, .policy = W95_SIZE_FIXED}});
 
-    if(w95_scroll_panel_begin(ctx, "inner", 62, 0, 120, inner)){
+    if(w95_scroll_panel_begin(ctx, "inner", 0, 120, inner)){
         w95_button(ctx, "Button");
         w95_scroll_panel_end(ctx);
     }
@@ -133,7 +135,8 @@ void test_views(void){
     assert(outer.x > 0);
 
     w95_begin_frame(ctx, 170, 140, NULL);
-    assert(w95_scroll_panel_begin(ctx, "outer", 100, 1, 1, &outer));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 100, .policy = W95_SIZE_FIXED}});
+    assert(w95_scroll_panel_begin(ctx, "outer", 1, 1, &outer));
     assert(!outer.x && !outer.y);
     w95_scroll_panel_end(ctx);
     w95_end_frame(ctx);

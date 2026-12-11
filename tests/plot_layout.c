@@ -21,11 +21,12 @@ static void extreme_segment(s_w95 *ctx, const s_w95_series *series, const void *
 static void layout_frame(s_w95 *ctx, s_w95_input input, float *widths){
     static const double points[] = {0, 1};
     w95_begin_frame(ctx, 500, 300, &input);
-    assert(w95_subplots_begin(ctx, "grid", 1, 2, 240, 6, NULL, widths, W95_SUBPLOT_LEGEND | W95_SUBPLOT_RESIZE | W95_SUBPLOT_LINK_Y));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 240, .policy = W95_SIZE_FIXED}});
+    assert(w95_subplots_begin(ctx, "grid", 1, 2, 6, NULL, widths, W95_SUBPLOT_LEGEND | W95_SUBPLOT_RESIZE | W95_SUBPLOT_LINK_Y));
 
     for(int col = 0; col < 2; ++col){
         assert(w95_subplot_cell(ctx, 0, col));
-        assert(w95_plot_begin(ctx, "Cell", 0, 100, 0));
+        assert(w95_plot_begin(ctx, "Cell", 0));
         s_w95_axis axis = {.flags = W95_AXIS_MANUAL, .range = {0, 1}};
         w95_plot_axis(ctx, false, 0, axis);
         w95_plot_axis(ctx, true, 0, axis);
@@ -64,12 +65,13 @@ static void test_linked_fit(s_w95 *ctx){
         }
 
         w95_begin_frame(ctx, 640, 300, &input);
-        assert(w95_subplots_begin(ctx, "Autoscaled channels", 1, 2, 245, 6, NULL, NULL, W95_SUBPLOT_LINK_Y));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 245, .policy = W95_SIZE_FIXED}});
+        assert(w95_subplots_begin(ctx, "Autoscaled channels", 1, 2, 6, NULL, NULL, W95_SUBPLOT_LINK_Y));
         s_w95_range ranges[2];
 
         for(int col = 0; col < 2; ++col){
             assert(w95_subplot_cell(ctx, 0, col));
-            assert(w95_plot_begin(ctx, "Signal", 0, 200, 0));
+            assert(w95_plot_begin(ctx, "Signal", 0));
             assert(w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Channel"}, w95_xy(NULL, col ? upper : lower, 2), (s_w95_plot_options){0}));
             w95_plot_end(ctx);
             ranges[col] = w95_plot_range(ctx, true, 0);
@@ -104,11 +106,12 @@ static void test_shared_legend(s_w95 *ctx){
         }
 
         w95_begin_frame(ctx, 480, 260, &in);
-        assert(w95_subplots_begin(ctx, "Legend test", 1, 2, 240, 5, NULL, NULL, W95_SUBPLOT_LEGEND));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 240, .policy = W95_SIZE_FIXED}});
+        assert(w95_subplots_begin(ctx, "Legend test", 1, 2, 5, NULL, NULL, W95_SUBPLOT_LEGEND));
 
         for(int col = 0; col < 2; ++col){
             assert(w95_subplot_cell(ctx, 0, col));
-            assert(w95_plot_begin(ctx, "Scope", 0, 180, 0));
+            assert(w95_plot_begin(ctx, "Scope", 0));
             assert(w95_plot_dummy(ctx, (s_w95_series){.label = col ? "Second channel" : "First channel", .key = "shared channel"}));
             assert(w95_plot_is_visible(ctx, "shared channel") == (frame < 3));
             w95_plot_end(ctx);
@@ -124,14 +127,16 @@ static void test_shared_legend(s_w95 *ctx){
 
 static void test_plot_scope_recovery(s_w95 *ctx){
     w95_begin_frame(ctx, 400, 250, NULL);
-    assert(w95_subplots_begin(ctx, "Grid scope", 1, 1, 240, 0, NULL, NULL, 0));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 240, .policy = W95_SIZE_FIXED}});
+    assert(w95_subplots_begin(ctx, "Grid scope", 1, 1, 0, NULL, NULL, 0));
     assert(w95_subplot_cell(ctx, 0, 0));
-    assert(w95_plot_begin(ctx, "Interrupted", 400, 200, 0));
+    assert(w95_plot_begin(ctx, "Interrupted", 0));
     w95_end_frame(ctx);
     assert(w95_error(ctx));
 
     w95_begin_frame(ctx, 400, 250, NULL);
-    assert(w95_plot_begin(ctx, "Next frame", 400, 200, 0));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 400, .policy = W95_SIZE_FIXED}, .y = {.preferred = 200, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Next frame", 0));
     w95_plot_end(ctx);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
@@ -158,7 +163,8 @@ static void test_plot_window_wheel(s_w95 *ctx){
 
         for(int w = 0; w < 2; ++w){
             assert(w95_begin_window(ctx, names[w], (s_w95_rect){10 + w * 18, 10 + w * 12, 395, 245}, NULL, W95_WINDOW_DEFAULT | W95_WINDOW_SCROLL_Y));
-            assert(w95_plot_begin(ctx, "Embedded", 0, 178, W95_PLOT_NO_LEGEND));
+            w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 178, .policy = W95_SIZE_FIXED}});
+            assert(w95_plot_begin(ctx, "Embedded", W95_PLOT_NO_LEGEND));
             w95_plot_axis(ctx, false, 0, (s_w95_axis){.flags = W95_AXIS_MANUAL, .range = initial});
             w95_plot_end(ctx);
             areas[w] = w95_plot_area(ctx);
@@ -192,7 +198,8 @@ static void table_trace(s_w95 *ctx, int row, int column, void *user){
         table->first = row;
     }
 
-    if(w95_plot_begin(ctx, "Trend", 0, 75, W95_PLOT_NO_LEGEND)){
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 75, .policy = W95_SIZE_FIXED}});
+    if(w95_plot_begin(ctx, "Trend", W95_PLOT_NO_LEGEND)){
         w95_plot_axis(ctx, false, 0, (s_w95_axis){.range = {0, 10}, .flags = W95_AXIS_MANUAL});
         w95_plot_end(ctx);
 
@@ -220,7 +227,8 @@ static void test_table_plot_wheel(s_w95 *ctx){
 
         table.first = -1;
         w95_begin_frame(ctx, 400, 260, &in);
-        w95_table(ctx, "Scrollable trends", &col, 1, 64, 112, 250, W95_TABLE_CHILD_WHEEL, NULL, table_trace, &table);
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 250, .policy = W95_SIZE_FIXED}});
+        w95_table(ctx, "Scrollable trends", &col, 1, 64, 112, W95_TABLE_CHILD_WHEEL, NULL, table_trace, &table);
         w95_end_frame(ctx);
         assert(!w95_error(ctx));
 

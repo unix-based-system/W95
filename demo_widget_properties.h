@@ -122,5 +122,5 @@ static void demo_widget_properties(s_w95 *ctx, s_demo_widget_properties *s, unsi
     }
 
     s_demo_property_target target = {s, window_flags};
-    w95_property_inspector(ctx, "sample properties", rows, PROP_COUNT, 330, &s->width, demo_property_value, &target);
+    w95_property_inspector(ctx, "sample properties", rows, PROP_COUNT, &s->width, demo_property_value, &target);
 }

@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <limits.h>
 #include <string.h>
@@ -28,7 +29,7 @@ static bool counted_match(const char *item, const char *query, size_t *offset, s
 static void completion_frame(s_w95 *ctx, s_completion_test *test, s_w95_input input){
     w95_begin_frame(ctx, 360, 240, &input);
     w95_set_disabled(ctx, test->disabled);
-    w95_next_rect(ctx, (s_w95_rect){12, 12, 192, 24});
+    test_layout_fixture(ctx, (s_w95_rect){12, 12, 192, 24});
     bool event;
 
     if(test->mode == 0){
@@ -39,7 +40,7 @@ static void completion_frame(s_w95 *ctx, s_completion_test *test, s_w95_input in
         event = w95_autocomplete(ctx, "text", test->text, sizeof(test->text), markets, 5, &test->selected, &test->options);
     }
 
-    w95_next_rect(ctx, (s_w95_rect){12, 170, 192, 24});
+    test_layout_fixture(ctx, (s_w95_rect){12, 170, 192, 24});
     w95_edit(ctx, "Following field", test->next_field, sizeof(test->next_field), false);
     test->events += event;
     w95_end_frame(ctx);
@@ -241,15 +242,16 @@ static void test_section_content(s_w95 *ctx, int section, void *user){
 static void organizer_frame(s_w95 *ctx, s_organizer_test *test, s_w95_input input, bool disabled){
     w95_begin_frame(ctx, 420, 400, &input);
     w95_set_disabled(ctx, disabled);
-    w95_next_rect(ctx, (s_w95_rect){0, 0, 60, 60});
+    test_layout_fixture(ctx, (s_w95_rect){0, 0, 60, 60});
     w95_dial_int(ctx, "Volume", &test->volume, 0, 10, 2, (s_w95_dial_options){.ticks = 6, .show_value = true});
-    w95_next_rect(ctx, (s_w95_rect){70, 0, 60, 60});
+    test_layout_fixture(ctx, (s_w95_rect){70, 0, 60, 60});
     w95_dial_float(ctx, "Gain", &test->gain, -1.0f, 1.0f, 0.25f, (s_w95_dial_options){0});
-    w95_next_rect(ctx, (s_w95_rect){144, 0, 96, 24});
+    test_layout_fixture(ctx, (s_w95_rect){144, 0, 96, 24});
     w95_hyperlink(ctx, "Open", &test->visited, test_link_hit, test);
-    w95_next_rect(ctx, (s_w95_rect){0, 84, 180, 24});
+    test_layout_fixture(ctx, (s_w95_rect){0, 84, 180, 160});
     w95_toolbox(ctx, "Panels", test->sections, 2, true, test_section_content, test);
-    w95_activity(ctx, 32, 10, 8);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 32, .policy = W95_SIZE_FIXED}, .y = {.preferred = 10, .policy = W95_SIZE_FIXED}});
+    w95_activity(ctx, 8);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 }
@@ -259,7 +261,7 @@ static void organizer_frame(s_w95 *ctx, s_organizer_test *test, s_w95_input inpu
 static void test_organizers(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
-    s_organizer_test test = {.sections = {{.label = "First", .height = 48}, {.label = "Second", .height = 48}}};
+    s_organizer_test test = {.sections = {{.label = "First", .size = {.preferred = 48, .policy = W95_SIZE_FIXED}}, {.label = "Second", .size = {.preferred = 48, .policy = W95_SIZE_FIXED}}}};
     organizer_frame(ctx, &test, (s_w95_input){.mx = 28, .my = 28, .wheel_y = 2}, false);
     assert(test.volume == 4 && !w95_input(ctx)->wheel_y);
     organizer_frame(ctx, &test, (s_w95_input){.mx = 92, .my = 24, .wheel_y = -2}, false);

@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -119,8 +120,8 @@ static void virtual_frame(s_w95 *ctx, s_virtual_test *v, s_w95_input input){
         assert(w95_push_clip(ctx, (s_w95_rect){12, 21, 12, 4}));
     }
 
-    w95_next_rect(ctx, (s_w95_rect){0, 0, 150, 70});
-    w95_virtual_list(ctx, "records", v->count, 17, 70, &v->selected, NULL, virtual_item, virtual_offset, v);
+    test_layout_fixture(ctx, (s_w95_rect){0, 0, 150, 70});
+    w95_virtual_list(ctx, "records", v->count, 17, &v->selected, NULL, virtual_item, virtual_offset, v);
 
     if(v->clipped){
         w95_pop_clip(ctx);
@@ -188,14 +189,17 @@ static s_w95_item_cell hierarchy_cell(int node, int column, void *user){
 static void hierarchy_frame(s_w95 *ctx, s_hierarchy_view_test *v, s_w95_input input){
     input.time = v->time += 0.6;
     w95_begin_frame(ctx, 250, 140, &input);
-    w95_next_rect(ctx, (s_w95_rect){0, 0, 240, 106});
+    test_layout_fixture(ctx, (s_w95_rect){0, 0, 240, 106});
 
     if(!v->mode){
-        w95_tree_table(ctx, "tree", v->tree, v->columns, 2, 20, 106, &v->view);
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 106, .policy = W95_SIZE_FIXED}});
+        w95_tree_table(ctx, "tree", v->tree, v->columns, 2, 20, &v->view);
     }else if(v->mode == 1){
-        w95_checklist(ctx, "tasks", v->items, 4, 106, &v->selected, &v->bits);
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 106, .policy = W95_SIZE_FIXED}});
+        w95_checklist(ctx, "tasks", v->items, 4, &v->selected, &v->bits);
     }else{
-        w95_column_view(ctx, "browser", v->tree, 67, 106, &v->browser);
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 106, .policy = W95_SIZE_FIXED}});
+        w95_column_view(ctx, "browser", v->tree, 67, &v->browser);
     }
 
     w95_end_frame(ctx);
@@ -326,8 +330,8 @@ static void hierarchy_large_view(s_w95 *ctx){
     for(int pass = 0; pass < 3; ++pass){
         source.fetched = 0;
         w95_begin_frame(ctx, 200, 150, NULL);
-        w95_next_rect(ctx, (s_w95_rect){0, 0, 180, 103});
-        w95_tree_table(ctx, "large", tree, &col, 1, 20, 103, &view);
+        test_layout_fixture(ctx, (s_w95_rect){0, 0, 180, 103});
+        w95_tree_table(ctx, "large", tree, &col, 1, 20, &view);
         w95_end_frame(ctx);
         assert(!w95_error(ctx) && source.fetched <= 5 && source.last == source.count - 1);
     }
@@ -335,7 +339,8 @@ static void hierarchy_large_view(s_w95 *ctx){
     assert(w95_hierarchy_expand(tree, 0, false));
     source.fetched = 0;
     w95_begin_frame(ctx, 200, 150, NULL);
-    w95_tree_table(ctx, "large", tree, &col, 1, 20, 103, &view);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 103, .policy = W95_SIZE_FIXED}});
+    w95_tree_table(ctx, "large", tree, &col, 1, 20, &view);
     w95_end_frame(ctx);
     assert(view.node == 0 && source.fetched == 1);
     w95_hierarchy_destroy(tree);

@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -46,12 +47,12 @@ static void property_frame(s_w95 *ctx, s_property_test *t, s_w95_input input){
     t->rows[1].modified = t->flag;
     w95_begin_frame(ctx, 420, 286, &input);
     w95_set_disabled(ctx, t->disabled);
-    w95_next_rect(ctx, (s_w95_rect){8, 8, 144, 24});
+    test_layout_fixture(ctx, (s_w95_rect){8, 8, 144, 24});
     w95_time_field(ctx, "clock", &t->time, t->seconds);
-    w95_next_rect(ctx, (s_w95_rect){8, 40, 144, 24});
+    test_layout_fixture(ctx, (s_w95_rect){8, 40, 144, 24});
     w95_duration_field(ctx, "duration", &t->duration, INT_MIN, INT_MAX, t->seconds);
-    w95_next_rect(ctx, (s_w95_rect){8, 95, 330, 160});
-    w95_property_inspector(ctx, "inspector", t->rows, 32, 160, &t->width, property_editor, t);
+    test_layout_fixture(ctx, (s_w95_rect){8, 95, 330, 160});
+    w95_property_inspector(ctx, "inspector", t->rows, 32, &t->width, property_editor, t);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
 }

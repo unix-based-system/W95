@@ -1,5 +1,6 @@
 //<----- exercise overlapping surfaces through a second public-header translation unit.
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 
 typedef struct{
@@ -43,24 +44,26 @@ static void test_frame(s_w95 *ctx, s_test_desktop *desk, s_w95_input input){
     input.time = desk->time;
     w95_begin_frame(ctx, 500, 350, &input);
     w95_workspace(ctx, (s_w95_rect){0, 38, 500, 312});
-    desk->command = w95_menu_bar(ctx, (s_w95_rect){0, 0, 500, 20}, menu, 1);
-    w95_next_rect(ctx, (s_w95_rect){0, 20, 70, 18});
+    test_layout_fixture(ctx, (s_w95_rect){0, 0, 500, 20});
+    desk->command = w95_menu_bar(ctx, menu, 1);
+    test_layout_fixture(ctx, (s_w95_rect){0, 20, 70, 18});
     desk->root_clicks += w95_button(ctx, "root");
 
     if(w95_begin_window(ctx, "Left", (s_w95_rect){20, 70, 240, 190}, &desk->left, W95_WINDOW_DEFAULT)){
-        desk->left_client = w95_available(ctx);
-        w95_next_rect(ctx, (s_w95_rect){20, 15, 160, 28});
+        desk->left_client = w95_client_rect(ctx);
+        test_layout_fixture(ctx, (s_w95_rect){20, 15, 160, 28});
         desk->left_clicks += w95_button(ctx, "left");
-        desk->combo = w95_available(ctx);
+        test_layout_fixture(ctx, (s_w95_rect){0, 47, desk->left_client.w, 23});
         w95_combo(ctx, "choice", names, 3, &desk->selected);
+        desk->combo = w95_last_rect(ctx);
         w95_end_window(ctx);
     }
 
     if(w95_begin_window(ctx, "Right", (s_w95_rect){95, 70, 240, 190}, &desk->right, W95_WINDOW_DEFAULT)){
         ++desk->client_submissions;
-        desk->right_client = w95_available(ctx);
+        desk->right_client = w95_client_rect(ctx);
         desk->right_viewport = w95_window_client(ctx);
-        w95_next_rect(ctx, (s_w95_rect){0, 15, 100, 28});
+        test_layout_fixture(ctx, (s_w95_rect){0, 15, 100, 28});
         desk->right_clicks += w95_button(ctx, "right");
         w95_window_content_size(ctx, 0, 600);
         w95_end_window(ctx);
@@ -69,7 +72,8 @@ static void test_frame(s_w95 *ctx, s_test_desktop *desk, s_w95_input input){
     w95_message_box(ctx, "Modal", "The message", &desk->modal);
 
     if(desk->show_tasks){
-        desk->task_clicks += w95_task_strip(ctx, "Tasks", (s_w95_rect){75, 20, 425, 18});
+        test_layout_fixture(ctx, (s_w95_rect){75, 20, 425, 18});
+        desk->task_clicks += w95_task_strip(ctx, "Tasks");
     }
 
     s_w95_rect outside = w95_window_client(ctx);
@@ -99,6 +103,7 @@ static void test_window_geometry(s_w95 *ctx, s_test_desktop *desk){
     w95_window_raise(ctx, "Right");
     test_frame(ctx, desk, (s_w95_input){0});
     s_w95_rect base = desk->right_client;
+    int viewport_height = desk->right_viewport.h;
     int x = 95, y = 70, w = 240, h = 190;
     int title_h = w95_style(ctx)->title_h;
     test_drag(ctx, desk, x + 28, y + title_h / 2, 24, 12);
@@ -106,7 +111,7 @@ static void test_window_geometry(s_w95 *ctx, s_test_desktop *desk){
     x += 24;
     y += 12;
     test_drag(ctx, desk, x + w - 1, y + h - 1, 26, 18);
-    assert(desk->right_client.w == base.w + 26 && desk->right_client.h == base.h + 18);
+    assert(desk->right_client.w == base.w + 26 && desk->right_viewport.h == viewport_height + 18 && desk->right_client.h == base.h);
     w += 26;
     int control_w = title_h - 2;
     int close_x = x + w - 5 - control_w / 2;
@@ -133,7 +138,7 @@ static void test_window_geometry(s_w95 *ctx, s_test_desktop *desk){
     int old_y = desk->right_client.y;
     s_w95_rect viewport = desk->right_viewport;
     int padding = w95_style(ctx)->padding;
-    assert(viewport.y + padding == old_y && viewport.h - 2 * padding == desk->right_client.h);
+    assert(viewport.y + padding == old_y && desk->right_client.h == 600 - 2 * padding && viewport.h < desk->right_client.h);
     test_frame(ctx, desk, (s_w95_input){.mx = x + 20, .my = y + 35, .wheel_y = -1});
     test_frame(ctx, desk, (s_w95_input){0});
     assert(desk->right_client.y < old_y);
@@ -241,7 +246,7 @@ static void test_late_raise(s_w95 *ctx){
 
     for(int i = 0; i < 2; ++i){
         if(w95_begin_window(ctx, titles[i], (s_w95_rect){10 + i * 20, 10, 170, 120}, NULL, W95_WINDOW_TITLE | W95_WINDOW_BORDER)){
-            w95_fill(ctx, w95_available(ctx), fills[i]);
+            w95_fill(ctx, w95_client_rect(ctx), fills[i]);
             w95_end_window(ctx);
         }
     }
@@ -281,7 +286,7 @@ static void test_custom_popup(s_w95 *ctx){
     assert(w95_popup_begin(ctx, id, anchor, 100, 40, &actual));
     assert(actual.x == 60 && actual.y == 28 && actual.w == 100 && actual.h == 40);
 
-    if(w95_begin_container(ctx, "items", actual, 2)){
+    if(w95_popup_client_begin(ctx, "items", 2)){
         w95_button(ctx, "A command");
         w95_end_container(ctx);
     }

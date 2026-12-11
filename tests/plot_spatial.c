@@ -6,7 +6,8 @@
 
 static void spatial_begin(s_w95 *ctx, const char *label, bool manual){
     w95_begin_frame(ctx, 420, 320, NULL);
-    assert(w95_plot_begin(ctx, label, 410, 310, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 410, .policy = W95_SIZE_FIXED}, .y = {.preferred = 310, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, label, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
 
     if(manual){
         s_w95_axis axis = {.range = {-1, 2}, .flags = W95_AXIS_MANUAL};

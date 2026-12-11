@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <limits.h>
 #include <string.h>
@@ -28,11 +29,11 @@ static bool sheet_probe_cell(s_w95 *ctx, s_w95_sheet *sheet, int row, int column
     ++p->painted;
 
     if(row == 0 && column == 0){
-        p->first = w95_available(ctx);
+        p->first = w95_client_rect(ctx);
     }
 
     if(row == 2 && column == 2){
-        p->third = w95_available(ctx);
+        p->third = w95_client_rect(ctx);
 
         if(p->checkbox){
             w95_checkbox(ctx, "Enabled", &p->checked);
@@ -57,8 +58,8 @@ static void sheet_probe_frame(s_sheet_probe *p, s_w95_input input){
     p->first_scrolling = INT_MAX;
     w95_begin_frame(p->ctx, 480, 260, &input);
     w95_set_disabled(p->ctx, p->disabled);
-    w95_next_rect(p->ctx, (s_w95_rect){2, 2, 470, 240});
-    w95_sheet_view(p->ctx, "ledger", p->sheet, 240, &p->view, &p->config);
+    test_layout_fixture(p->ctx, (s_w95_rect){2, 2, 470, 240});
+    w95_sheet_view(p->ctx, "ledger", p->sheet, &p->view, &p->config);
     w95_end_frame(p->ctx);
     assert(!w95_error(p->ctx));
     assert(p->painted > 0 && p->painted < 120);
@@ -194,10 +195,10 @@ static void test_table_after_sheet(void){
 
     for(size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i){
         w95_begin_frame(ctx, 420, 270, &frames[i]);
-        w95_next_rect(ctx, (s_w95_rect){0, 0, 400, 100});
-        w95_sheet_view(ctx, "sheet", sheet, 100, &view, NULL);
-        w95_next_rect(ctx, (s_w95_rect){0, 110, 400, 150});
-        w95_table(ctx, "ordinary", columns, 2, 1000000, 20, 150, W95_TABLE_HEADER | W95_TABLE_FIXED_HEADER | W95_TABLE_SELECT_CELL, &list, NULL, NULL);
+        test_layout_fixture(ctx, (s_w95_rect){0, 0, 400, 100});
+        w95_sheet_view(ctx, "sheet", sheet, &view, NULL);
+        test_layout_fixture(ctx, (s_w95_rect){0, 110, 400, 150});
+        w95_table(ctx, "ordinary", columns, 2, 1000000, 20, W95_TABLE_HEADER | W95_TABLE_FIXED_HEADER | W95_TABLE_SELECT_CELL, &list, NULL, NULL);
         w95_end_frame(ctx);
     }
 

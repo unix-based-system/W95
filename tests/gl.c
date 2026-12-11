@@ -75,7 +75,8 @@ static void test_plot_pixels(s_w95 *ctx, s_w95_gl *renderer){
     for(int scale = 1; scale <= 2; ++scale){
         int size = 64 / scale;
         w95_begin_frame(ctx, size, size, NULL);
-        CHECK(w95_plot_begin(ctx, "Color grid", size, size, W95_PLOT_NO_TITLE | W95_PLOT_NO_LEGEND));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = size, .policy = W95_SIZE_FIXED}, .y = {.preferred = size, .policy = W95_SIZE_FIXED}});
+        CHECK(w95_plot_begin(ctx, "Color grid", W95_PLOT_NO_TITLE | W95_PLOT_NO_LEGEND));
         w95_plot_axis(ctx, false, 0, axis);
         w95_plot_axis(ctx, true, 0, axis);
         CHECK(w95_plot_heatmap(ctx, (s_w95_series){.label = "Cells"}, w95_values(cells, 4), 2, 2, (s_w95_point){0, 0}, (s_w95_point){2, 2}, (s_w95_range){0, 1}, false));
@@ -113,7 +114,8 @@ static void check_plot_line_coverage(s_w95 *ctx, s_w95_gl *renderer, bool dense,
     s_w95_axis axis = {.range = {0, 1}, .flags = W95_AXIS_MANUAL | W95_AXIS_NO_GRID | W95_AXIS_NO_LABELS | W95_AXIS_NO_TICKS};
     int size = 64 / scale;
     w95_begin_frame(ctx, size, size, NULL);
-    CHECK(w95_plot_begin(ctx, "Line coverage", size, size, W95_PLOT_NO_TITLE | W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = size, .policy = W95_SIZE_FIXED}, .y = {.preferred = size, .policy = W95_SIZE_FIXED}});
+    CHECK(w95_plot_begin(ctx, "Line coverage", W95_PLOT_NO_TITLE | W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
     w95_plot_axis(ctx, false, 0, axis);
     w95_plot_axis(ctx, true, 0, axis);
     CHECK(w95_plot_series(ctx, W95_LINE, series, data, (s_w95_plot_options){.flags = dense ? W95_DATA_LOD : 0}));

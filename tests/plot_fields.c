@@ -7,7 +7,8 @@
 
 static void field_test_begin(s_w95 *ctx, const char *name, s_w95_range x, s_w95_range y){
     w95_begin_frame(ctx, 600, 360, NULL);
-    assert(w95_plot_begin(ctx, name, 560, 320, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 320, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, name, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
     w95_plot_axis(ctx, false, 0, (s_w95_axis){.range = x, .flags = W95_AXIS_MANUAL});
     w95_plot_axis(ctx, true, 0, (s_w95_axis){.range = y, .flags = W95_AXIS_MANUAL});
 }

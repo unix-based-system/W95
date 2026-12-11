@@ -71,10 +71,10 @@ static bool demo_widget_file_listing(void *user, int directory, s_w95_file_listi
 
 static void demo_widget_files(s_w95 *ctx, s_demo_widget_files *state){
     w95_label(ctx, state->editor.name);
-    w95_next_size(ctx, 0, W95_FONT_LINE * 6);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = W95_FONT_LINE * 6, .policy = W95_SIZE_FIXED}});
     w95_edit(ctx, "Document contents", state->editor.text, sizeof(state->editor.text), true);
     bool open = w95_button(ctx, "Open...");
-    w95_same_line(ctx);
+
     bool save = w95_button(ctx, "Save As...");
 
     if(open || save){

@@ -47,8 +47,8 @@ static void demo_extended_init(s_demo_extended *g){
     g->highlight = g->custom = g->range = g->weeks = g->modal = g->cancellable = true;
     g->volume = 40;
     g->gain = 0.5f;
-    g->sections[0] = (s_w95_section){.label = "Audio", .expanded = true, .height = 95};
-    g->sections[1] = (s_w95_section){.label = "Commands", .height = 96};
+    g->sections[0] = (s_w95_section){.label = "Audio", .expanded = true, .size = {.preferred = 95, .policy = W95_SIZE_FIXED}};
+    g->sections[1] = (s_w95_section){.label = "Commands", .size = {.preferred = 96, .policy = W95_SIZE_FIXED}};
     g->prompt.integer = 42;
     g->prompt.real = 0.75f;
     snprintf(g->text, sizeof(g->text), "Untitled");
@@ -79,16 +79,30 @@ static void demo_extended_search(s_w95 *ctx, s_demo_extended *g, s_w95_image ima
         }
     }
 
-    demo_widget_field_caption(ctx, "Control");
-    w95_combo(ctx, "Control", fields, 4, &g->field);
-    demo_widget_field_caption(ctx, "Match");
-    w95_combo(ctx, "Match", matches, 3, &g->match);
-    w95_checkbox(ctx, "Case sensitive", &g->sensitive);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Underline matches", &g->highlight);
-    w95_checkbox(ctx, "Complete unique prefix", &g->complete);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Allow custom text", &g->custom);
+    if(demo_field_begin(ctx, "Control")){
+        w95_combo(ctx, "Control", fields, 4, &g->field);
+        w95_end_container(ctx);
+    }
+
+    if(demo_field_begin(ctx, "Match")){
+        w95_combo(ctx, "Match", matches, 3, &g->match);
+        w95_end_container(ctx);
+    }
+
+    if(demo_row_begin(ctx, "search options")){
+        w95_checkbox(ctx, "Case sensitive", &g->sensitive);
+
+        w95_checkbox(ctx, "Underline matches", &g->highlight);
+        w95_end_container(ctx);
+    }
+
+    if(demo_row_begin(ctx, "match options")){
+        w95_checkbox(ctx, "Complete unique prefix", &g->complete);
+
+        w95_checkbox(ctx, "Allow custom text", &g->custom);
+        w95_end_container(ctx);
+    }
+
     w95_separator(ctx);
     w95_label(ctx, "4,096 markets. Try BTC, EUR, or an asset number.");
     s_w95_completion options = {.mode = (e_w95_match)g->match, .case_sensitive = g->sensitive, .visible = 6, .highlight = g->highlight, .complete = g->complete,
@@ -121,18 +135,22 @@ static void demo_extended_search(s_w95 *ctx, s_demo_extended *g, s_w95_image ima
 /*========================================================================*/
 
 static void demo_extended_calendar(s_w95 *ctx, s_demo_extended *g){
-    w95_checkbox(ctx, "Date range", &g->range);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Week numbers", &g->weeks);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Sunday first", &g->sunday);
+    if(demo_row_begin(ctx, "calendar options")){
+        w95_checkbox(ctx, "Date range", &g->range);
+
+        w95_checkbox(ctx, "Week numbers", &g->weeks);
+
+        w95_checkbox(ctx, "Sunday first", &g->sunday);
+        w95_end_container(ctx);
+    }
+
     s_w95_calendar_mark marks[] = {
         {{g->today.year, g->today.month, 7}, w95_style(ctx)->selection, false},
         {{g->today.year, g->today.month, 15}, w95_style(ctx)->shadow, true}
     };
     s_w95_calendar_options options = {.today = g->today, .range = g->range, .week_numbers = g->weeks, .first_weekday = g->sunday ? 6 : 0,
         .marks = marks, .mark_count = 2, .minimum = {g->today.year - 1, 1, 1}, .maximum = {g->today.year + 1, 12, 31}};
-    w95_next_size(ctx, 320, 218);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 320, .maximum = 320}, .y = {.preferred = 218, .policy = W95_SIZE_FIXED}});
     w95_calendar(ctx, "Schedule", &g->calendar, &options);
     char dates[128];
     s_w95_date first = g->calendar.first, last = g->calendar.last;
@@ -161,8 +179,9 @@ static void demo_extended_section(s_w95 *ctx, int section, void *user){
     s_demo_extended *g = user;
 
     if(!section){
+        w95_layout_box(ctx, W95_LAYOUT_HBOX);
         w95_dial_int(ctx, "Volume", &g->volume, 0, 100, 5, (s_w95_dial_options){.ticks = 11, .show_value = true});
-        w95_same_line(ctx);
+
         w95_dial_float(ctx, "Gain", &g->gain, -1, 1, 0.05f, (s_w95_dial_options){.ticks = 9, .show_value = true});
     }else{
         w95_label(ctx, "Shortcut (Ctrl+C is reserved for Copy)");
@@ -180,7 +199,7 @@ static void demo_extended_organizers(s_w95 *ctx, s_demo_extended *g, s_w95_image
     char caption[80];
     snprintf(caption, sizeof(caption), "Command activations: %d", g->activations);
     w95_status(ctx, caption);
-    w95_activity(ctx, 184, 20, 10.0);
+    w95_activity(ctx, 10.0);
 }
 
 /*========================================================================*/
@@ -189,31 +208,38 @@ static void demo_extended_dialogs(s_w95 *ctx, s_demo_extended *g){
     static const char *const labels[] = {"Text", "Integer", "Floating point", "Item"};
     w95_checkbox(ctx, "Modal", &g->modal);
 
-    for(int i = 0; i < 4; ++i){
-        if(i){
-            w95_same_line(ctx);
+    if(demo_row_begin(ctx, "input dialogs")){
+        for(int i = 0; i < 4; ++i){
+
+            if(w95_button(ctx, labels[i])){
+                g->prompt.kind = (e_w95_prompt)i;
+                g->prompt_open = true;
+            }
         }
 
-        if(w95_button(ctx, labels[i])){
-            g->prompt.kind = (e_w95_prompt)i;
-            g->prompt_open = true;
-        }
+        w95_end_container(ctx);
     }
 
     w95_separator(ctx);
-    w95_checkbox(ctx, "Indeterminate progress", &g->indeterminate);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Allow cancel", &g->cancellable);
 
-    if(w95_button(ctx, "Start progress")){
-        g->started = w95_input(ctx)->time;
-        g->progress_open = true;
+    if(demo_row_begin(ctx, "progress options")){
+        w95_checkbox(ctx, "Indeterminate progress", &g->indeterminate);
+
+        w95_checkbox(ctx, "Allow cancel", &g->cancellable);
+        w95_end_container(ctx);
     }
 
-    w95_same_line(ctx);
+    if(demo_row_begin(ctx, "other dialogs")){
+        if(w95_button(ctx, "Start progress")){
+            g->started = w95_input(ctx)->time;
+            g->progress_open = true;
+        }
 
-    if(w95_button(ctx, "Select directory...")){
-        g->directory_open = true;
+        if(w95_button(ctx, "Select directory...")){
+            g->directory_open = true;
+        }
+
+        w95_end_container(ctx);
     }
 
     w95_status(ctx, g->status[0] ? g->status : "Ready");

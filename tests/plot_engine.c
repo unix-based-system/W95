@@ -39,7 +39,8 @@ static void probe_item(s_w95 *ctx, const s_w95_series *series, const void *paylo
 
 static s_w95_rect probe_frame(s_w95 *ctx, s_probe *probe, s_w95_axis x, s_w95_axis y, s_w95_input input, int width, int height){
     w95_begin_frame(ctx, width, height, &input);
-    assert(w95_plot_begin(ctx, "Scope", width, height, W95_PLOT_NO_LEGEND));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = width, .policy = W95_SIZE_FIXED}, .y = {.preferred = height, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Scope", W95_PLOT_NO_LEGEND));
     w95_plot_axis(ctx, false, 0, x);
     w95_plot_axis(ctx, true, 0, y);
     char label[16] = "trace";
@@ -179,7 +180,8 @@ static void test_plot_controls(s_w95 *ctx){
         }
 
         w95_begin_frame(ctx, 450, 280, &input);
-        assert(w95_plot_begin(ctx, "Control scope", 450, 280, flags));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 450, .policy = W95_SIZE_FIXED}, .y = {.preferred = 280, .policy = W95_SIZE_FIXED}});
+        assert(w95_plot_begin(ctx, "Control scope", flags));
         w95_plot_axis(ctx, false, 0, x);
         w95_plot_axis(ctx, true, 0, y);
         assert(w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Samples", .key = "sensor"}, w95_xy(xs, ys, 3), (s_w95_plot_options){0}));
@@ -235,7 +237,8 @@ static void test_drag_tools(s_w95 *ctx){
             }
 
             w95_begin_frame(ctx, 400, 240, &input);
-            assert(w95_plot_begin(ctx, "Drag test", 390, 230, W95_PLOT_NO_LEGEND));
+            w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 390, .policy = W95_SIZE_FIXED}, .y = {.preferred = 230, .policy = W95_SIZE_FIXED}});
+            assert(w95_plot_begin(ctx, "Drag test", W95_PLOT_NO_LEGEND));
             s_w95_axis axis = {.range = {0, 10}, .flags = W95_AXIS_MANUAL};
             w95_plot_axis(ctx, false, 0, axis);
             w95_plot_axis(ctx, true, 0, axis);

@@ -1,14 +1,14 @@
 
 /*========================================================================*/
 
-static void gallery_fields(s_w95 *ctx, s_demo_gallery *g, int height, int example){
+static void gallery_fields(s_w95 *ctx, s_demo_gallery *g, int example){
     static const char *const titles[] = {
         "Pressure contours", "Pressure bands", "Survey station contours", "Survey station bands",
         "Irregular sample intervals", "Curvilinear sensor grid", "Survey triangulation", "Triangulated terrain",
         "Flow velocity", "Surface wind (knots)", "Flow streamlines"
     };
 
-    if(example < 0 || example >= (int)(sizeof(titles) / sizeof(titles[0])) || !gallery_begin(ctx, titles[example], height, "East (km)", "North (km)", W95_PLOT_CROSSHAIR)){
+    if(example < 0 || example >= (int)(sizeof(titles) / sizeof(titles[0])) || !gallery_begin(ctx, titles[example], "East (km)", "North (km)", W95_PLOT_CROSSHAIR)){
         return;
     }
 

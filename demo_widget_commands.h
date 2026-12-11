@@ -31,16 +31,21 @@ static void demo_widget_command_bars(s_w95 *ctx, s_demo_widget_commands *state, 
         {.action = {.flags = W95_MENU_SEPARATOR}},
         {.action = {.label = "Pin folder", .command = PIN, .flags = (state->pinned ? W95_MENU_CHECKED : 0u) | (state->enabled ? 0u : W95_MENU_DISABLED)}}
     };
-    demo_widget_field_caption(ctx, "Bar width");
-    w95_stepper_int(ctx, "##command-width", &state->width, 40, 600, 16);
-    w95_checkbox(ctx, "Icon only", &state->icon_only);
-    w95_same_line(ctx);
-    w95_checkbox(ctx, "Enable pinning", &state->enabled);
-    int available = w95_available(ctx).w;
-    int width = state->width < available ? state->width : available;
-    s_w95_rect bar = w95_place(ctx, width, w95_style(ctx)->control_h + 8);
+    if(demo_field_begin(ctx, "Bar width")){
+        w95_stepper_int(ctx, "##command-width", &state->width, 40, 600, 16);
+        w95_end_container(ctx);
+    }
 
-    switch(w95_toolbar(ctx, "Sample commands", bar, tools, 3)){
+    if(demo_row_begin(ctx, "command options")){
+        w95_checkbox(ctx, "Icon only", &state->icon_only);
+
+        w95_checkbox(ctx, "Enable pinning", &state->enabled);
+        w95_end_container(ctx);
+    }
+
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = state->width, .maximum = state->width}});
+
+    switch(w95_toolbar(ctx, "Sample commands", tools, 3)){
         case NEW_NOTE:
             ++state->notes;
             break;
@@ -64,7 +69,7 @@ static void demo_widget_command_bars(s_w95 *ctx, s_demo_widget_commands *state, 
         {.label = names[1], .directory = 1, .siblings = names + 1, .sibling_ids = ids + 1, .sibling_count = 3},
         {.label = names[state->directory], .directory = state->directory, .siblings = names + 2, .sibling_ids = ids + 2, .sibling_count = 2}
     };
-    w95_next_size(ctx, width, 0);
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = state->width, .maximum = state->width}});
     int pick = w95_breadcrumb_bar(ctx, "Sample folders", path, state->directory > 1 ? 3 : state->directory + 1);
 
     if(pick >= 0){

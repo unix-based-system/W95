@@ -82,7 +82,8 @@ static void analysis_pick(s_w95 *ctx, int example, double x, double y){
 
     for(int frame = 0; frame < 2; ++frame){
         w95_begin_frame(ctx, 600, 360, &input);
-        assert(w95_plot_begin(ctx, "Analysis pick", 560, 330, W95_PLOT_NO_LEGEND | W95_PLOT_NEAREST));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+        assert(w95_plot_begin(ctx, "Analysis pick", W95_PLOT_NO_LEGEND | W95_PLOT_NEAREST));
         w95_plot_axis(ctx, false, 0, (s_w95_axis){.range = {x - 3, x + 3}, .flags = W95_AXIS_MANUAL});
         w95_plot_axis(ctx, true, 0, (s_w95_axis){.range = {y - 1, y + 1}, .flags = W95_AXIS_MANUAL});
         analysis_submit(ctx, example);
@@ -108,7 +109,8 @@ static void analysis_pick(s_w95 *ctx, int example, double x, double y){
 //<----- inspect cell colors at the centers of the expected time and frequency bins.
 static void analysis_spectrogram(s_w95 *ctx){
     w95_begin_frame(ctx, 600, 360, NULL);
-    assert(w95_plot_begin(ctx, "Spectrogram", 560, 330, W95_PLOT_NO_LEGEND));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Spectrogram", W95_PLOT_NO_LEGEND));
     analysis_submit(ctx, 12);
     w95_plot_end(ctx);
     w95_end_frame(ctx);
@@ -138,7 +140,8 @@ static void analysis_spectrogram(s_w95 *ctx){
 
 static void analysis_hex_vertices(s_w95 *ctx){
     w95_begin_frame(ctx, 600, 360, NULL);
-    assert(w95_plot_begin(ctx, "Hexagonal cells", 560, 330, W95_PLOT_NO_LEGEND));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Hexagonal cells", W95_PLOT_NO_LEGEND));
     analysis_submit(ctx, 5);
     w95_plot_end(ctx);
     w95_end_frame(ctx);
@@ -182,7 +185,8 @@ static void analysis_histogram_reads(s_w95 *ctx){
     s_w95_range domain = {0, 127};
 
     w95_begin_frame(ctx, 600, 360, NULL);
-    assert(w95_plot_begin(ctx, "Histogram passes", 560, 330, W95_PLOT_NO_LEGEND));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Histogram passes", W95_PLOT_NO_LEGEND));
     assert(w95_plot_histogram(ctx, (s_w95_series){.label = "Automatic", .order = 2}, values, W95_BINS_RICE, (s_w95_range){0}, 0));
     values.data = &fixed;
     assert(w95_plot_histogram(ctx, (s_w95_series){.label = "Fixed"}, values, 80, domain, 0));
@@ -221,7 +225,8 @@ static void analysis_heatmap(s_w95 *ctx){
     s_w95_values circular = w95_values(cells, 4);
     circular.offset = 3;
     w95_begin_frame(ctx, 600, 360, NULL);
-    assert(w95_plot_begin(ctx, "Circular heatmap", 560, 330, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Circular heatmap", W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
     assert(w95_plot_heatmap(ctx, (s_w95_series){.label = "Grid"}, circular, 1, 2, (s_w95_point){0, 0}, (s_w95_point){2, 1}, (s_w95_range){0}, false));
     w95_plot_end(ctx);
     w95_end_frame(ctx);
@@ -236,7 +241,8 @@ static void analysis_heatmap(s_w95 *ctx){
         s_w95_values values = {.data = &reads, .count = 16, .get = analysis_grid_sample};
         s_w95_axis axis = {.flags = W95_AXIS_MANUAL, .range = {1, 2}};
         w95_begin_frame(ctx, 600, 360, NULL);
-        assert(w95_plot_begin(ctx, "Zoomed heatmap", 560, 330, W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+        assert(w95_plot_begin(ctx, "Zoomed heatmap", W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT));
         w95_plot_axis(ctx, false, 0, axis);
         w95_plot_axis(ctx, true, 0, axis);
         assert(w95_plot_heatmap(ctx, (s_w95_series){.label = "Grid"}, values, 4, 4, (s_w95_point){0, 0}, (s_w95_point){4, 4}, (s_w95_range){0, 15}, major != 0));
@@ -253,7 +259,8 @@ static void analysis_heatmap(s_w95 *ctx){
     size_t offscreen = 0;
     s_w95_values values = {.data = &offscreen, .count = 16, .get = analysis_counted_sample};
     w95_begin_frame(ctx, 600, 360, NULL);
-    assert(w95_plot_begin(ctx, "Offscreen heatmap", 560, 330, W95_PLOT_NO_LEGEND));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Offscreen heatmap", W95_PLOT_NO_LEGEND));
     w95_plot_axis(ctx, true, 0, (s_w95_axis){.flags = W95_AXIS_MANUAL, .range = {5, 6}});
     assert(w95_plot_heatmap(ctx, (s_w95_series){.label = "Grid"}, values, 4, 4, (s_w95_point){0, 0}, (s_w95_point){4, 4}, (s_w95_range){0}, false));
     w95_plot_end(ctx);
@@ -269,7 +276,8 @@ static void analysis_hidden(s_w95 *ctx){
 
     for(int frame = 0; frame < 2; ++frame){
         w95_begin_frame(ctx, 600, 360, NULL);
-        assert(w95_plot_begin(ctx, "Visibility", 560, 330, 0));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+        assert(w95_plot_begin(ctx, "Visibility", 0));
         assert(w95_plot_spectrum(ctx, (s_w95_series){.label = "Toggle"}, W95_SPECTRUM_MAGNITUDE, data, (s_w95_values){0}, (s_w95_spectrum_options){0}));
         assert(w95_plot_set_visible(ctx, "Toggle", frame != 0));
         w95_plot_end(ctx);
@@ -285,7 +293,8 @@ static void analysis_hex_reuse(s_w95 *ctx){
         double point = frame ? 1.5 : .5;
         s_w95_range range = {0, 2};
         w95_begin_frame(ctx, 600, 360, NULL);
-        assert(w95_plot_begin(ctx, "Changing hex bins", 560, 330, W95_PLOT_NO_LEGEND));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+        assert(w95_plot_begin(ctx, "Changing hex bins", W95_PLOT_NO_LEGEND));
         assert(w95_plot_hexbin(ctx, (s_w95_series){.label = "Hex"}, w95_xy(&point, &point, 1), 4, 4, range, range));
         w95_plot_end(ctx);
         w95_end_frame(ctx);
@@ -332,7 +341,8 @@ void test_plot_analysis(void){
     analysis_pick(ctx, 25, 0, 2);
 
     w95_begin_frame(ctx, 600, 360, NULL);
-    assert(w95_plot_begin(ctx, "Signed weights", 560, 330, 0));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Signed weights", 0));
     analysis_submit(ctx, 20);
     w95_plot_end(ctx);
     w95_end_frame(ctx);
@@ -341,7 +351,8 @@ void test_plot_analysis(void){
 
     const double cancelling[] = {-1, 1}, locations[] = {.5, 1.5}, edges[] = {0, 1, 2};
     w95_begin_frame(ctx, 600, 360, NULL);
-    assert(w95_plot_begin(ctx, "Undefined density", 560, 330, 0));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Undefined density", 0));
     assert(w95_plot_histogram_edges(ctx, (s_w95_series){.label = "Cancel"}, w95_values(locations, 2), w95_values(cancelling, 2), edges, 3, W95_HIST_DENSITY));
     w95_plot_end(ctx);
     w95_end_frame(ctx);
@@ -351,7 +362,8 @@ void test_plot_analysis(void){
     s_w95_values data = w95_values(samples, 3);
     s_w95_series series = {.label = "Invalid"};
     w95_begin_frame(ctx, 600, 360, NULL);
-    assert(w95_plot_begin(ctx, "Invalid analysis", 560, 330, 0));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 560, .policy = W95_SIZE_FIXED}, .y = {.preferred = 330, .policy = W95_SIZE_FIXED}});
+    assert(w95_plot_begin(ctx, "Invalid analysis", 0));
     assert(!w95_plot_histogram_edges(ctx, series, data, (s_w95_values){0}, samples, 3, 0));
     assert(!w95_plot_histogram_edges(ctx, series, data, w95_values(samples, 1), samples, 2, 0));
     assert(!w95_plot_violin(ctx, series, data, 0, 1, -1, 10, false));

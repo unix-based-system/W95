@@ -36,7 +36,7 @@ static void gallery_spatial_mesh(s_w95_spatial_layer *data, s_w95_point3 *points
 
 /*========================================================================*/
 
-static void gallery_spatial(s_w95 *ctx, s_demo_gallery *g, int height, int example){
+static void gallery_spatial(s_w95 *ctx, s_demo_gallery *g, int example){
     enum{
         SIDE = 21,
         CAPACITY = SIDE * SIDE,
@@ -64,29 +64,34 @@ static void gallery_spatial(s_w95 *ctx, s_demo_gallery *g, int height, int examp
 
     char angle[48];
     snprintf(angle, sizeof(angle), "Azimuth %.0f deg", (double)view->azimuth);
-    w95_next_size(ctx, 110, w95_style(ctx)->control_h);
-    w95_label(ctx, angle);
-    w95_same_line(ctx);
-    w95_slider(ctx, "##orbit azimuth", &view->azimuth, -180.0f, 180.0f);
+    if(demo_row_begin(ctx, "azimuth")){
+        w95_label(ctx, angle);
+
+        w95_slider(ctx, "##orbit azimuth", &view->azimuth, -180.0f, 180.0f);
+        w95_end_container(ctx);
+    }
     snprintf(angle, sizeof(angle), "Elevation %.0f deg", (double)view->elevation);
-    w95_next_size(ctx, 110, w95_style(ctx)->control_h);
-    w95_label(ctx, angle);
-    w95_same_line(ctx);
-    w95_slider(ctx, "##orbit elevation", &view->elevation, -90.0f, 90.0f);
+    if(demo_row_begin(ctx, "elevation")){
+        w95_label(ctx, angle);
+
+        w95_slider(ctx, "##orbit elevation", &view->elevation, -90.0f, 90.0f);
+        w95_end_container(ctx);
+    }
+
     bool indexed = example == TRIANGULATED;
     static const e_w95_spatial_kind modes[] = {W95_3D_SURFACE, W95_3D_WIREFRAME, W95_3D_CONTOUR, W95_3D_BANDS};
 
     if(indexed){
         static const char *const names[] = {"Surface", "Wireframe", "Contour lines", "Filled contour bands"};
-        w95_next_size(ctx, 110, w95_style(ctx)->control_h);
-        w95_label(ctx, "Triangles");
-        w95_same_line(ctx);
-        w95_combo(ctx, "##triangle mode", names, 4, &view->mesh_mode);
+        if(demo_row_begin(ctx, "surface style")){
+            w95_label(ctx, "Triangles");
+
+            w95_combo(ctx, "##triangle mode", names, 4, &view->mesh_mode);
+            w95_end_container(ctx);
+        }
     }
 
-    int h = (int)fmax(92, height - (indexed ? 3 : 2) * (w95_style(ctx)->control_h + w95_style(ctx)->spacing));
-
-    if(!gallery_begin(ctx, titles[example], h, NULL, NULL, W95_PLOT_EQUAL | W95_PLOT_NO_LEGEND)){
+    if(!gallery_begin(ctx, titles[example], NULL, NULL, W95_PLOT_EQUAL | W95_PLOT_NO_LEGEND)){
         return;
     }
 
