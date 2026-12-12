@@ -1,6 +1,7 @@
 #define W95_IMPLEMENTATION
 #include "../w95.h"
 
+void test_image_picker(const char *scratch);
 void test_png(void);
 void test_jpeg_decode(void);
 void test_jpeg_encode(void);
@@ -253,6 +254,7 @@ int main(int argc, char **argv){
     test_jpeg_encode();
     image_files(argv[1], W95_IMAGE_PNG);
     image_files(argv[1], W95_IMAGE_JPEG);
+    test_image_picker(argv[1]);
     assert(!remove(argv[1]));
     image_large();
     puts("PNG, JPEG, file, memory and allocator tests passed.");

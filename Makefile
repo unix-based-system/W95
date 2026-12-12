@@ -52,7 +52,7 @@ $(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h | $(BUILD)
 test: $(BUILD)/test-core test-images
 	$(BUILD)/test-core
 
-$(BUILD)/test-images: tests/images.c tests/png.c tests/jpeg_decode.c tests/jpeg_encode.c w95.h | $(BUILD)
+$(BUILD)/test-images: tests/images.c tests/png.c tests/jpeg_decode.c tests/jpeg_encode.c tests/image_picker.c demo_image_picker.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(filter %.c,$^) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
 test-images: $(BUILD)/test-images
