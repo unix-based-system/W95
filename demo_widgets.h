@@ -87,6 +87,7 @@ static void demo_light_selector(s_w95 *ctx, e_w95_light *color, bool list){
 #include "demo_widget_arrangement.h"
 #include "demo_widget_extended.h"
 #include "demo_widget_layouts.h"
+#include "demo_widget_images.h"
 
 enum{
     WIDGET_DISPLAY,
@@ -114,6 +115,9 @@ enum{
     WIDGET_ORGANIZERS,
     WIDGET_DIALOGS,
     WIDGET_LAYOUTS,
+#ifndef W95_NO_IMAGES
+    WIDGET_IMAGES,
+#endif
     WIDGET_FAMILY_COUNT
 };
 
@@ -134,6 +138,9 @@ typedef struct{
     s_demo_widget_arrangement arrangement;
     s_demo_extended extended;
     s_demo_layouts layouts;
+#ifndef W95_NO_IMAGES
+    s_demo_images images;
+#endif
     bool open;
     bool sample_open;
     bool message_open;
@@ -310,7 +317,11 @@ static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
 /*========================================================================*/
 
 static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_w95_image image){
-    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet", "Hierarchies and virtual lists", "Source editor", "Docked workspace", "Search and completion", "Calendar", "Toolbox and commands", "Standard dialogs", "Hierarchical layouts"};
+    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet", "Hierarchies and virtual lists", "Source editor", "Docked workspace", "Search and completion", "Calendar", "Toolbox and commands", "Standard dialogs", "Hierarchical layouts",
+#ifndef W95_NO_IMAGES
+        "PNG and JPEG"
+#endif
+    };
     int preferred_width = g->page == WIDGET_DOCK ? 860 : 570;
     int width = workspace.w < preferred_width ? workspace.w : preferred_width;
     int height = workspace.h < 536 ? workspace.h : 536;
@@ -383,6 +394,11 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
                 case WIDGET_LAYOUTS:
                     demo_widget_layouts(ctx, &g->layouts);
                     break;
+#ifndef W95_NO_IMAGES
+                case WIDGET_IMAGES:
+                    demo_widget_images(ctx, &g->images);
+                    break;
+#endif
                 case WIDGET_DOCK:
                     demo_widget_arrangement(ctx, &g->arrangement, &g->hierarchy, &g->code);
                     break;

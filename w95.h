@@ -8,6 +8,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C"{
+#endif
+
 typedef struct s_w95 s_w95;
 typedef uint64_t s_w95_id;
 typedef uintptr_t s_w95_texture;
@@ -504,6 +508,76 @@ typedef struct{
     float u1;
     float v1;
 } s_w95_image;
+
+#ifndef W95_NO_IMAGES
+
+typedef enum{
+    W95_IMAGE_UNKNOWN,
+    W95_IMAGE_PNG,
+    W95_IMAGE_JPEG
+} e_w95_image_format;
+
+typedef enum{
+    W95_JPEG_444,
+    W95_JPEG_422,
+    W95_JPEG_420
+} e_w95_jpeg_subsampling;
+
+typedef struct{
+    e_w95_image_format format;
+    int width;
+    int height;
+    int channels;
+    int source_channels;
+    int depth;
+} s_w95_image_info;
+
+typedef struct{
+    s_w95_allocator allocator;
+    int max_width;
+    int max_height;
+    size_t max_pixels;
+    size_t max_bytes;
+    int channels;
+    bool keep_16;
+    int png_level;
+    int jpeg_quality;
+    e_w95_jpeg_subsampling subsampling;
+    s_w95_color background;
+} s_w95_image_options;
+
+//<----- top-down gray, gray-alpha, RGB or RGBA. stride and size are bytes. 16-bit samples use native byte order.
+typedef struct{
+    uint8_t *pixels;
+    int width;
+    int height;
+    int channels;
+    int depth;
+    size_t stride;
+    size_t size;
+    s_w95_allocator allocator;
+} s_w95_bitmap;
+
+typedef struct{
+    uint8_t *data;
+    size_t size;
+    s_w95_allocator allocator;
+} s_w95_image_buffer;
+
+//<----- use defaults or pass NULL for options. on failure an optional error receives a static message.
+s_w95_image_options w95_image_defaults(void);
+bool w95_image_probe(const void *data, size_t size, s_w95_image_info *info, const s_w95_image_options *options, const char **error);
+bool w95_image_decode(const void *data, size_t size, s_w95_bitmap *out, const s_w95_image_options *options, const char **error);
+bool w95_image_encode(e_w95_image_format format, const s_w95_bitmap *src, s_w95_image_buffer *out, const s_w95_image_options *options, const char **error);
+void w95_bitmap_free(s_w95_bitmap *bitmap);
+void w95_image_buffer_free(s_w95_image_buffer *buffer);
+
+#ifndef W95_NO_IMAGE_FILES
+bool w95_image_probe_file(const char *path, s_w95_image_info *info, const s_w95_image_options *options, const char **error);
+bool w95_image_load(const char *path, s_w95_bitmap *out, const s_w95_image_options *options, const char **error);
+bool w95_image_save(const char *path, e_w95_image_format format, const s_w95_bitmap *src, const s_w95_image_options *options, const char **error);
+#endif
+#endif
 
 typedef enum{
     W95_FILE_OPEN,
@@ -1832,6 +1906,12 @@ typedef w95_gl_proc (*w95_gl_loader)(const char *name);
 
 //<----- requires current desktop opengl 3.3 or, on emscripten, webgl 2 with a null loader.
 s_w95_gl *w95_gl_create(s_w95 *ctx, w95_gl_loader load);
+#ifndef W95_NO_IMAGES
+//<----- upload once, then release image.texture with w95_gl_delete_texture after drawing.
+s_w95_image w95_gl_image(s_w95_gl *renderer, const s_w95_bitmap *bitmap);
+//<----- read the current framebuffer as top-down RGBA8 before swapping buffers.
+bool w95_gl_capture(s_w95_gl *renderer, int width, int height, s_w95_bitmap *out, const s_w95_image_options *options, const char **error);
+#endif
 void w95_gl_destroy(s_w95_gl *renderer);
 void w95_gl_render(s_w95_gl *renderer, s_w95_draw_data draw, int framebuffer_width, int framebuffer_height);
 //<----- images use top-to-bottom rgba8 rows. release application textures before destroying their graphics context.
@@ -1842,10 +1922,18 @@ void w95_gl_delete_texture(s_w95_gl *renderer, s_w95_texture texture);
 #ifdef W95_GLFW_OPENGL
 //<----- combined adapter. the application owns glfw initialization, its window, event loop and buffer swaps.
 s_w95_glfw *w95_glfw_create(GLFWwindow *window, s_w95 *ctx);
+#ifndef W95_NO_IMAGES
+s_w95_image w95_glfw_image(s_w95_glfw *backend, const s_w95_bitmap *bitmap);
+bool w95_glfw_capture(s_w95_glfw *backend, s_w95_bitmap *out, const s_w95_image_options *options, const char **error);
+#endif
 void w95_glfw_destroy(s_w95_glfw *backend);
 void w95_glfw_render(s_w95_glfw *backend);
 s_w95_texture w95_glfw_texture(s_w95_glfw *backend, int width, int height, const uint8_t *rgba);
 void w95_glfw_delete_texture(s_w95_glfw *backend, s_w95_texture texture);
+#endif
+
+#ifdef __cplusplus
+}
 #endif
 #endif
 
@@ -28650,6 +28738,2941 @@ bool w95_sparkline(s_w95 *ctx, const char *label, s_w95_xy data, s_w95_color col
 
 /*========================================================================*/
 
+//<----- native image codecs. all temporary allocations belong to one operation.
+#ifndef W95_NO_IMAGES
+
+typedef union u_w95_image_block u_w95_image_block;
+
+union u_w95_image_block{
+    struct{
+        u_w95_image_block *previous;
+        u_w95_image_block *next;
+        size_t bytes;
+    } link;
+    long double alignment;
+};
+
+typedef struct{
+    s_w95_image_options opts;
+    const char *error;
+    u_w95_image_block *blocks;
+    size_t used;
+    uint8_t *data;
+    size_t size;
+    size_t capacity;
+} s_w95_codec;
+
+/*========================================================================*/
+
+s_w95_image_options w95_image_defaults(void){
+    return (s_w95_image_options){
+        .max_width = 32768, .max_height = 32768,
+        .max_pixels = 64u * 1024u * 1024u, .max_bytes = 256u * 1024u * 1024u,
+        .png_level = 6, .jpeg_quality = 90, .subsampling = W95_JPEG_420, .background = 0xffffffffu
+    };
+}
+
+/*========================================================================*/
+
+static bool w95_codec_fail(s_w95_codec *c, const char *message){
+    if(!c->error){
+        c->error = message;
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
+static bool w95_codec_start(s_w95_codec *c, const s_w95_image_options *options){
+    c->opts = options ? *options : w95_image_defaults();
+    s_w95_image_options *o = &c->opts;
+
+    if(!o->allocator.alloc && !o->allocator.free){
+        o->allocator = (s_w95_allocator){NULL, w95_default_alloc, w95_default_free};
+    }
+
+    if(!o->allocator.alloc || !o->allocator.free || o->max_width <= 0 || o->max_height <= 0 || !o->max_pixels || !o->max_bytes || o->channels < 0 || o->channels > 4){
+        return w95_codec_fail(c, "invalid image options or allocator");
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static inline void *w95_codec_alloc(s_w95_codec *c, size_t bytes){
+    if(c->error || !bytes || bytes > SIZE_MAX - sizeof(u_w95_image_block) || bytes + sizeof(u_w95_image_block) > c->opts.max_bytes - c->used){
+        w95_codec_fail(c, "image memory limit exceeded");
+        return NULL;
+    }
+
+    size_t total = bytes + sizeof(u_w95_image_block);
+    u_w95_image_block *block = c->opts.allocator.alloc(c->opts.allocator.user, total);
+
+    if(!block){
+        w95_codec_fail(c, "image allocation failed");
+        return NULL;
+    }
+
+    block->link.previous = NULL;
+    block->link.next = c->blocks;
+    block->link.bytes = total;
+
+    if(c->blocks){
+        c->blocks->link.previous = block;
+    }
+
+    c->blocks = block;
+    c->used += total;
+
+    return memset(block + 1, 0, bytes);
+}
+
+/*========================================================================*/
+
+static void w95_codec_detach(s_w95_codec *c, void *ptr){
+    u_w95_image_block *block = (u_w95_image_block *)ptr - 1;
+
+    if(block->link.previous){
+        block->link.previous->link.next = block->link.next;
+    }else{
+        c->blocks = block->link.next;
+    }
+
+    if(block->link.next){
+        block->link.next->link.previous = block->link.previous;
+    }
+
+    c->used -= block->link.bytes;
+}
+
+/*========================================================================*/
+
+static void w95_codec_free(s_w95_codec *c, void *ptr){
+    if(ptr){
+        w95_codec_detach(c, ptr);
+        c->opts.allocator.free(c->opts.allocator.user, (u_w95_image_block *)ptr - 1);
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_codec_finish(s_w95_codec *c, bool ok, const char **error){
+    while(c->blocks){
+        w95_codec_free(c, c->blocks + 1);
+    }
+
+    if(!ok){
+        w95_codec_fail(c, "invalid image arguments or data");
+    }
+
+    if(error){
+        *error = c->error;
+    }
+
+    return !c->error;
+}
+
+/*========================================================================*/
+
+void w95_bitmap_free(s_w95_bitmap *bitmap){
+    if(bitmap){
+        if(bitmap->pixels && bitmap->allocator.free){
+            bitmap->allocator.free(bitmap->allocator.user, (u_w95_image_block *)bitmap->pixels - 1);
+        }
+
+        *bitmap = (s_w95_bitmap){0};
+    }
+}
+
+/*========================================================================*/
+
+void w95_image_buffer_free(s_w95_image_buffer *buffer){
+    if(buffer){
+        if(buffer->data && buffer->allocator.free){
+            buffer->allocator.free(buffer->allocator.user, (u_w95_image_block *)buffer->data - 1);
+        }
+
+        *buffer = (s_w95_image_buffer){0};
+    }
+}
+
+/*========================================================================*/
+
+static inline bool w95_codec_header(s_w95_codec *c, s_w95_image_info *info, uint32_t width, uint32_t height, int channels, int depth){
+    if(!width || !height || width > (unsigned)c->opts.max_width || height > (unsigned)c->opts.max_height ||
+       width > c->opts.max_pixels / height || width > SIZE_MAX / 8u / height || width > INT_MAX / 8 || height > INT_MAX / 8){
+        return w95_codec_fail(c, "invalid image dimensions or pixel limit exceeded");
+    }
+
+    info->width = (int)width;
+    info->height = (int)height;
+    info->channels = info->source_channels = channels;
+    info->depth = depth;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static inline bool w95_codec_pixels(s_w95_codec *c, s_w95_bitmap *out, const s_w95_image_info *info){
+    out->width = info->width;
+    out->height = info->height;
+    out->channels = c->opts.channels ? c->opts.channels : info->channels;
+    out->depth = info->depth == 16 && c->opts.keep_16 ? 16 : 8;
+    out->stride = (size_t)out->width * out->channels * (out->depth / 8);
+    out->size = out->stride * out->height;
+    out->allocator = c->opts.allocator;
+    out->pixels = w95_codec_alloc(c, out->size);
+
+    return out->pixels != NULL;
+}
+
+/*========================================================================*/
+
+//<----- expand before reducing precision so transparent keys and 16-bit samples are exact.
+static inline void w95_codec_pixel(s_w95_bitmap *out, int x, int y, unsigned r, unsigned g, unsigned b, unsigned a){
+    int n = out->channels;
+    uint8_t *p = out->pixels + (size_t)y * out->stride + (size_t)x * n * (out->depth / 8);
+
+    if(n < 3){
+        r = (77u * r + 150u * g + 29u * b + 128u) >> 8;
+        g = a;
+    }
+
+    if(out->depth == 16){
+        uint16_t values[] = {(uint16_t)r, (uint16_t)g, (uint16_t)b, (uint16_t)a};
+        memcpy(p, values, (size_t)n * 2u);
+    }else{
+        p[0] = (uint8_t)(r >> 8);
+
+        if(n > 1){
+            p[1] = (uint8_t)(g >> 8);
+        }
+
+        if(n > 2){
+            p[2] = (uint8_t)(b >> 8);
+        }
+
+        if(n == 4){
+            p[3] = (uint8_t)(a >> 8);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static inline bool w95_codec_source(s_w95_codec *c, const s_w95_bitmap *src){
+    s_w95_image_info info = {0};
+
+    if(!src || !src->pixels || src->channels < 1 || src->channels > 4 || (src->depth != 8 && src->depth != 16)){
+        return w95_codec_fail(c, "expected gray, gray-alpha, RGB or RGBA pixels at 8 or 16 bits");
+    }
+    if(!w95_codec_header(c, &info, src->width, src->height, src->channels, src->depth)){
+        return false;
+    }
+
+    size_t row = (size_t)src->width * src->channels * (src->depth / 8);
+
+    if(src->stride < row || src->size < row || src->size > PTRDIFF_MAX || (size_t)(src->height - 1) > (src->size - row) / src->stride){
+        return w95_codec_fail(c, "invalid image stride or buffer size");
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static inline void w95_codec_rgba(const s_w95_bitmap *src, int x, int y, uint8_t rgba[4]){
+    int n = src->channels;
+    const uint8_t *p = src->pixels + (size_t)y * src->stride + (size_t)x * n * (src->depth / 8);
+    uint8_t values[4] = {0};
+
+    if(src->depth == 16){
+        for(int i = 0; i < n; ++i){
+            uint16_t v;
+            memcpy(&v, p + 2 * i, sizeof(v));
+            values[i] = (uint8_t)(v >> 8);
+        }
+
+        p = values;
+    }
+
+    rgba[0] = p[0];
+    rgba[1] = n >= 3 ? p[1] : p[0];
+    rgba[2] = n >= 3 ? p[2] : p[0];
+    rgba[3] = n == 4 || n == 2 ? p[n - 1] : 255u;
+}
+
+/*========================================================================*/
+
+static inline bool w95_codec_write(s_w95_codec *c, const void *data, size_t bytes){
+    if(!bytes){
+        return !c->error;
+    }
+    if(c->error || bytes > c->opts.max_bytes - c->size){
+        return w95_codec_fail(c, "encoded image size limit exceeded");
+    }
+
+    size_t required = c->size + bytes;
+
+    if(required > c->capacity){
+        size_t capacity = c->capacity ? c->capacity : 1024u;
+
+        while(capacity < required && capacity <= SIZE_MAX / 2u){
+            capacity *= 2u;
+        }
+
+        size_t available = c->opts.max_bytes - c->used;
+
+        if(available <= sizeof(u_w95_image_block) || required > available - sizeof(u_w95_image_block)){
+            return w95_codec_fail(c, "image memory limit exceeded");
+        }
+
+        if(capacity < required || capacity > available - sizeof(u_w95_image_block)){
+            capacity = available - sizeof(u_w95_image_block);
+        }
+
+        uint8_t *next = w95_codec_alloc(c, capacity);
+
+        if(!next){
+            return false;
+        }
+
+        if(c->data){
+            memcpy(next, c->data, c->size);
+            w95_codec_free(c, c->data);
+        }
+
+        c->data = next;
+        c->capacity = capacity;
+    }
+
+    memcpy(c->data + c->size, data, bytes);
+    c->size = required;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static inline bool w95_codec_byte(s_w95_codec *c, uint8_t value){
+    if(!c->error && c->size < c->capacity){
+        c->data[c->size++] = value;
+        return true;
+    }
+
+    return w95_codec_write(c, &value, 1u);
+}
+
+#if !defined(W95_NO_JPEG_DECODE) || !defined(W95_NO_JPEG_ENCODE)
+static const uint8_t w95_jpeg_zigzag[64] = {
+     0,  1,  8, 16,  9,  2,  3, 10,
+    17, 24, 32, 25, 18, 11,  4,  5,
+    12, 19, 26, 33, 40, 48, 41, 34,
+    27, 20, 13,  6,  7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36,
+    29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46,
+    53, 60, 61, 54, 47, 55, 62, 63
+};
+
+//<----- orthonormal cosine basis indexed by frequency and spatial coordinate.
+static const double w95_jpeg_basis[8][8] = {
+    { 0.3535533905932738,  0.3535533905932738,  0.3535533905932738,  0.3535533905932738,  0.3535533905932738,  0.3535533905932738,  0.3535533905932738,  0.3535533905932738},
+    { 0.4903926402016152,  0.4157348061512726,  0.2777851165098011,  0.0975451610080642, -0.0975451610080641, -0.2777851165098010, -0.4157348061512727, -0.4903926402016152},
+    { 0.4619397662556434,  0.1913417161825449, -0.1913417161825449, -0.4619397662556434, -0.4619397662556434, -0.1913417161825452,  0.1913417161825450,  0.4619397662556433},
+    { 0.4157348061512726, -0.0975451610080641, -0.4903926402016152, -0.2777851165098011,  0.2777851165098009,  0.4903926402016153,  0.0975451610080640, -0.4157348061512721},
+    { 0.3535533905932738, -0.3535533905932737, -0.3535533905932738,  0.3535533905932737,  0.3535533905932738, -0.3535533905932733, -0.3535533905932736,  0.3535533905932733},
+    { 0.2777851165098011, -0.4903926402016152,  0.0975451610080642,  0.4157348061512727, -0.4157348061512726, -0.0975451610080649,  0.4903926402016152, -0.2777851165098008},
+    { 0.1913417161825449, -0.4619397662556434,  0.4619397662556433, -0.1913417161825449, -0.1913417161825453,  0.4619397662556437, -0.4619397662556435,  0.1913417161825431},
+    { 0.0975451610080642, -0.2777851165098011,  0.4157348061512727, -0.4903926402016153,  0.4903926402016152, -0.4157348061512720,  0.2777851165098022, -0.0975451610080625},
+};
+#endif
+
+#if !defined(W95_NO_PNG_DECODE) || !defined(W95_NO_PNG_ENCODE)
+
+static const uint8_t w95_png_signature[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+
+static const uint16_t w95_png_length[29] = {
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27,
+    31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+};
+
+static const uint16_t w95_png_distance[30] = {
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129,
+    193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
+};
+
+/*========================================================================*/
+
+static unsigned w95_png_length_bits(unsigned code){
+    return code < 8 || code == 28 ? 0 : (code >> 2) - 1;
+}
+
+/*========================================================================*/
+
+static unsigned w95_png_distance_bits(unsigned code){
+    return code < 4 ? 0 : (code >> 1) - 1;
+}
+
+/*========================================================================*/
+
+static unsigned w95_png_reverse(unsigned code, unsigned bits){
+    code = ((code & 0x5555u) << 1) | ((code >> 1) & 0x5555u);
+    code = ((code & 0x3333u) << 2) | ((code >> 2) & 0x3333u);
+    code = ((code & 0x0f0fu) << 4) | ((code >> 4) & 0x0f0fu);
+
+    return (((code & 255u) << 8) | (code >> 8)) >> (16 - bits);
+}
+
+/*========================================================================*/
+
+static uint32_t w95_png_crc(uint32_t crc, const uint8_t *p, size_t size){
+    //<----- split the CRC byte table by nibble. both lookups are independent.
+    static const uint32_t lo[16] = {
+        0x00000000u, 0x77073096u, 0xee0e612cu, 0x990951bau, 0x076dc419u, 0x706af48fu, 0xe963a535u, 0x9e6495a3u,
+        0x0edb8832u, 0x79dcb8a4u, 0xe0d5e91eu, 0x97d2d988u, 0x09b64c2bu, 0x7eb17cbdu, 0xe7b82d07u, 0x90bf1d91u
+    };
+    static const uint32_t hi[16] = {
+        0x00000000u, 0x1db71064u, 0x3b6e20c8u, 0x26d930acu, 0x76dc4190u, 0x6b6b51f4u, 0x4db26158u, 0x5005713cu,
+        0xedb88320u, 0xf00f9344u, 0xd6d6a3e8u, 0xcb61b38cu, 0x9b64c2b0u, 0x86d3d2d4u, 0xa00ae278u, 0xbdbdf21cu
+    };
+
+    for(size_t i = 0; i < size; ++i){
+        crc ^= p[i];
+        crc = lo[crc & 15u] ^ hi[(crc >> 4) & 15u] ^ (crc >> 8);
+    }
+
+    return crc;
+}
+
+/*========================================================================*/
+
+static uint32_t w95_png_adler(const uint8_t *p, size_t size){
+    uint32_t a = 1, b = 0;
+
+    while(size){
+        //<----- reduce periodically to keep the cumulative sum within 32 bits.
+        size_t n = size > 5552 ? 5552 : size;
+        size -= n;
+
+        while(n--){
+            a += *p++;
+            b += a;
+        }
+
+        a %= 65521u;
+        b %= 65521u;
+    }
+
+    return a | (b << 16);
+}
+
+/*========================================================================*/
+
+static int w95_png_paeth(int left, int up, int corner){
+    //<----- between the two neighbors, the middle third favors the
+    //<----- corner. ties favor a neighbor, including at the endpoints.
+    int lo = left < up ? left : up;
+    int hi = left > up ? left : up;
+    int t = 3 * corner - left - up;
+
+    return t >= hi ? lo : t <= lo ? hi : corner;
+}
+
+#endif
+
+#ifndef W95_NO_PNG_DECODE
+
+typedef struct{
+    const uint8_t *next;
+    const uint8_t *end;
+    const uint8_t *p;
+    const uint8_t *limit;
+    uint32_t bits;
+    unsigned count;
+    bool failed;
+} s_w95_png_reader;
+
+typedef struct{
+    uint16_t quick[512];
+    uint16_t start[16];
+    uint16_t limit[16];
+    uint16_t base[16];
+    uint16_t symbol[288];
+} s_w95_png_tree;
+
+typedef struct{
+    const uint8_t *palette;
+    const uint8_t *alpha;
+    unsigned colors;
+    unsigned alpha_size;
+    int type;
+    int samples;
+    int depth;
+    int first_pass;
+    s_w95_png_reader reader;
+} s_w95_png;
+
+/*========================================================================*/
+
+static unsigned w95_png_u16(const uint8_t *p){
+    return ((unsigned)p[0] << 8) | p[1];
+}
+
+/*========================================================================*/
+
+static uint32_t w95_png_u32(const uint8_t *p){
+    return ((uint32_t)w95_png_u16(p) << 16) | w95_png_u16(p + 2);
+}
+
+/*========================================================================*/
+
+//<----- the chunk parser has already validated each length and CRC.
+//<----- walk consecutive IDAT chunks in place, including empty ones.
+static bool w95_png_available(s_w95_png_reader *r){
+    while(r->p == r->limit){
+        if(r->next == r->end){
+            return false;
+        }
+
+        r->p = r->next + 8;
+        r->limit = r->p + w95_png_u32(r->next);
+        r->next = r->limit + 4;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_png_fill(s_w95_png_reader *r, unsigned n){
+    //<----- prefetch only on the 9-bit symbol lookup. the 32 bits of
+    //<----- length fields on a stored block then drain all lookahead.
+    if(n == 9 && r->count <= 8 && r->p != r->limit && r->limit - r->p >= 3){
+        uint32_t word = r->p[0] | ((uint32_t)r->p[1] << 8) | ((uint32_t)r->p[2] << 16);
+        r->bits |= word << r->count;
+        r->count += 24;
+        r->p += 3;
+
+        return;
+    }
+
+    while(r->count < n){
+        if(r->p == r->limit && !w95_png_available(r)){
+            r->failed = true;
+            return;
+        }
+
+        r->bits |= (uint32_t)*r->p++ << r->count;
+        r->count += 8;
+    }
+}
+
+/*========================================================================*/
+
+static unsigned w95_png_bits(s_w95_png_reader *r, unsigned n){
+    if(r->count < n){
+        w95_png_fill(r, n);
+
+        if(r->failed){
+            return 0;
+        }
+    }
+
+    unsigned value = r->bits & ((1u << n) - 1u);
+    r->bits >>= n;
+    r->count -= n;
+
+    return value;
+}
+
+/*========================================================================*/
+
+//<----- canonical codes are consecutive within each length. allow the special
+//<----- one-bit singleton and an empty distance tree for literal-only blocks.
+static bool w95_png_tree(s_w95_png_tree *tree, const uint8_t *length, unsigned n, bool complete){
+    unsigned count[16] = {0};
+    unsigned code = 0, index = 0;
+
+    for(unsigned i = 0; i < n; ++i){
+        ++count[length[i]];
+    }
+
+    for(unsigned i = 1; i <= 15; ++i){
+        code <<= 1;
+        tree->start[i] = (uint16_t)code;
+        tree->base[i] = (uint16_t)index;
+        code += count[i];
+        index += count[i];
+
+        if(code > (1u << i)){
+            return false;
+        }
+
+        tree->limit[i] = (uint16_t)code;
+    }
+
+    if(code != 32768 && (complete || index > count[1])){
+        return false;
+    }
+
+    memset(tree->quick, 0, sizeof(tree->quick));
+    memset(count, 0, sizeof(count));
+
+    for(unsigned i = 0; i < n; ++i){
+        unsigned len = length[i];
+
+        if(len){
+            unsigned rank = count[len]++;
+            unsigned key = tree->start[len] + rank;
+            tree->symbol[tree->base[len] + rank] = (uint16_t)i;
+
+            if(len <= 9){
+                for(unsigned j = w95_png_reverse(key, len); j < 512; j += 1u << len){
+                    tree->quick[j] = (uint16_t)((i << 4) | len);
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static int w95_png_symbol(s_w95_png_reader *r, const s_w95_png_tree *tree){
+    //<----- the zlib trailer guarantees room for lookahead at the last code.
+    if(r->count < 9){
+        w95_png_fill(r, 9);
+
+        if(r->failed){
+            return -1;
+        }
+    }
+
+    unsigned hit = tree->quick[r->bits & 511u];
+
+    if(hit){
+        r->bits >>= hit & 15u;
+        r->count -= hit & 15u;
+
+        return (int)(hit >> 4);
+    }
+
+    w95_png_fill(r, 15);
+
+    if(!r->failed){
+        unsigned bits = w95_png_reverse(r->bits, 15);
+
+        for(unsigned n = 10; n <= 15; ++n){
+            unsigned code = bits >> (15 - n);
+
+            if(code >= tree->start[n] && code < tree->limit[n]){
+                r->bits >>= n;
+                r->count -= n;
+
+                return tree->symbol[tree->base[n] + code - tree->start[n]];
+            }
+        }
+    }
+
+    return -1;
+}
+
+/*========================================================================*/
+
+static bool w95_png_tables(s_w95_png_reader *r, s_w95_png_tree *lit, s_w95_png_tree *dist, bool fixed){
+    uint8_t lengths[320];
+
+    if(fixed){
+        memset(lengths, 8, 144);
+        memset(lengths + 144, 9, 112);
+        memset(lengths + 256, 7, 24);
+        memset(lengths + 280, 8, 8);
+        memset(lengths + 288, 5, 32);
+
+        return w95_png_tree(lit, lengths, 288, true) && w95_png_tree(dist, lengths + 288, 32, true);
+    }
+
+    static const uint8_t order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+    unsigned nl = 257 + w95_png_bits(r, 5);
+    unsigned nd = 1 + w95_png_bits(r, 5);
+    unsigned nc = 4 + w95_png_bits(r, 4);
+    uint8_t codes[19] = {0};
+
+    for(unsigned i = 0; i < nc; ++i){
+        codes[order[i]] = (uint8_t)w95_png_bits(r, 3);
+    }
+
+    if(r->failed || nl > 286 || !w95_png_tree(lit, codes, 19, true)){
+        return false;
+    }
+
+    for(unsigned i = 0; i < nl + nd;){
+        int sym = w95_png_symbol(r, lit);
+
+        if(sym < 0 || (sym == 16 && !i)){
+            return false;
+        }
+
+        if(sym < 16){
+            lengths[i++] = (uint8_t)sym;
+        }else{
+            unsigned n = sym == 18 ? 11 + w95_png_bits(r, 7) : 3 + w95_png_bits(r, sym == 16 ? 2 : 3);
+
+            if(n > nl + nd - i){
+                return false;
+            }
+
+            memset(lengths + i, sym == 16 ? lengths[i - 1] : 0, n);
+            i += n;
+        }
+    }
+
+    return !r->failed && lengths[256] && w95_png_tree(lit, lengths, nl, false) && w95_png_tree(dist, lengths + nl, nd, false);
+}
+
+/*========================================================================*/
+
+static bool w95_png_inflate(s_w95_codec *c, s_w95_png_reader *r, uint8_t *dst, size_t size){
+    unsigned cmf = w95_png_bits(r, 8);
+    unsigned flg = w95_png_bits(r, 8);
+
+    if(r->failed || (cmf & 15) != 8 || cmf > 120 || (flg & 32) || (cmf * 256 + flg) % 31){
+        return w95_codec_fail(c, "invalid PNG zlib header");
+    }
+
+    unsigned window = 256u << (cmf >> 4);
+    s_w95_png_tree lit, dist;
+    size_t pos = 0;
+    bool fixed = false;
+    bool last;
+
+    do{
+        last = w95_png_bits(r, 1) != 0;
+        unsigned type = w95_png_bits(r, 2);
+
+        if(type == 0){
+            w95_png_bits(r, r->count & 7);
+            unsigned n = w95_png_bits(r, 16);
+            unsigned inverse = w95_png_bits(r, 16);
+
+            if(r->failed || (n ^ inverse) != 65535 || n > size - pos){
+                return w95_codec_fail(c, "invalid PNG stored block");
+            }
+
+            while(n){
+                if(!w95_png_available(r)){
+                    return w95_codec_fail(c, "truncated PNG stored block");
+                }
+
+                size_t len = (size_t)(r->limit - r->p);
+
+                if(len > n){
+                    len = n;
+                }
+
+                memcpy(dst + pos, r->p, len);
+                r->p += len;
+                pos += len;
+                n -= (unsigned)len;
+            }
+
+            continue;
+        }
+
+        if(type == 3 || (!(fixed && type == 1) && !w95_png_tables(r, &lit, &dist, type == 1))){
+            return w95_codec_fail(c, "invalid PNG DEFLATE tables");
+        }
+
+        fixed = type == 1;
+
+        for(;;){
+            int sym = w95_png_symbol(r, &lit);
+
+            if(sym == 256){
+                break;
+            }
+
+            if(sym < 0 || sym > 285 || pos == size){
+                return w95_codec_fail(c, "invalid PNG DEFLATE symbol");
+            }
+
+            if(sym < 256){
+                dst[pos++] = (uint8_t)sym;
+                continue;
+            }
+
+            unsigned code = (unsigned)sym - 257;
+            unsigned length = w95_png_length[code] + w95_png_bits(r, w95_png_length_bits(code));
+            int d = w95_png_symbol(r, &dist);
+
+            if(d < 0 || d >= 30 || length > size - pos){
+                return w95_codec_fail(c, "invalid PNG DEFLATE match");
+            }
+
+            unsigned distance = w95_png_distance[d] + w95_png_bits(r, w95_png_distance_bits((unsigned)d));
+
+            if(r->failed || distance > pos || distance > window){
+                return w95_codec_fail(c, "invalid PNG DEFLATE distance");
+            }
+
+            if(distance >= length){
+                memcpy(dst + pos, dst + pos - distance, length);
+            }else if(distance == 1){
+                memset(dst + pos, dst[pos - 1], length);
+            }else{
+                for(size_t i = pos; i < pos + length; ++i){
+                    dst[i] = dst[i - distance];
+                }
+            }
+
+            pos += length;
+        }
+    }while(!last);
+
+    w95_png_bits(r, r->count & 7);
+    uint32_t checksum = 0;
+
+    for(int i = 0; i < 4; ++i){
+        checksum = (checksum << 8) | w95_png_bits(r, 8);
+    }
+
+    //<----- PNG permits unused trailing bytes in the last IDAT chunk.
+    if(r->failed || pos != size){
+        return w95_codec_fail(c, "incorrect PNG data length");
+    }
+
+    if(checksum != w95_png_adler(dst, size)){
+        return w95_codec_fail(c, "incorrect PNG Adler-32");
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_png_chunks(s_w95_codec *c, s_w95_png *png, const uint8_t *data, size_t size, s_w95_image_info *info, bool probe){
+    if(size < 8 || memcmp(data, w95_png_signature, 8)){
+        return w95_codec_fail(c, "invalid PNG signature");
+    }
+
+    size_t pos = 8;
+    s_w95_png_reader *reader = &png->reader;
+
+    while(size - pos >= 12){
+        uint32_t n = w95_png_u32(data + pos);
+        const uint8_t *tag = data + pos + 4;
+        const uint8_t *p = tag + 4;
+
+        if(n > 0x7fffffffu || n > size - pos - 12){
+            return w95_codec_fail(c, "invalid PNG chunk length");
+        }
+
+        for(int i = 0; i < 4; ++i){
+            unsigned ch = tag[i] & ~32u;
+
+            if(ch < 'A' || ch > 'Z'){
+                return w95_codec_fail(c, "invalid PNG chunk type");
+            }
+        }
+
+        bool idat = memcmp(tag, "IDAT", 4) == 0;
+
+        if(!(idat && probe) && ~w95_png_crc(0xffffffffu, tag, n + 4) != w95_png_u32(p + n)){
+            return w95_codec_fail(c, "incorrect PNG chunk CRC");
+        }
+
+        if(pos == 8){
+            if(memcmp(tag, "IHDR", 4) || n != 13 || p[10] || p[11] || p[12] > 1){
+                return w95_codec_fail(c, "invalid PNG header");
+            }
+
+            static const uint8_t samples[7] = {1, 0, 3, 1, 2, 0, 4};
+            int depth = p[8], type = p[9];
+            bool packed = depth == 1 || depth == 2 || depth == 4;
+
+            if(type > 6 || !samples[type] || !(depth == 8 || (depth == 16 && type != 3) || (packed && (type == 0 || type == 3)))){
+                return w95_codec_fail(c, "invalid PNG color type or depth");
+            }
+
+            png->type = type;
+            png->samples = samples[type];
+            png->depth = depth;
+            png->first_pass = p[12] ? 0 : 7;
+
+            if(!w95_codec_header(c, info, w95_png_u32(p), w95_png_u32(p + 4), type == 3 ? 3 : samples[type], depth)){
+                return false;
+            }
+
+            info->source_channels = samples[type];
+        }else if(!memcmp(tag, "PLTE", 4)){
+            if(!n || n % 3 || n > 768 || png->palette || png->alpha || reader->next || png->type == 0 || png->type == 4 || (png->type == 3 && n / 3 > (1u << png->depth))){
+                return w95_codec_fail(c, "invalid PNG palette");
+            }
+
+            png->palette = p;
+            png->colors = n / 3;
+        }else if(!memcmp(tag, "tRNS", 4)){
+            if(png->alpha || reader->next || png->type > 3 || (png->type == 3 ? !png->palette || n > png->colors : n != 2u * png->samples)){
+                return w95_codec_fail(c, "invalid PNG transparency");
+            }
+
+            if(png->type != 3){
+                for(unsigned i = 0; i < n; i += 2){
+                    if(w95_png_u16(p + i) >= (1u << png->depth)){
+                        return w95_codec_fail(c, "invalid PNG transparent color");
+                    }
+                }
+            }
+
+            png->alpha = p;
+            png->alpha_size = n;
+            ++info->channels;
+        }else if(idat){
+            if((png->type == 3 && !png->palette) || (reader->end && reader->end != data + pos)){
+                return w95_codec_fail(c, "invalid PNG IDAT sequence");
+            }
+
+            if(probe){
+                return true;
+            }
+
+            if(!reader->next){
+                reader->next = data + pos;
+            }
+
+            reader->end = p + n + 4;
+        }else if(!memcmp(tag, "IEND", 4)){
+            if(n || !reader->next){
+                return w95_codec_fail(c, "invalid PNG end chunk");
+            }
+
+            return true;
+        }else if(!(tag[0] & 32)){
+            return w95_codec_fail(c, "unsupported critical PNG chunk");
+        }
+
+        pos += n + 12;
+    }
+
+    return w95_codec_fail(c, "truncated PNG");
+}
+
+/*========================================================================*/
+
+static bool w95_png_unfilter(uint8_t *row, const uint8_t *prev, size_t bytes, size_t bpp){
+    unsigned filter = row[-1];
+
+    if(filter > 4){
+        return false;
+    }
+
+    if(!prev){
+        filter = filter == 2 ? 0 : filter == 4 ? 1 : filter;
+    }
+
+    if(filter == 1){
+        for(size_t i = bpp; i < bytes; ++i){
+            row[i] += row[i - bpp];
+        }
+    }else if(filter == 2){
+        for(size_t i = 0; i < bytes; ++i){
+            row[i] += prev[i];
+        }
+    }else if(filter == 3){
+        for(size_t i = 0; i < bytes; ++i){
+            int a = i >= bpp ? row[i - bpp] : 0;
+            int b = prev ? prev[i] : 0;
+            row[i] += (uint8_t)((a + b) >> 1);
+        }
+    }else if(filter == 4){
+        for(size_t i = 0; i < bpp; ++i){
+            row[i] += prev[i];
+        }
+
+        for(size_t i = bpp; i < bytes; ++i){
+            row[i] += (uint8_t)w95_png_paeth(row[i - bpp], prev[i], prev[i - bpp]);
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_png_row(s_w95_codec *c, const s_w95_png *png, const uint8_t *p, s_w95_bitmap *out, int start, int step, int y, int width){
+    int depth = png->depth;
+
+    if(depth == 8 && step == 1 && !png->alpha && png->type != 3 && out->channels == png->samples && out->depth == 8){
+        memcpy(out->pixels + (size_t)y * out->stride, p, (size_t)width * png->samples);
+
+        return true;
+    }
+
+    unsigned mask = (1u << depth) - 1;
+    unsigned scale = 65535 / mask;
+    unsigned key[3] = {0};
+
+    if(png->alpha && png->type != 3){
+        for(int k = 0; k < png->samples; ++k){
+            key[k] = w95_png_u16(png->alpha + 2 * k);
+        }
+    }
+
+    for(int i = 0; i < width; ++i){
+        unsigned sample[4] = {0};
+
+        if(depth < 8){
+            size_t bit = (size_t)i * depth;
+            sample[0] = (p[bit >> 3] >> (8 - depth - (bit & 7))) & mask;
+        }else{
+            for(int k = 0; k < png->samples; ++k){
+                sample[k] = depth == 8 ? *p : w95_png_u16(p);
+                p += depth / 8;
+            }
+        }
+
+        int x = start + i * step;
+        unsigned r = sample[0], a = 65535;
+
+        if(png->type == 3){
+            if(r >= png->colors){
+                return w95_codec_fail(c, "PNG palette index out of bounds");
+            }
+
+            const uint8_t *rgb = png->palette + 3 * r;
+            a = r < png->alpha_size ? png->alpha[r] * 257u : 65535u;
+            w95_codec_pixel(out, x, y, rgb[0] * 257u, rgb[1] * 257u, rgb[2] * 257u, a);
+        }else{
+            bool gray = png->type == 0 || png->type == 4;
+            unsigned g = gray ? r : sample[1];
+            unsigned b = gray ? r : sample[2];
+
+            if(png->type >= 4){
+                a = sample[png->samples - 1] * scale;
+            }else if(png->alpha && r == key[0] && (gray || (g == key[1] && b == key[2]))){
+                a = 0;
+            }
+
+            w95_codec_pixel(out, x, y, r * scale, g * scale, b * scale, a);
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- measure and reconstruct with the same pass layout. each nonempty
+//<----- Adam7 pass has its own previous row and one filter byte per scanline.
+static bool w95_png_passes(s_w95_codec *c, const s_w95_png *png, const s_w95_image_info *info, uint8_t *raw, s_w95_bitmap *out, size_t *size){
+    static const uint8_t pass[8][4] = {
+        {0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4},
+        {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}, {0, 0, 1, 1}
+    };
+    unsigned bits = (unsigned)(png->samples * png->depth);
+    int end = png->first_pass == 7 ? 8 : 7;
+
+    for(int i = png->first_pass; i < end; ++i){
+        int x = pass[i][0], y = pass[i][1], dx = pass[i][2], dy = pass[i][3];
+
+        if(info->width <= x || info->height <= y){
+            continue;
+        }
+
+        int width = 1 + (info->width - x - 1) / dx;
+        int height = 1 + (info->height - y - 1) / dy;
+        uint64_t stride = ((uint64_t)width * bits + 7) / 8 + 1;
+
+        if(!raw){
+            if(stride > (SIZE_MAX - *size) / (size_t)height){
+                return w95_codec_fail(c, "PNG scanline size overflow");
+            }
+
+            *size += (size_t)stride * height;
+            continue;
+        }
+
+        const uint8_t *prev = NULL;
+
+        for(int j = 0; j < height; ++j){
+            uint8_t *row = raw + 1;
+
+            if(!w95_png_unfilter(row, prev, (size_t)stride - 1, (bits + 7) / 8)){
+                return w95_codec_fail(c, "invalid PNG scanline filter");
+            }
+
+            if(!w95_png_row(c, png, row, out, x, dx, y + j * dy, width)){
+                return false;
+            }
+
+            prev = row;
+            raw += (size_t)stride;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_png_decode(s_w95_codec *c, const uint8_t *data, size_t size, s_w95_bitmap *out, s_w95_image_info *info){
+    s_w95_png png;
+    memset(&png, 0, sizeof(png));
+
+    if(!w95_png_chunks(c, &png, data, size, info, !out)){
+        return false;
+    }
+    if(!out){
+        return true;
+    }
+
+    size_t bytes = 0;
+
+    if(!w95_png_passes(c, &png, info, NULL, NULL, &bytes)){
+        return false;
+    }
+
+    uint8_t *raw = (uint8_t *)w95_codec_alloc(c, bytes);
+
+    return raw && w95_png_inflate(c, &png.reader, raw, bytes) && w95_codec_pixels(c, out, info) && w95_png_passes(c, &png, info, raw, out, NULL);
+}
+
+#endif
+
+#ifndef W95_NO_PNG_ENCODE
+
+typedef struct{
+    size_t *head;
+    uint16_t *back;
+    unsigned mask;
+    unsigned attempts;
+    uint32_t bits;
+    unsigned count;
+} s_w95_png_writer;
+
+/*========================================================================*/
+
+static void w95_png_put32(uint8_t *p, uint32_t value){
+    p[0] = (uint8_t)(value >> 24);
+    p[1] = (uint8_t)(value >> 16);
+    p[2] = (uint8_t)(value >> 8);
+    p[3] = (uint8_t)value;
+}
+
+/*========================================================================*/
+
+//<----- use offsets because the output buffer can move as it grows.
+static bool w95_png_end_chunk(s_w95_codec *c, size_t start){
+    size_t length = c->size - start - 8;
+    uint8_t crc[4];
+    w95_png_put32(c->data + start, (uint32_t)length);
+    w95_png_put32(crc, ~w95_png_crc(0xffffffffu, c->data + start + 4, length + 4));
+
+    return w95_codec_write(c, crc, 4);
+}
+
+/*========================================================================*/
+
+static unsigned w95_png_cost(int diff){
+    uint8_t value = (uint8_t)diff;
+
+    return value < 128 ? value : 256u - value;
+}
+
+/*========================================================================*/
+
+//<----- minimize the sum of absolute signed residuals. filter backwards
+//<----- so the unmodified left and upper neighbors are still available.
+static void w95_png_filter(uint8_t *row, const uint8_t *prev, size_t bytes, unsigned bpp){
+    uint64_t cost[5] = {0};
+
+    for(size_t i = 0; i < bytes; ++i){
+        int v = row[i];
+        int a = i >= bpp ? row[i - bpp] : 0;
+        int b = prev ? prev[i] : 0;
+        int d = prev && i >= bpp ? prev[i - bpp] : 0;
+        cost[0] += w95_png_cost(v);
+        cost[1] += w95_png_cost(v - a);
+        cost[2] += w95_png_cost(v - b);
+        cost[3] += w95_png_cost(v - ((a + b) >> 1));
+        cost[4] += w95_png_cost(v - w95_png_paeth(a, b, d));
+    }
+
+    unsigned best = 0;
+
+    for(unsigned i = 1; i < 5; ++i){
+        if(cost[i] < cost[best]){
+            best = i;
+        }
+    }
+
+    row[-1] = (uint8_t)best;
+
+    if(best){
+        for(size_t i = bytes; i-- > 0;){
+            int a = i >= bpp ? row[i - bpp] : 0;
+            int b = prev ? prev[i] : 0;
+            int d = prev && i >= bpp ? prev[i - bpp] : 0;
+            int prediction = best == 1 ? a : best == 2 ? b : best == 3 ? (a + b) >> 1 : w95_png_paeth(a, b, d);
+            row[i] -= (uint8_t)prediction;
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void w95_png_emit(s_w95_codec *c, s_w95_png_writer *w, unsigned value, unsigned n){
+    w->bits |= (uint32_t)value << w->count;
+    w->count += n;
+
+    while(w->count >= 8){
+        w95_codec_byte(c, (uint8_t)w->bits);
+        w->bits >>= 8;
+        w->count -= 8;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_png_literal(s_w95_codec *c, s_w95_png_writer *w, unsigned sym){
+    unsigned n = sym < 144 ? 8 : sym < 256 ? 9 : sym < 280 ? 7 : 8;
+    unsigned code = sym < 144 ? sym + 48 : sym < 256 ? sym + 256 : sym < 280 ? sym - 256 : sym - 88;
+    w95_png_emit(c, w, w95_png_reverse(code, n), n);
+}
+
+/*========================================================================*/
+
+static void w95_png_match(s_w95_codec *c, s_w95_png_writer *w, unsigned length, unsigned distance){
+    unsigned l = 0, d = 0;
+
+    while(l < 28 && length >= w95_png_length[l + 1]){
+        ++l;
+    }
+
+    while(d < 29 && distance >= w95_png_distance[d + 1]){
+        ++d;
+    }
+
+    w95_png_literal(c, w, 257 + l);
+    w95_png_emit(c, w, length - w95_png_length[l], w95_png_length_bits(l));
+    w95_png_emit(c, w, w95_png_reverse(d, 5), 5);
+    w95_png_emit(c, w, distance - w95_png_distance[d], w95_png_distance_bits(d));
+}
+
+/*========================================================================*/
+
+//<----- each hash bucket stores the latest position plus one. relative
+//<----- links fit in 16 bits and the oldest link expires after 32 KiB.
+static unsigned w95_png_insert(s_w95_png_writer *w, const uint8_t *raw, size_t pos){
+    uint32_t hash = (uint32_t)raw[pos] * 65536u + raw[pos + 1] * 256u + raw[pos + 2];
+    hash = ((hash * 2654435761u) >> 18) & w->mask;
+    size_t previous = w->head[hash];
+    w->head[hash] = pos + 1;
+    size_t distance = previous ? pos + 1 - previous : 0;
+    uint16_t link = distance <= 32768 ? (uint16_t)distance : 0;
+    w->back[pos & 32767] = link;
+
+    return link;
+}
+
+/*========================================================================*/
+
+static void w95_png_fixed(s_w95_codec *c, s_w95_png_writer *w, const uint8_t *raw, size_t pos, size_t end, bool last){
+    w95_png_emit(c, w, last ? 3 : 2, 3);
+
+    while(end - pos >= 3 && !c->error){
+        unsigned distance = w95_png_insert(w, raw, pos);
+        unsigned length = 2, best = 0;
+        unsigned limit = end - pos > 258 ? 258 : (unsigned)(end - pos);
+
+        for(unsigned j = 0; j < w->attempts && distance && distance <= 32768; ++j){
+            size_t ref = pos - distance;
+
+            if(raw[ref + length] == raw[pos + length] && raw[ref] == raw[pos]){
+                unsigned n = 1;
+
+                while(n < limit && raw[ref + n] == raw[pos + n]){
+                    ++n;
+                }
+
+                if(n > length && (n > 3 || distance <= 4096)){
+                    best = distance;
+                    length = n;
+
+                    if(n == limit){
+                        break;
+                    }
+                }
+            }
+
+            unsigned next = w->back[ref & 32767];
+
+            if(!next){
+                break;
+            }
+
+            distance += next;
+        }
+
+        if(!best){
+            w95_png_literal(c, w, raw[pos++]);
+        }else{
+            w95_png_match(c, w, length, best);
+            size_t stop = pos + length;
+
+            for(++pos; pos < stop && end - pos >= 3; ++pos){
+                w95_png_insert(w, raw, pos);
+            }
+
+            pos = stop;
+        }
+    }
+
+    while(pos < end && !c->error){
+        w95_png_literal(c, w, raw[pos++]);
+    }
+
+    w95_png_literal(c, w, 256);
+}
+
+/*========================================================================*/
+
+static bool w95_png_deflate(s_w95_codec *c, const uint8_t *raw, size_t size){
+    static const unsigned attempts[10] = {0, 1, 2, 4, 8, 16, 32, 64, 128, 256};
+    int level = c->opts.png_level;
+    s_w95_png_writer w;
+    memset(&w, 0, sizeof(w));
+
+    if(level){
+        unsigned buckets = 64;
+
+        while(buckets < size && buckets < 16384){
+            buckets *= 2;
+        }
+
+        w.mask = buckets - 1;
+        w.attempts = attempts[level];
+        w.head = (size_t *)w95_codec_alloc(c, buckets * sizeof(*w.head));
+        w.back = (uint16_t *)w95_codec_alloc(c, (size < 32768 ? size : 32768) * sizeof(*w.back));
+
+        if(!w.head || !w.back){
+            return false;
+        }
+    }
+
+    for(size_t pos = 0; pos < size;){
+        size_t start = c->size;
+        unsigned n = size - pos > 65535 ? 65535 : (unsigned)(size - pos);
+        bool last = pos + n == size;
+
+        if(!w95_codec_write(c, "\0\0\0\0IDAT", 8)){
+            return false;
+        }
+
+        if(!pos){
+            uint8_t header[2] = {120, (uint8_t)(level < 2 ? 1 : level < 6 ? 94 : level < 8 ? 156 : 218)};
+
+            if(!w95_codec_write(c, header, 2)){
+                return false;
+            }
+        }
+
+        size_t before = c->size;
+        unsigned bits = w.bits, count = w.count;
+
+        if(level){
+            w95_png_fixed(c, &w, raw, pos, pos + n, last);
+
+            if(c->error){
+                return false;
+            }
+        }
+
+        //<----- noisy data can expand with fixed codes. reuse the already
+        //<----- populated history and replace just this block with stored bytes.
+        if(!level || c->size - before > n + 4){
+            c->size = before;
+            w.bits = bits;
+            w.count = count;
+            w95_png_emit(c, &w, last ? 1 : 0, 3);
+            w95_png_emit(c, &w, 0, (8 - w.count) & 7);
+            uint8_t len[4] = {(uint8_t)n, (uint8_t)(n >> 8), (uint8_t)~n, (uint8_t)(~n >> 8)};
+
+            if(!w95_codec_write(c, len, 4) || !w95_codec_write(c, raw + pos, n)){
+                return false;
+            }
+        }
+
+        if(last){
+            w95_png_emit(c, &w, 0, (8 - w.count) & 7);
+            uint8_t adler[4];
+            w95_png_put32(adler, w95_png_adler(raw, size));
+
+            if(!w95_codec_write(c, adler, 4)){
+                return false;
+            }
+        }
+
+        if(!w95_png_end_chunk(c, start)){
+            return false;
+        }
+
+        pos += n;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_png_encode(s_w95_codec *c, const s_w95_bitmap *src){
+    if(c->opts.png_level < 0 || c->opts.png_level > 9){
+        return w95_codec_fail(c, "PNG compression level must be 0 through 9");
+    }
+
+    static const uint8_t type[4] = {0, 4, 2, 6};
+    unsigned bpp = (unsigned)(src->channels * (src->depth / 8));
+    size_t stride = (size_t)src->width * bpp + 1;
+
+    if(stride > SIZE_MAX / (size_t)src->height){
+        return w95_codec_fail(c, "PNG scanline size overflow");
+    }
+
+    size_t size = stride * src->height;
+    uint8_t *raw = (uint8_t *)w95_codec_alloc(c, size);
+
+    if(!raw){
+        return false;
+    }
+
+    for(int y = 0; y < src->height; ++y){
+        const uint8_t *p = src->pixels + (size_t)y * src->stride;
+        uint8_t *row = raw + (size_t)y * stride + 1;
+
+        if(src->depth == 8){
+            memcpy(row, p, stride - 1);
+        }else{
+            for(size_t i = 0; i < stride - 1; i += 2){
+                uint16_t sample;
+                memcpy(&sample, p + i, 2);
+                row[i] = (uint8_t)(sample >> 8);
+                row[i + 1] = (uint8_t)sample;
+            }
+        }
+    }
+
+    if(c->opts.png_level){
+        for(int y = src->height - 1; y >= 0; --y){
+            uint8_t *row = raw + (size_t)y * stride + 1;
+            w95_png_filter(row, y ? row - stride : NULL, stride - 1, bpp);
+        }
+    }
+
+    uint8_t header[21] = {0, 0, 0, 0, 'I', 'H', 'D', 'R'};
+    w95_png_put32(header + 8, (uint32_t)src->width);
+    w95_png_put32(header + 12, (uint32_t)src->height);
+    header[16] = (uint8_t)src->depth;
+    header[17] = type[src->channels - 1];
+
+    if(!w95_codec_write(c, w95_png_signature, 8) || !w95_codec_write(c, header, 21) || !w95_png_end_chunk(c, 8) || !w95_png_deflate(c, raw, size)){
+        return false;
+    }
+
+    size_t end = c->size;
+
+    return w95_codec_write(c, "\0\0\0\0IEND", 8) && w95_png_end_chunk(c, end);
+}
+
+#endif
+
+#ifndef W95_NO_JPEG_DECODE
+
+typedef struct{
+    uint16_t prefix[256];
+    uint16_t limit[17];
+    int bias[17];
+    const uint8_t *symbols;
+} s_w95_jd_huffman;
+
+typedef struct{
+    int id;
+    int h;
+    int v;
+    int tq;
+    int width;
+    int height;
+    int stride;
+    int rows;
+    int predictor;
+    const s_w95_jd_huffman *dc;
+    const s_w95_jd_huffman *ac;
+    uint8_t seen[64];
+    uint16_t quant[64];
+    int16_t *coeff;
+    uint8_t *samples;
+} s_w95_jd_plane;
+
+typedef struct{
+    s_w95_codec *c;
+    const uint8_t *data;
+    size_t size;
+    size_t pos;
+    uint32_t bits;
+    int available;
+    int width;
+    int height;
+    int count;
+    int max_h;
+    int max_v;
+    int cols;
+    int rows;
+    int restart;
+    int adobe;
+    int first;
+    int last;
+    int shift;
+    int eob;
+    bool progressive;
+    bool refining;
+    bool invalid;
+    bool jfif;
+    uint16_t quant[4][64];
+    s_w95_jd_huffman huff[2][4];
+    s_w95_jd_plane plane[4];
+} s_w95_jd;
+
+/*========================================================================*/
+
+static int w95_jd_u16(const uint8_t *p){
+    return 256 * p[0] + p[1];
+}
+
+/*========================================================================*/
+
+static bool w95_jd_tables(s_w95_jd *j, const uint8_t *p, int size, bool huffman){
+    do{
+        if(size < 1 || (p[0] & 0xec) != 0){
+            return w95_codec_fail(j->c, "invalid JPEG table selector");
+        }
+
+        int type = p[0] >> 4;
+        int index = *p++ & 3;
+        --size;
+
+        if(huffman){
+            if(size < 16){
+                return w95_codec_fail(j->c, "truncated JPEG Huffman table");
+            }
+
+            s_w95_jd_huffman *t = &j->huff[type][index];
+            int code = 0;
+            int total = 0;
+            memset(t->prefix, 0, sizeof(t->prefix));
+            t->symbols = p + 16;
+
+            for(int len = 1; len <= 16; ++len){
+                int n = *p++;
+                code *= 2;
+
+                //<----- the all-ones code is reserved so padding cannot decode as a symbol.
+                if(code + n >= (1 << len) || total + n > 256 || total + n > size - 16){
+                    return w95_codec_fail(j->c, "invalid JPEG Huffman lengths");
+                }
+
+                t->bias[len] = total - code;
+                t->limit[len] = (uint16_t)(code + n);
+
+                for(int i = 0; i < n; ++i, ++total, ++code){
+                    int symbol = t->symbols[total];
+
+                    if((!type && symbol > 11) || (type && (symbol & 15) > 10)){
+                        return w95_codec_fail(j->c, "invalid JPEG Huffman symbol");
+                    }
+
+                    if(len <= 8){
+                        int repeat = 256 >> len;
+
+                        for(int k = 0; k < repeat; ++k){
+                            t->prefix[code * repeat + k] = (uint16_t)((len << 8) | symbol);
+                        }
+                    }
+                }
+            }
+
+            if(!total){
+                return w95_codec_fail(j->c, "empty JPEG Huffman table");
+            }
+
+            p += total;
+            size -= 16 + total;
+        }else{
+            size -= 64 * (1 + type);
+
+            if(size < 0){
+                return w95_codec_fail(j->c, "truncated JPEG quantization table");
+            }
+
+            for(int i = 0; i < 64; ++i){
+                int q = type ? w95_jd_u16(p) : *p;
+                p += 1 + type;
+
+                if(!q){
+                    return w95_codec_fail(j->c, "zero JPEG quantizer");
+                }
+
+                j->quant[index][i] = (uint16_t)q;
+            }
+        }
+    }while(size > 0);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static int w95_jd_marker(s_w95_jd *j){
+    if(j->pos == j->size || j->data[j->pos] != 255){
+        return -1;
+    }
+
+    do{
+        ++j->pos;
+    }while(j->pos < j->size && j->data[j->pos] == 255);
+
+    return j->pos < j->size ? j->data[j->pos++] : -1;
+}
+
+/*========================================================================*/
+
+//<----- keep the next marker unread even during Huffman lookahead.
+static inline void w95_jd_fill(s_w95_jd *j, int count){
+    if(j->available >= count){
+        return;
+    }
+
+    //<----- refill up to 31 bits at once when no byte needs unstuffing.
+    if(j->size - j->pos >= 3 && j->available < 8){
+        const uint8_t *p = j->data + j->pos;
+
+        if(p[0] != 255 && p[1] != 255 && p[2] != 255){
+            j->bits = (j->bits << 24) | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+            j->available += 24;
+            j->pos += 3;
+            return;
+        }
+    }
+
+    while(j->available < count && j->pos < j->size){
+        unsigned byte = j->data[j->pos];
+
+        if(byte == 255){
+            if(j->size - j->pos < 2 || j->data[j->pos + 1] != 0){
+                break;
+            }
+
+            ++j->pos;
+        }
+
+        ++j->pos;
+        j->bits = (j->bits << 8) | byte;
+        j->available += 8;
+    }
+}
+
+/*========================================================================*/
+
+static inline int w95_jd_read(s_w95_jd *j, int count){
+    if(j->available < count){
+        w95_jd_fill(j, count);
+
+        if(j->available < count){
+            j->invalid = true;
+            return 0;
+        }
+    }
+
+    j->available -= count;
+
+    return (int)((j->bits >> j->available) & ((1u << count) - 1u));
+}
+
+/*========================================================================*/
+
+static inline int w95_jd_symbol(s_w95_jd *j, const s_w95_jd_huffman *t){
+    w95_jd_fill(j, 8);
+    int code = 0;
+    int len = 1;
+
+    if(j->available >= 8){
+        code = (int)((j->bits >> (j->available - 8)) & 255u);
+        int hit = t->prefix[code];
+
+        if(hit){
+            j->available -= hit >> 8;
+            return hit & 255;
+        }
+
+        j->available -= 8;
+        len = 9;
+    }
+
+    for(; len <= 16; ++len){
+        code = code * 2 + w95_jd_read(j, 1);
+
+        if(code < t->limit[len]){
+            return t->symbols[code + t->bias[len]];
+        }
+    }
+
+    j->invalid = true;
+
+    return 0;
+}
+
+/*========================================================================*/
+
+static inline int w95_jd_signed(s_w95_jd *j, int count){
+    int bits = w95_jd_read(j, count);
+
+    return bits * 2 < (1 << count) ? bits + 1 - (1 << count) : bits;
+}
+
+/*========================================================================*/
+
+//<----- an AC refinement run counts only zeros. existing coefficients consume
+//<----- correction bits in place, including the ones covered by an end-of-band run.
+static bool w95_jd_refine(s_w95_jd *j, const s_w95_jd_plane *p, int16_t *block, int step){
+    int k = j->first;
+
+    while(k <= j->last){
+        int run = 0;
+        int value = 0;
+
+        if(!j->eob){
+            int symbol = w95_jd_symbol(j, p->ac);
+            int size = symbol & 15;
+            run = symbol >> 4;
+
+            if(size == 1){
+                value = w95_jd_read(j, 1) ? step : -step;
+            }else if(size){
+                return false;
+            }else if(run < 15){
+                j->eob = (1 << run) + w95_jd_read(j, run);
+            }
+        }
+
+        while(k <= j->last){
+            int16_t *q = &block[k++];
+
+            if(*q){
+                if(w95_jd_read(j, 1)){
+                    *q = (int16_t)(*q + (*q > 0 ? step : -step));
+                }
+            }else if(!j->eob && --run < 0){
+                *q = (int16_t)value;
+                break;
+            }
+        }
+
+        if(j->eob){
+            --j->eob;
+            return !j->invalid;
+        }
+
+        if(run >= 0){
+            return false;
+        }
+    }
+
+    return !j->invalid;
+}
+
+/*========================================================================*/
+
+static bool w95_jd_block(s_w95_jd *j, s_w95_jd_plane *p, int16_t *block, int *used){
+    int step = 1 << j->shift;
+    int k = j->first;
+
+    if(!k){
+        if(j->refining){
+            block[0] = (int16_t)(block[0] + w95_jd_read(j, 1) * step);
+        }else{
+            int count = w95_jd_symbol(j, p->dc);
+            p->predictor += w95_jd_signed(j, count);
+            int value = p->predictor * step;
+
+            if(value < INT16_MIN || value > INT16_MAX){
+                return false;
+            }
+
+            block[0] = (int16_t)value;
+        }
+
+        k = 1;
+    }else if(j->refining){
+        return w95_jd_refine(j, p, block, step);
+    }else if(j->eob){
+        --j->eob;
+        return true;
+    }
+
+    while(k <= j->last){
+        int symbol = w95_jd_symbol(j, p->ac);
+        int run = symbol >> 4;
+        int size = symbol & 15;
+
+        if(size){
+            k += run;
+            int value = w95_jd_signed(j, size) * step;
+
+            if(k > j->last || value < -INT16_MAX || value > INT16_MAX){
+                return false;
+            }
+
+            block[k++] = (int16_t)value;
+        }else if(run == 15){
+            k += 16;
+
+            if(k > j->last + 1){
+                return false;
+            }
+        }else{
+            if(run && !j->progressive){
+                return false;
+            }
+
+            j->eob = (1 << run) - 1 + w95_jd_read(j, run);
+            break;
+        }
+    }
+
+    *used = k;
+
+    return !j->invalid;
+}
+
+/*========================================================================*/
+
+static inline uint8_t w95_jd_clamp(double value){
+    return value <= 0 ? 0 : value >= 255 ? 255 : (uint8_t)value;
+}
+
+/*========================================================================*/
+
+//<----- opposite samples share the even cosine terms and negate the odd terms.
+static inline void w95_jd_idct_1d(const double *src, double *dst){
+    for(int i = 0; i < 4; ++i){
+        double even = src[0] * w95_jpeg_basis[0][i] + src[2] * w95_jpeg_basis[2][i]
+                    + src[4] * w95_jpeg_basis[4][i] + src[6] * w95_jpeg_basis[6][i];
+        double odd = src[1] * w95_jpeg_basis[1][i] + src[3] * w95_jpeg_basis[3][i]
+                   + src[5] * w95_jpeg_basis[5][i] + src[7] * w95_jpeg_basis[7][i];
+        dst[i] = even + odd;
+        dst[7 - i] = even - odd;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_jd_idct(const s_w95_jd_plane *p, const int16_t *block, int bx, int by, int used){
+    uint8_t *dst = p->samples + (size_t)by * 8 * p->stride + bx * 8;
+    double values[64] = {0};
+    unsigned active = 0;
+    values[0] = block[0] * (double)p->quant[0];
+
+    for(int k = 1; k < used; ++k){
+        if(block[k]){
+            int pos = w95_jpeg_zigzag[k];
+            values[pos] = block[k] * (double)p->quant[k];
+            active |= 1u << (pos / 8);
+        }
+    }
+
+    if(!active){
+        uint8_t dc = w95_jd_clamp(128.5 + values[0] * 0.125);
+
+        for(int i = 0; i < 8; ++i){
+            memset(dst + i * p->stride, dc, 8);
+        }
+
+        return;
+    }
+
+    double tmp[64];
+
+    for(int y = 0; y < 8; ++y){
+        if(!y || (active & (1u << y))){
+            w95_jd_idct_1d(values + y * 8, tmp + y * 8);
+        }else{
+            memset(tmp + y * 8, 0, 8 * sizeof(double));
+        }
+    }
+
+    for(int x = 0; x < 8; ++x){
+        double column[8];
+        double result[8];
+
+        for(int y = 0; y < 8; ++y){
+            column[y] = tmp[y * 8 + x];
+        }
+
+        w95_jd_idct_1d(column, result);
+
+        for(int y = 0; y < 8; ++y){
+            dst[y * p->stride + x] = w95_jd_clamp(result[y] + 128.5);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_jd_frame(s_w95_jd *j, int marker, const uint8_t *s, int size, s_w95_image_info *info){
+    if(j->count || size < 6 || size != 6 + s[5] * 3){
+        return w95_codec_fail(j->c, "invalid JPEG frame header");
+    }
+    if(s[0] != 8 || (s[5] != 1 && s[5] != 3 && s[5] != 4)){
+        return w95_codec_fail(j->c, "unsupported JPEG precision or component count");
+    }
+
+    j->progressive = marker == 0xc2;
+    j->height = w95_jd_u16(s + 1);
+    j->width = w95_jd_u16(s + 3);
+    j->count = s[5];
+
+    if(!j->height){
+        return w95_codec_fail(j->c, "unsupported JPEG deferred height");
+    }
+
+    if(!w95_codec_header(j->c, info, j->width, j->height, j->count == 1 ? 1 : 3, 8)){
+        return false;
+    }
+
+    info->source_channels = j->count;
+    s += 6;
+
+    for(int i = 0; i < j->count; ++i, s += 3){
+        s_w95_jd_plane *p = &j->plane[i];
+        p->id = s[0];
+        p->h = s[1] >> 4;
+        p->v = s[1] & 15;
+        p->tq = s[2];
+
+        if(p->h < 1 || p->h > 4 || p->v < 1 || p->v > 4 || p->tq > 3){
+            return w95_codec_fail(j->c, "invalid JPEG sampling or quantization selector");
+        }
+
+        for(int k = 0; k < i; ++k){
+            if(j->plane[k].id == p->id){
+                return w95_codec_fail(j->c, "duplicate JPEG component");
+            }
+        }
+
+        if(p->h > j->max_h){
+            j->max_h = p->h;
+        }
+
+        if(p->v > j->max_v){
+            j->max_v = p->v;
+        }
+    }
+
+    j->cols = (j->width + 8 * j->max_h - 1) / (8 * j->max_h);
+    j->rows = (j->height + 8 * j->max_v - 1) / (8 * j->max_v);
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- latch the quantization table on the first scan. only progressive
+//<----- frames need to retain the quantized coefficients between scans.
+static bool w95_jd_storage(s_w95_jd *j, s_w95_jd_plane *p){
+    memcpy(p->quant, j->quant[p->tq], sizeof(p->quant));
+    p->width = (j->width * p->h + j->max_h - 1) / j->max_h;
+    p->height = (j->height * p->v + j->max_v - 1) / j->max_v;
+    p->stride = j->cols * p->h * 8;
+    p->rows = j->rows * p->v * 8;
+    size_t bytes = j->progressive ? sizeof(*p->coeff) : 1;
+
+    if((size_t)p->rows > SIZE_MAX / bytes / (size_t)p->stride){
+        return w95_codec_fail(j->c, "JPEG component is too large");
+    }
+
+    size_t size = (size_t)p->stride * p->rows * bytes;
+
+    if(j->progressive){
+        p->coeff = (int16_t *)w95_codec_alloc(j->c, size);
+        return p->coeff != NULL;
+    }
+
+    p->samples = (uint8_t *)w95_codec_alloc(j->c, size);
+
+    return p->samples != NULL;
+}
+
+/*========================================================================*/
+
+static bool w95_jd_end_interval(s_w95_jd *j){
+    int count = j->available;
+
+    if(j->eob || count > 7 || w95_jd_read(j, count) != (1 << count) - 1){
+        return w95_codec_fail(j->c, "invalid JPEG entropy padding or run length");
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_jd_scan(s_w95_jd *j, const uint8_t *s, int size){
+    if(!j->count || size < 4 || !s[0] || s[0] > j->count || size != 4 + 2 * s[0]){
+        return w95_codec_fail(j->c, "invalid JPEG scan header");
+    }
+
+    s_w95_jd_plane *scan[4];
+    int count = s[0];
+    int high = s[size - 1] >> 4;
+    int units = 0;
+    j->first = s[size - 3];
+    j->last = s[size - 2];
+    j->shift = s[size - 1] & 15;
+    j->refining = high != 0;
+
+    if(j->progressive){
+        if(j->first > j->last || j->last > 63 || (j->first ? count != 1 : j->last != 0)
+           || high > 13 || j->shift > 13 || (high && high != j->shift + 1)){
+            return w95_codec_fail(j->c, "invalid progressive JPEG band");
+        }
+    }else if(j->first || j->last != 63 || high || j->shift){
+        return w95_codec_fail(j->c, "invalid sequential JPEG scan parameters");
+    }
+
+    for(int i = 0; i < count; ++i){
+        int dc = s[2 + 2 * i] >> 4;
+        int ac = s[2 + 2 * i] & 15;
+        int id = s[1 + 2 * i];
+        s_w95_jd_plane *p = NULL;
+
+        for(int k = 0; k < j->count; ++k){
+            if(j->plane[k].id == id){
+                p = &j->plane[k];
+            }
+        }
+
+        if(!p || dc > 3 || ac > 3 || !j->quant[p->tq][0]){
+            return w95_codec_fail(j->c, "invalid JPEG scan component or missing quantizer");
+        }
+
+        scan[i] = p;
+        units += p->h * p->v;
+        p->dc = &j->huff[0][dc];
+        p->ac = &j->huff[1][ac];
+        p->predictor = 0;
+
+        if((!j->first && !high && !p->dc->symbols) || (j->last && !p->ac->symbols)){
+            return w95_codec_fail(j->c, "missing JPEG Huffman table");
+        }
+
+        if(!p->seen[0]){
+            if(j->first){
+                return w95_codec_fail(j->c, "JPEG AC scan before DC scan");
+            }
+
+            if(!w95_jd_storage(j, p)){
+                return false;
+            }
+        }
+
+        for(int k = j->first; k <= j->last; ++k){
+            if(p->seen[k] != (high ? high + 1 : 0)){
+                return w95_codec_fail(j->c, "duplicate or out-of-order JPEG scan");
+            }
+
+            p->seen[k] = (uint8_t)(j->shift + 1);
+        }
+    }
+
+    if(count > 1 && units > 10){
+        return w95_codec_fail(j->c, "too many blocks in JPEG MCU");
+    }
+
+    int cols = count > 1 ? j->cols : (scan[0]->width + 7) / 8;
+    int rows = count > 1 ? j->rows : (scan[0]->height + 7) / 8;
+    int next = 0;
+    int interval = 0;
+
+    for(int y = 0; y < rows; ++y){
+        for(int x = 0; x < cols; ++x){
+            if(j->restart && interval == j->restart){
+                if(!w95_jd_end_interval(j) || w95_jd_marker(j) != 0xd0 + next){
+                    return w95_codec_fail(j->c, "invalid JPEG restart interval");
+                }
+
+                for(int i = 0; i < count; ++i){
+                    scan[i]->predictor = 0;
+                }
+
+                next = (next + 1) & 7;
+                interval = 0;
+            }
+
+            ++interval;
+
+            for(int i = 0; i < count; ++i){
+                s_w95_jd_plane *p = scan[i];
+                int h = count > 1 ? p->h : 1;
+                int v = count > 1 ? p->v : 1;
+
+                for(int dy = 0; dy < v; ++dy){
+                    for(int dx = 0; dx < h; ++dx){
+                        int bx = x * h + dx;
+                        int by = y * v + dy;
+                        int16_t local[64];
+                        int16_t *block = local;
+                        int used = 0;
+
+                        if(j->progressive){
+                            block = p->coeff + (size_t)by * 8 * p->stride + bx * 64;
+                        }else{
+                            memset(local, 0, sizeof(local));
+                        }
+
+                        if(!w95_jd_block(j, p, block, &used)){
+                            return w95_codec_fail(j->c, "invalid or truncated JPEG entropy data");
+                        }
+
+                        if(!j->progressive){
+                            w95_jd_idct(p, block, bx, by, used);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return w95_jd_end_interval(j);
+}
+
+/*========================================================================*/
+
+//<----- center each chroma sample over the corresponding full-resolution pixels.
+//<----- clamp at real image edges, never interpolate with padded samples.
+static void w95_jd_upsample(const s_w95_jd *j, const s_w95_jd_plane *p, int y, uint8_t *row){
+    int v = (2 * y + 1) * p->v / (2 * j->max_v);
+    const uint8_t *center = p->samples + (size_t)v * p->stride;
+    const uint8_t *other = center;
+    bool vertical = 2 * p->v == j->max_v;
+
+    if(vertical){
+        int adjacent = v + (y % 2 ? 1 : -1);
+
+        if(adjacent >= 0 && adjacent < p->height){
+            other = p->samples + (size_t)adjacent * p->stride;
+        }
+    }
+
+    if(2 * p->h == j->max_h && p->width > 2 && (p->v == j->max_v || vertical)){
+        //<----- preserve two extra bits during the vertical pass. alternate rounding
+        //<----- half-way samples up and down to avoid a systematic color shift.
+        int last = p->width - 1;
+        int bias = vertical ? 8 : 7;
+        int mid = 3 * center[0] + other[0];
+        int prev = mid;
+
+        for(int u = 0; u < last; ++u){
+            int next = 3 * center[u + 1] + other[u + 1];
+            row[2 * u] = (uint8_t)((3 * mid + prev + bias) >> 4);
+            row[2 * u + 1] = (uint8_t)((3 * mid + next + 15 - bias) >> 4);
+            prev = mid;
+            mid = next;
+        }
+
+        row[2 * last] = (uint8_t)((3 * mid + prev + bias) >> 4);
+
+        if(2 * last + 1 < j->width){
+            row[2 * last + 1] = (uint8_t)((4 * mid + 15 - bias) >> 4);
+        }
+    }else if(p->h == j->max_h && vertical){
+        for(int x = 0; x < j->width; ++x){
+            row[x] = (uint8_t)((3 * center[x] + other[x] + 1 + y % 2) >> 2);
+        }
+    }else{
+        //<----- use nearest samples for very narrow planes and uncommon sampling ratios.
+        for(int x = 0; x < j->width; ++x){
+            row[x] = center[(2 * x + 1) * p->h / (2 * j->max_h)];
+        }
+    }
+}
+
+/*========================================================================*/
+
+static inline int w95_jd_color(int value){
+    return value <= 0 ? 0 : value >= 255 * 65536 ? 255 : value >> 16;
+}
+
+/*========================================================================*/
+
+static bool w95_jd_render(s_w95_jd *j, s_w95_bitmap *out, const s_w95_image_info *info){
+    if(!j->count || (j->count == 3 && j->adobe > 1) || (j->count == 4 && j->adobe > 0 && j->adobe != 2)){
+        return w95_codec_fail(j->c, "missing JPEG frame or unsupported color transform");
+    }
+
+    for(int i = 0; i < j->count; ++i){
+        s_w95_jd_plane *p = &j->plane[i];
+
+        if(!p->seen[0]){
+            return w95_codec_fail(j->c, "incomplete JPEG frame");
+        }
+
+        if(j->progressive){
+            p->samples = (uint8_t *)w95_codec_alloc(j->c, (size_t)p->stride * p->rows);
+
+            if(!p->samples){
+                return false;
+            }
+
+            for(int y = 0; y * 8 < p->height; ++y){
+                for(int x = 0; x * 8 < p->width; ++x){
+                    w95_jd_idct(p, p->coeff + (size_t)y * 8 * p->stride + x * 64, x, y, 64);
+                }
+            }
+
+            w95_codec_free(j->c, p->coeff);
+        }
+    }
+
+    if(!w95_codec_pixels(j->c, out, info)){
+        return false;
+    }
+
+    const s_w95_jd_plane *p = j->plane;
+    bool rgb = j->adobe == 0 || (j->adobe < 0 && !j->jfif && p[0].id == 'R' && p[1].id == 'G' && p[2].id == 'B');
+    bool convert = j->count == 3 ? !rgb : j->adobe == 2;
+
+    int lines = 0;
+
+    for(int i = 0; i < j->count; ++i){
+        lines += p[i].h != j->max_h || p[i].v != j->max_v;
+    }
+
+    uint8_t *scratch = lines ? (uint8_t *)w95_codec_alloc(j->c, (size_t)lines * j->width) : NULL;
+
+    if(lines && !scratch){
+        return false;
+    }
+
+    for(int y = 0; y < j->height; ++y){
+        const uint8_t *row[4] = {NULL};
+        uint8_t *next = scratch;
+
+        for(int i = 0; i < j->count; ++i){
+            if(p[i].h == j->max_h && p[i].v == j->max_v){
+                row[i] = p[i].samples + (size_t)y * p[i].stride;
+            }else{
+                w95_jd_upsample(j, p + i, y, next);
+                row[i] = next;
+                next += j->width;
+            }
+        }
+
+        if(j->count == 1 && out->channels == 1){
+            memcpy(out->pixels + (size_t)y * out->stride, row[0], (size_t)j->width);
+            continue;
+        }
+
+        for(int x = 0; x < j->width; ++x){
+            int r = row[0][x];
+            int g = r;
+            int b = r;
+
+            if(j->count > 1){
+                g = row[1][x];
+                b = row[2][x];
+
+                if(convert){
+                    int y16 = 65536 * r + 32768;
+                    int cb = g - 128;
+                    int cr = b - 128;
+                    r = w95_jd_color(y16 + 91881 * cr);
+                    g = w95_jd_color(y16 - 22554 * cb - 46802 * cr);
+                    b = w95_jd_color(y16 + 116130 * cb);
+                }
+
+                if(j->count == 4){
+                    int k = row[3][x];
+
+                    //<----- Adobe CMYK stores inverted inks. in YCCK only K is inverted.
+                    if(j->adobe != 0){
+                        r = 255 - r;
+                        g = 255 - g;
+                        b = 255 - b;
+                    }
+
+                    if(j->adobe < 0){
+                        k = 255 - k;
+                    }
+
+                    r = (r * k + 127) / 255;
+                    g = (g * k + 127) / 255;
+                    b = (b * k + 127) / 255;
+                }
+            }
+
+            w95_codec_pixel(out, x, y, 257u * r, 257u * g, 257u * b, 65535u);
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- ITU-T T.81 annexes B, F and G. the caller has checked SOI.
+static bool w95_jpeg_decode(s_w95_codec *c, const uint8_t *data, size_t size, s_w95_bitmap *out, s_w95_image_info *info){
+    s_w95_jd *j = (s_w95_jd *)w95_codec_alloc(c, sizeof(*j));
+
+    if(!j){
+        return false;
+    }
+
+    j->c = c;
+    j->data = data;
+    j->size = size;
+    j->pos = 2;
+    j->adobe = -1;
+
+    for(;;){
+        int marker = w95_jd_marker(j);
+
+        if(marker == 0xd9){
+            return w95_jd_render(j, out, info);
+        }
+
+        if(marker <= 0 || (marker >= 0xd0 && marker <= 0xd8) || size - j->pos < 2){
+            return w95_codec_fail(c, "invalid or missing JPEG marker");
+        }
+
+        const uint8_t *s = data + j->pos + 2;
+        int n = w95_jd_u16(data + j->pos) - 2;
+        j->pos += 2;
+
+        if(n < 0 || (size_t)n > size - j->pos){
+            return w95_codec_fail(c, "invalid JPEG segment length");
+        }
+
+        j->pos += (size_t)n;
+
+        switch(marker){
+        case 0xc0:
+        case 0xc1:
+        case 0xc2:
+            if(!w95_jd_frame(j, marker, s, n, info)){
+                return false;
+            }
+
+            if(!out){
+                return true;
+            }
+
+            break;
+        case 0xc4:
+        case 0xdb:
+            if(!w95_jd_tables(j, s, n, marker == 0xc4)){
+                return false;
+            }
+
+            break;
+        case 0xda:
+            if(!w95_jd_scan(j, s, n)){
+                return false;
+            }
+
+            break;
+        case 0xdd:
+            if(n != 2){
+                return w95_codec_fail(c, "invalid JPEG restart interval length");
+            }
+
+            j->restart = w95_jd_u16(s);
+            break;
+        case 0xe0:
+            if(n >= 5 && !memcmp(s, "JFIF\0", 5)){
+                j->jfif = true;
+            }
+
+            break;
+        case 0xee:
+            if(n >= 12 && !memcmp(s, "Adobe", 5)){
+                j->adobe = s[11];
+            }
+
+            break;
+        default:
+            if(marker != 0xfe && (marker < 0xe0 || marker > 0xef)){
+                return w95_codec_fail(c, "unsupported JPEG marker or coding process");
+            }
+
+            break;
+        }
+    }
+}
+#endif
+
+#ifndef W95_NO_JPEG_ENCODE
+
+//<----- ITU-T T.81 annex K, tables K.1 and K.2 in spatial frequency order.
+static const uint8_t w95_je_quant[2][64] = {
+    {
+        16, 11, 10, 16, 24,  40,  51, 61,
+        12, 12, 14, 19, 26,  58,  60, 55,
+        14, 13, 16, 24, 40,  57,  69, 56,
+        14, 17, 22, 29, 51,  87,  80, 62,
+        18, 22, 37, 56, 68, 109, 103, 77,
+        24, 35, 55, 64, 81, 104, 113, 92,
+        49, 64, 78, 87, 103, 121, 120, 101,
+        72, 92, 95, 98, 112, 100, 103, 99
+    },
+    {
+        17, 18, 24, 47, 99, 99, 99, 99,
+        18, 21, 26, 66, 99, 99, 99, 99,
+        24, 26, 56, 99, 99, 99, 99, 99,
+        47, 66, 99, 99, 99, 99, 99, 99,
+        99, 99, 99, 99, 99, 99, 99, 99,
+        99, 99, 99, 99, 99, 99, 99, 99,
+        99, 99, 99, 99, 99, 99, 99, 99,
+        99, 99, 99, 99, 99, 99, 99, 99
+    }
+};
+
+//<----- ITU-T T.81 annex K.3.3, DC and AC code counts and symbols in DHT order.
+static const uint8_t w95_je_dht[2][208] = {
+    {
+        0x00, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+        0x10, 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125,
+        0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
+        0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0,
+        0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28,
+        0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+        0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+        0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
+        0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7,
+        0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5,
+        0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2,
+        0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
+        0xf9, 0xfa
+    },
+    {
+        0x01, 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+        0x11, 0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 119,
+        0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71,
+        0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0,
+        0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26,
+        0x27, 0x28, 0x29, 0x2a, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,
+        0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68,
+        0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+        0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5,
+        0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3,
+        0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda,
+        0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
+        0xf9, 0xfa
+    }
+};
+
+typedef struct{
+    uint16_t bits;
+    uint8_t length;
+} s_w95_je_code;
+
+typedef struct{
+    s_w95_je_code dc[12];
+    s_w95_je_code ac[256];
+    float scale[64];
+} s_w95_je_table;
+
+typedef struct{
+    s_w95_codec *codec;
+    uint64_t bits;
+    int count;
+    uint8_t buffer[512];
+    size_t used;
+} s_w95_je_stream;
+
+/*========================================================================*/
+
+//<----- consume one canonical table, returning the start of the next one.
+static const uint8_t *w95_je_codes(s_w95_je_code *codes, const uint8_t *dht){
+    const uint8_t *symbols = dht + 17;
+    unsigned bits = 0;
+
+    for(int length = 1; length <= 16; ++length){
+        bits <<= 1;
+
+        for(int i = 0; i < dht[length]; ++i){
+            s_w95_je_code *code = &codes[*symbols++];
+            code->bits = (uint16_t)bits++;
+            code->length = (uint8_t)length;
+        }
+    }
+
+    return symbols;
+}
+
+/*========================================================================*/
+
+static bool w95_je_header(s_w95_codec *c, const s_w95_bitmap *src, s_w95_je_table *tables, bool color, int h, int v){
+    static const uint8_t jfif[] = {0xff, 0xd8, 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 2, 0, 0, 1, 0, 1, 0, 0};
+    const int count = color ? 2 : 1;
+    const int quality = c->opts.jpeg_quality;
+    const int scale = quality < 50 ? 5000 / quality : 200 - 2 * quality;
+    const uint8_t dqt[] = {0xff, 0xdb, 0, (uint8_t)(2 + 65 * count)};
+
+    if(!w95_codec_write(c, jfif, sizeof(jfif)) || !w95_codec_write(c, dqt, sizeof(dqt))){
+        return false;
+    }
+
+    for(int t = 0; t < count; ++t){
+        uint8_t quant[65];
+        quant[0] = (uint8_t)t;
+
+        for(int i = 0; i < 64; ++i){
+            int k = w95_jpeg_zigzag[i];
+            int q = w95_clamp((w95_je_quant[t][k] * scale + 50) / 100, 1, 255);
+            quant[i + 1] = (uint8_t)q;
+            tables[t].scale[k] = 1.0f / (float)q;
+        }
+
+        if(!w95_codec_write(c, quant, sizeof(quant))){
+            return false;
+        }
+
+        const uint8_t *ac = w95_je_codes(tables[t].dc, w95_je_dht[t]);
+        w95_je_codes(tables[t].ac, ac);
+    }
+
+    const uint8_t components = color ? 3 : 1;
+    const uint8_t frame[] = {
+        0xff, 0xc0, 0, (uint8_t)(8 + 3 * components), 8,
+        (uint8_t)(src->height >> 8), (uint8_t)src->height, (uint8_t)(src->width >> 8), (uint8_t)src->width,
+        components, 1, (uint8_t)(h * 16 + v), 0, 2, 0x11, 1, 3, 0x11, 1
+    };
+    const size_t size = count * sizeof(w95_je_dht[0]);
+    const uint8_t dht[] = {0xff, 0xc4, (uint8_t)((size + 2) >> 8), (uint8_t)(size + 2)};
+    const uint8_t scan[] = {0xff, 0xda, 0, (uint8_t)(6 + 2 * components), components, 1, 0, 2, 0x11, 3, 0x11};
+    const uint8_t spectral[] = {0, 63, 0};
+
+    return w95_codec_write(c, frame, 10 + 3 * components) && w95_codec_write(c, dht, sizeof(dht)) &&
+           w95_codec_write(c, w95_je_dht, size) && w95_codec_write(c, scan, 5 + 2 * components) &&
+           w95_codec_write(c, spectral, sizeof(spectral));
+}
+
+/*========================================================================*/
+
+//<----- append up to 27 bits, escaping any marker prefix in the entropy data.
+static inline bool w95_je_bits(s_w95_je_stream *s, uint32_t bits, int length){
+    s->bits = (s->bits << length) | bits;
+    s->count += length;
+
+    while(s->count >= 8){
+        s->count -= 8;
+        uint8_t byte = (uint8_t)(s->bits >> s->count);
+        s->buffer[s->used++] = byte;
+
+        if(byte == 0xff){
+            s->buffer[s->used++] = 0;
+        }
+
+        if(s->used >= sizeof(s->buffer) - 1){
+            if(!w95_codec_write(s->codec, s->buffer, s->used)){
+                return false;
+            }
+
+            s->used = 0;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static inline bool w95_je_value(s_w95_je_stream *s, const s_w95_je_code *codes, int run, int value){
+    unsigned magnitude = (unsigned)(value < 0 ? -value : value);
+    int length = 0;
+
+    while(magnitude){
+        ++length;
+        magnitude >>= 1;
+    }
+
+    const s_w95_je_code code = codes[(run << 4) + length];
+    uint32_t payload = (uint32_t)(value < 0 ? value - 1 : value) & ((1u << length) - 1u);
+
+    return w95_je_bits(s, ((uint32_t)code.bits << length) | payload, code.length + length);
+}
+
+/*========================================================================*/
+
+//<----- pair mirrored samples for even and odd frequencies. transposing the
+//<----- output lets the same pass handle both dimensions without a copy.
+static void w95_je_dct(float *dst, const float *src){
+    const float a = (float)w95_jpeg_basis[0][0];
+    const float b = (float)w95_jpeg_basis[2][0];
+    const float c = (float)w95_jpeg_basis[2][1];
+
+    for(int i = 0; i < 8; ++i, src += 8, ++dst){
+        float s0 = src[0] + src[7], s1 = src[1] + src[6], s2 = src[2] + src[5], s3 = src[3] + src[4];
+        float d0 = src[0] - src[7], d1 = src[1] - src[6], d2 = src[2] - src[5], d3 = src[3] - src[4];
+        dst[0] = a * ((s0 + s3) + (s1 + s2));
+        dst[16] = b * (s0 - s3) + c * (s1 - s2);
+        dst[32] = a * ((s0 + s3) - (s1 + s2));
+        dst[48] = c * (s0 - s3) - b * (s1 - s2);
+
+        for(int k = 1; k < 8; k += 2){
+            const double *row = w95_jpeg_basis[k];
+            dst[k * 8] = d0 * (float)row[0] + d1 * (float)row[1] + d2 * (float)row[2] + d3 * (float)row[3];
+        }
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_je_block(s_w95_je_stream *s, const s_w95_je_table *table, float *block, int *predictor){
+    float tmp[64];
+    w95_je_dct(tmp, block);
+    w95_je_dct(block, tmp);
+    int coeff[64];
+
+    for(int i = 0; i < 64; ++i){
+        float v = block[i] * table->scale[i];
+        coeff[i] = (int)(v + (v < 0 ? -0.5f : 0.5f));
+    }
+
+    if(!w95_je_value(s, table->dc, 0, coeff[0] - *predictor)){
+        return false;
+    }
+
+    *predictor = coeff[0];
+    int run = 0;
+
+    for(int i = 1; i < 64; ++i){
+        int value = coeff[w95_jpeg_zigzag[i]];
+
+        if(!value){
+            ++run;
+            continue;
+        }
+
+        while(run >= 16){
+            if(!w95_je_value(s, table->ac, 15, 0)){
+                return false;
+            }
+
+            run -= 16;
+        }
+
+        if(!w95_je_value(s, table->ac, run, value)){
+            return false;
+        }
+
+        run = 0;
+    }
+
+    return !run || w95_je_value(s, table->ac, 0, 0);
+}
+
+/*========================================================================*/
+
+static bool w95_jpeg_encode(s_w95_codec *c, const s_w95_bitmap *src){
+    const e_w95_jpeg_subsampling sampling = c->opts.subsampling;
+
+    if(src->width > 65535 || src->height > 65535){
+        return w95_codec_fail(c, "JPEG dimensions exceed 65535");
+    }
+    if(c->opts.jpeg_quality < 1 || c->opts.jpeg_quality > 100){
+        return w95_codec_fail(c, "JPEG quality must be between 1 and 100");
+    }
+    if(sampling != W95_JPEG_444 && sampling != W95_JPEG_422 && sampling != W95_JPEG_420){
+        return w95_codec_fail(c, "invalid JPEG chroma subsampling");
+    }
+
+    const s_w95_color bg = c->opts.background;
+    const uint8_t rgb[] = {(uint8_t)(bg >> 24), (uint8_t)(bg >> 16), (uint8_t)(bg >> 8)};
+    const bool color = src->channels >= 3 || (src->channels == 2 && (rgb[0] != rgb[1] || rgb[1] != rgb[2]));
+    const int sx = color && sampling != W95_JPEG_444;
+    const int sy = color && sampling == W95_JPEG_420;
+    const int h = 1 << sx, v = 1 << sy;
+    const float weight = 1.0f / (float)(h * v);
+    s_w95_je_table tables[2];
+
+    if(!w95_je_header(c, src, tables, color, h, v)){
+        return false;
+    }
+
+    s_w95_je_stream stream = {c, 0, 0, {0}, 0};
+    int predictor[3] = {0};
+
+    for(int y = 0; y < src->height; y += 8 * v){
+        for(int x = 0; x < src->width; x += 8 * h){
+            float chroma[2][64] = {{0}};
+
+            for(int block = 0; block < h * v; ++block){
+                float luma[64];
+                int bx = (block % h) * 8, by = (block / h) * 8;
+
+                //<----- extend the right and bottom edges to complete the MCU.
+                for(int j = 0; j < 8; ++j){
+                    int py = w95_min(y + by + j, src->height - 1);
+
+                    for(int i = 0; i < 8; ++i){
+                        int px = w95_min(x + bx + i, src->width - 1);
+                        uint8_t rgba[4];
+                        w95_codec_rgba(src, px, py, rgba);
+
+                        if(rgba[3] != 255){
+                            for(int k = 0; k < 3; ++k){
+                                rgba[k] = (uint8_t)((rgba[k] * rgba[3] + rgb[k] * (255 - rgba[3]) + 127) / 255);
+                            }
+                        }
+
+                        if(!color){
+                            luma[j * 8 + i] = rgba[0] - 128.0f;
+                            continue;
+                        }
+
+                        //<----- level-shifted JFIF conversion and centered box filtering.
+                        float r = rgba[0], g = rgba[1], b = rgba[2];
+                        float cb = -0.168736f * r - 0.331264f * g + 0.5f * b;
+                        float cr = 0.5f * r - 0.418688f * g - 0.081312f * b;
+                        int k = ((by + j) >> sy) * 8 + ((bx + i) >> sx);
+                        luma[j * 8 + i] = 0.299f * r + 0.587f * g + 0.114f * b - 128.0f;
+                        chroma[0][k] += weight * (cb > 127.0f ? 127.0f : cb);
+                        chroma[1][k] += weight * (cr > 127.0f ? 127.0f : cr);
+                    }
+                }
+
+                if(!w95_je_block(&stream, tables, luma, predictor)){
+                    return false;
+                }
+            }
+
+            if(color && (!w95_je_block(&stream, tables + 1, chroma[0], predictor + 1) || !w95_je_block(&stream, tables + 1, chroma[1], predictor + 2))){
+                return false;
+            }
+        }
+    }
+
+    int pad = (8 - stream.count) & 7;
+    const uint8_t eoi[] = {0xff, 0xd9};
+
+    return w95_je_bits(&stream, (1u << pad) - 1u, pad) && w95_codec_write(c, stream.buffer, stream.used) && w95_codec_write(c, eoi, sizeof(eoi));
+}
+#endif
+
+/*========================================================================*/
+
+static bool w95_codec_read(s_w95_codec *c, const uint8_t *data, size_t size, s_w95_bitmap *out, s_w95_image_info *info){
+    static const uint8_t signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+    (void)out;
+
+    if(!data || size < 2 || size > PTRDIFF_MAX || size > c->opts.max_bytes){
+        return w95_codec_fail(c, "empty, truncated or oversized image input");
+    }
+
+    if(size >= sizeof(signature) && !memcmp(data, signature, sizeof(signature))){
+        info->format = W95_IMAGE_PNG;
+#ifndef W95_NO_PNG_DECODE
+        return w95_png_decode(c, data, size, out, info);
+#else
+        return w95_codec_fail(c, "PNG decoding disabled");
+#endif
+    }
+
+    if(data[0] == 0xff && data[1] == 0xd8){
+        info->format = W95_IMAGE_JPEG;
+#ifndef W95_NO_JPEG_DECODE
+        return w95_jpeg_decode(c, data, size, out, info);
+#else
+        return w95_codec_fail(c, "JPEG decoding disabled");
+#endif
+    }
+
+    return w95_codec_fail(c, "unknown image signature");
+}
+
+#ifndef W95_NO_IMAGE_FILES
+
+/*========================================================================*/
+
+static bool w95_codec_file(s_w95_codec *c, const char *path, s_w95_bitmap *out, s_w95_image_info *info){
+    FILE *file = fopen(path, "rb");
+
+    if(!file){
+        return w95_codec_fail(c, "cannot open image file");
+    }
+
+    long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+    uint8_t *data = NULL;
+
+    if(length < 1 || (uintmax_t)length > PTRDIFF_MAX || (uintmax_t)length > c->opts.max_bytes || fseek(file, 0, SEEK_SET)){
+        w95_codec_fail(c, "invalid or oversized image file");
+    }else{
+        data = w95_codec_alloc(c, (size_t)length);
+
+        if(data && fread(data, 1, (size_t)length, file) != (size_t)length){
+            w95_codec_fail(c, "cannot read image file");
+        }
+    }
+
+    fclose(file);
+
+    return !c->error && w95_codec_read(c, data, (size_t)length, out, info);
+}
+#endif
+
+/*========================================================================*/
+
+static bool w95_codec_load(const char *path, const void *data, size_t size, s_w95_bitmap *out, s_w95_image_info *info, const s_w95_image_options *options, const char **error){
+    s_w95_codec c = {0};
+    s_w95_image_info header = {0};
+    s_w95_bitmap bitmap = {0};
+    bool ok = false;
+    (void)path;
+
+    if((out || info) && w95_codec_start(&c, options)){
+#ifndef W95_NO_IMAGE_FILES
+        if(path){
+            ok = w95_codec_file(&c, path, out ? &bitmap : NULL, &header);
+        }else
+#endif
+        {
+            ok = w95_codec_read(&c, data, size, out ? &bitmap : NULL, &header);
+        }
+    }
+
+    if(out){
+        if(ok && !c.error && bitmap.pixels){
+            w95_codec_detach(&c, bitmap.pixels);
+            *out = bitmap;
+        }else{
+            *out = (s_w95_bitmap){0};
+            ok = false;
+        }
+    }
+
+    if(info){
+        *info = ok && !c.error ? header : (s_w95_image_info){0};
+    }
+
+    return w95_codec_finish(&c, ok, error);
+}
+
+/*========================================================================*/
+
+bool w95_image_probe(const void *data, size_t size, s_w95_image_info *info, const s_w95_image_options *options, const char **error){
+    return w95_codec_load(NULL, data, size, NULL, info, options, error);
+}
+
+/*========================================================================*/
+
+bool w95_image_decode(const void *data, size_t size, s_w95_bitmap *out, const s_w95_image_options *options, const char **error){
+    return w95_codec_load(NULL, data, size, out, NULL, options, error);
+}
+
+/*========================================================================*/
+
+bool w95_image_encode(e_w95_image_format format, const s_w95_bitmap *src, s_w95_image_buffer *out, const s_w95_image_options *options, const char **error){
+    s_w95_codec c = {0};
+    bool ok = false;
+
+    if(out && w95_codec_start(&c, options) && w95_codec_source(&c, src)){
+        switch(format){
+        case W95_IMAGE_PNG:
+#ifndef W95_NO_PNG_ENCODE
+            ok = w95_png_encode(&c, src);
+#else
+            w95_codec_fail(&c, "PNG encoding disabled");
+#endif
+            break;
+        case W95_IMAGE_JPEG:
+#ifndef W95_NO_JPEG_ENCODE
+            ok = w95_jpeg_encode(&c, src);
+#else
+            w95_codec_fail(&c, "JPEG encoding disabled");
+#endif
+            break;
+        default:
+            w95_codec_fail(&c, "unknown output image format");
+        }
+    }
+
+    if(ok && !c.error && c.data){
+        w95_codec_detach(&c, c.data);
+        *out = (s_w95_image_buffer){c.data, c.size, c.opts.allocator};
+    }else if(out){
+        ok = false;
+        *out = (s_w95_image_buffer){0};
+    }
+
+    return w95_codec_finish(&c, ok, error);
+}
+
+#ifndef W95_NO_IMAGE_FILES
+
+/*========================================================================*/
+
+bool w95_image_probe_file(const char *path, s_w95_image_info *info, const s_w95_image_options *options, const char **error){
+    return w95_codec_load(path, NULL, 0, NULL, info, options, error);
+}
+
+/*========================================================================*/
+
+bool w95_image_load(const char *path, s_w95_bitmap *out, const s_w95_image_options *options, const char **error){
+    return w95_codec_load(path, NULL, 0, out, NULL, options, error);
+}
+
+/*========================================================================*/
+
+bool w95_image_save(const char *path, e_w95_image_format format, const s_w95_bitmap *src, const s_w95_image_options *options, const char **error){
+    s_w95_image_buffer buffer = {0};
+
+    if(!path || !*path){
+        if(error){
+            *error = "missing image output path";
+        }
+
+        return false;
+    }
+    if(!w95_image_encode(format, src, &buffer, options, error)){
+        return false;
+    }
+
+    FILE *file = fopen(path, "wb");
+    bool ok = file && fwrite(buffer.data, 1, buffer.size, file) == buffer.size;
+
+    if(file && fclose(file)){
+        ok = false;
+    }
+
+    w95_image_buffer_free(&buffer);
+
+    if(!ok && error){
+        *error = "cannot write image file";
+    }
+
+    return ok;
+}
+#endif
+#endif
+
+/*========================================================================*/
+
 //<----- opengl renderer with a shared draw path for desktop opengl and webgl 2.
 #if defined(W95_OPENGL) || defined(W95_GLFW_OPENGL)
 #include <limits.h>
@@ -28680,6 +31703,8 @@ enum{
     W95_GL_TEXTURE_SWIZZLE_RGBA = 0x8E46,
     W95_GL_CLAMP_TO_EDGE = 0x812F,
     W95_GL_NEAREST = 0x2600,
+    W95_GL_RGB8 = 0x8051,
+    W95_GL_RGB = 0x1907,
     W95_GL_RGBA8 = 0x8058,
     W95_GL_RGBA = 0x1908,
     W95_GL_RED = 0x1903,
@@ -28748,7 +31773,16 @@ enum{
     W95_GL_EXTENSIONS = 0x1F03,
 };
 
+#ifndef W95_NO_IMAGES
+#define W95_GL_IMAGE_FUNCTIONS(X) \
+    X(unsigned, GetError, (void)) \
+    X(void, ReadPixels, (int x, int y, int width, int height, unsigned format, unsigned type, void *pixels))
+#else
+#define W95_GL_IMAGE_FUNCTIONS(X)
+#endif
+
 #define W95_GL_FUNCTIONS(X) \
+    W95_GL_IMAGE_FUNCTIONS(X) \
     X(void, GetIntegerv, (unsigned name, int *value)) \
     X(unsigned char, IsEnabled, (unsigned cap)) \
     X(void, Enable, (unsigned cap)) \
@@ -28910,6 +31944,7 @@ static bool w95_gl_load_functions(s_w95_gl *gl, w95_gl_loader load){
 #endif
 }
 #undef W95_GL_FUNCTIONS
+#undef W95_GL_IMAGE_FUNCTIONS
 #undef W95_GL_DESKTOP_FUNCTIONS
 
 /*========================================================================*/
@@ -28991,7 +32026,7 @@ static unsigned w95_gl_program(s_w95_gl *gl){
 
 /*========================================================================*/
 
-static unsigned w95_gl_upload(s_w95_gl *gl, int width, int height, const uint8_t *pixels, bool alpha){
+static unsigned w95_gl_upload(s_w95_gl *gl, int width, int height, const uint8_t *pixels, unsigned format){
     static const unsigned unpack[] = {
         W95_GL_UNPACK_ALIGNMENT, W95_GL_UNPACK_ROW_LENGTH, W95_GL_UNPACK_SKIP_PIXELS, W95_GL_UNPACK_SKIP_ROWS,
 #ifdef __EMSCRIPTEN__
@@ -29034,8 +32069,7 @@ static unsigned w95_gl_upload(s_w95_gl *gl, int width, int height, const uint8_t
     gl->TexParameteri(W95_GL_TEXTURE_2D, W95_GL_TEXTURE_WRAP_S, W95_GL_CLAMP_TO_EDGE);
     gl->TexParameteri(W95_GL_TEXTURE_2D, W95_GL_TEXTURE_WRAP_T, W95_GL_CLAMP_TO_EDGE);
 
-    unsigned format = alpha ? W95_GL_RED : W95_GL_RGBA;
-    unsigned internal = alpha ? W95_GL_R8 : W95_GL_RGBA8;
+    unsigned internal = format == W95_GL_RED ? W95_GL_R8 : format == W95_GL_RGB ? W95_GL_RGB8 : W95_GL_RGBA8;
 #ifdef __EMSCRIPTEN__
     //<----- webgl exposes immutable storage status in place of level dimension queries.
     int uploaded = 0;
@@ -29046,7 +32080,7 @@ static unsigned w95_gl_upload(s_w95_gl *gl, int width, int height, const uint8_t
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, format, GL_UNSIGNED_BYTE, pixels);
     }
 #else
-    if(alpha){
+    if(format == W95_GL_RED){
         const int swizzle[] = {W95_GL_ONE, W95_GL_ONE, W95_GL_ONE, W95_GL_RED};
         gl->TexParameteriv(W95_GL_TEXTURE_2D, W95_GL_TEXTURE_SWIZZLE_RGBA, swizzle);
     }
@@ -29119,8 +32153,8 @@ s_w95_gl *w95_gl_create(s_w95 *ctx, w95_gl_loader load){
     if(atlas){
         static const uint8_t white[] = {255, 255, 255, 255};
         w95_font_atlas(atlas);
-        gl->font = w95_gl_upload(gl, W95_FONT_WIDTH, W95_FONT_HEIGHT, atlas, true);
-        gl->white = w95_gl_upload(gl, 1, 1, white, false);
+        gl->font = w95_gl_upload(gl, W95_FONT_WIDTH, W95_FONT_HEIGHT, atlas, W95_GL_RED);
+        gl->white = w95_gl_upload(gl, 1, 1, white, W95_GL_RGBA);
         w95_release(ctx, atlas, W95_FONT_WIDTH * W95_FONT_HEIGHT);
     }
 
@@ -29169,8 +32203,8 @@ void w95_gl_destroy(s_w95_gl *gl){
 
 /*========================================================================*/
 
-s_w95_texture w95_gl_texture(s_w95_gl *gl, int width, int height, const uint8_t *rgba){
-    unsigned name = w95_gl_upload(gl, width, height, rgba, false);
+static s_w95_texture w95_gl_texture_id(s_w95_gl *gl, unsigned name){
+    (void)gl;
 
 #if UINTPTR_MAX <= UINT_MAX
     if(name > UINTPTR_MAX - 2u){
@@ -29184,6 +32218,12 @@ s_w95_texture w95_gl_texture(s_w95_gl *gl, int width, int height, const uint8_t 
 
 /*========================================================================*/
 
+s_w95_texture w95_gl_texture(s_w95_gl *gl, int width, int height, const uint8_t *rgba){
+    return w95_gl_texture_id(gl, w95_gl_upload(gl, width, height, rgba, W95_GL_RGBA));
+}
+
+/*========================================================================*/
+
 void w95_gl_delete_texture(s_w95_gl *gl, s_w95_texture texture){
     if(!gl || texture < 2u || texture - 2u > UINT_MAX){
         return;
@@ -29192,6 +32232,117 @@ void w95_gl_delete_texture(s_w95_gl *gl, s_w95_texture texture){
     unsigned name = (unsigned)(texture - 2u);
     gl->DeleteTextures(1, &name);
 }
+
+#ifndef W95_NO_IMAGES
+
+/*========================================================================*/
+
+s_w95_image w95_gl_image(s_w95_gl *gl, const s_w95_bitmap *src){
+    s_w95_codec c = {0};
+
+    if(!gl){
+        return (s_w95_image){0};
+    }
+    if(!w95_codec_start(&c, NULL) || !w95_codec_source(&c, src)){
+        gl->ctx->error = c.error;
+        return (s_w95_image){0};
+    }
+
+    size_t row = (size_t)src->width * 4u;
+    size_t bytes = row * src->height;
+    uint8_t *converted = NULL;
+
+    if(src->depth != 8 || src->channels < 3 || src->stride != (size_t)src->width * src->channels){
+        converted = w95_allocate(gl->ctx, bytes);
+
+        if(!converted){
+            return (s_w95_image){0};
+        }
+
+        for(int y = 0; y < src->height; ++y){
+            for(int x = 0; x < src->width; ++x){
+                w95_codec_rgba(src, x, y, converted + (size_t)y * row + 4 * x);
+            }
+        }
+    }
+
+    unsigned format = !converted && src->channels == 3 ? W95_GL_RGB : W95_GL_RGBA;
+    unsigned name = w95_gl_upload(gl, src->width, src->height, converted ? converted : src->pixels, format);
+    s_w95_texture texture = w95_gl_texture_id(gl, name);
+    w95_release(gl->ctx, converted, bytes);
+
+    return texture ? (s_w95_image){texture, src->width, src->height, 0, 0, 1, 1} : (s_w95_image){0};
+}
+
+/*========================================================================*/
+
+bool w95_gl_capture(s_w95_gl *gl, int width, int height, s_w95_bitmap *out, const s_w95_image_options *options, const char **error){
+    s_w95_codec c = {0};
+    s_w95_image_info info = {0};
+
+    if(out){
+        *out = (s_w95_bitmap){0};
+    }
+
+    if(!gl || !out || !w95_codec_start(&c, options) || !w95_codec_header(&c, &info, width, height, 4, 8)){
+        return w95_codec_finish(&c, false, error);
+    }
+
+    c.opts.channels = 4;
+    s_w95_bitmap bitmap = {0};
+
+    if(!w95_codec_pixels(&c, &bitmap, &info)){
+        return w95_codec_finish(&c, false, error);
+    }
+
+    uint8_t *row = w95_codec_alloc(&c, bitmap.stride);
+
+    if(!row){
+        return w95_codec_finish(&c, false, error);
+    }
+
+    //<----- pack alignment, row length and skips affect the destination pointer and row pitch.
+    enum{
+        W95_GL_PIXEL_PACK_BUFFER = 0x88EB,
+        W95_GL_PIXEL_PACK_BUFFER_BINDING = 0x88ED
+    };
+
+    static const unsigned pack[] = {0x0D05, 0x0D02, 0x0D03, 0x0D04};
+    int saved[4], buffer;
+    gl->GetIntegerv(W95_GL_PIXEL_PACK_BUFFER_BINDING, &buffer);
+    gl->BindBuffer(W95_GL_PIXEL_PACK_BUFFER, 0);
+
+    for(int i = 0; i < 4; ++i){
+        gl->GetIntegerv(pack[i], &saved[i]);
+        gl->PixelStorei(pack[i], i == 0 ? 1 : 0);
+    }
+
+    gl->ReadPixels(0, 0, width, height, W95_GL_RGBA, W95_GL_UNSIGNED_BYTE, bitmap.pixels);
+    gl->BindBuffer(W95_GL_PIXEL_PACK_BUFFER, (unsigned)buffer);
+
+    for(int i = 0; i < 4; ++i){
+        gl->PixelStorei(pack[i], saved[i]);
+    }
+
+    if(gl->GetError()){
+        w95_codec_fail(&c, "OpenGL error during framebuffer capture");
+        return w95_codec_finish(&c, false, error);
+    }
+
+    for(int y = 0; y < height / 2; ++y){
+        uint8_t *top = bitmap.pixels + (size_t)y * bitmap.stride;
+        uint8_t *bottom = bitmap.pixels + (size_t)(height - y - 1) * bitmap.stride;
+        memcpy(row, top, bitmap.stride);
+        memcpy(top, bottom, bitmap.stride);
+        memcpy(bottom, row, bitmap.stride);
+    }
+
+    w95_codec_detach(&c, bitmap.pixels);
+    *out = bitmap;
+
+    return w95_codec_finish(&c, true, error);
+}
+#endif
 
 static const unsigned w95_gl_caps[] = {
     W95_GL_DEPTH_TEST, W95_GL_CULL_FACE, W95_GL_STENCIL_TEST, W95_GL_RASTERIZER_DISCARD,
@@ -29910,6 +33061,27 @@ s_w95_glfw *w95_glfw_create(GLFWwindow *window, s_w95 *ctx){
 
     return b;
 }
+
+#ifndef W95_NO_IMAGES
+
+/*========================================================================*/
+
+s_w95_image w95_glfw_image(s_w95_glfw *b, const s_w95_bitmap *bitmap){
+    return w95_gl_image(b ? b->renderer : NULL, bitmap);
+}
+
+/*========================================================================*/
+
+bool w95_glfw_capture(s_w95_glfw *b, s_w95_bitmap *out, const s_w95_image_options *options, const char **error){
+    int width = 0, height = 0;
+
+    if(b){
+        glfwGetFramebufferSize(b->window, &width, &height);
+    }
+
+    return w95_gl_capture(b ? b->renderer : NULL, width, height, out, options, error);
+}
+#endif
 
 /*========================================================================*/
 

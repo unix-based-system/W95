@@ -64,6 +64,23 @@ Use `w95_fill`, `w95_outline` and `w95_triangle` for solid geometry. A filled re
 
 `w95_picture(ctx, rect, texture, u0, v0, u1, v1, tint)` draws a textured quad. UVs run from 0 through 1 across an entire texture, with `(0, 0)` at the upper left. Opaque white preserves the image colors. All primitives use the current clip and draw layer.
 
+## Native images
+
+The memory and file APIs operate without a GUI context. They detect PNG and JPEG from their signatures. Pass `NULL` for defaults or customize a copy of `w95_image_defaults()`. The optional last argument receives a static error message on failure and `NULL` on success.
+
+| Operation | Calls |
+| --- | --- |
+| Read dimensions, depth and channel counts | `w95_image_probe(data, size, &info, options, &error)` or `w95_image_probe_file(path, &info, options, &error)` |
+| Decode to CPU pixels | `w95_image_decode(data, size, &bitmap, options, &error)` or `w95_image_load(path, &bitmap, options, &error)` |
+| Encode with `W95_IMAGE_PNG` or `W95_IMAGE_JPEG` | `w95_image_encode(format, &bitmap, &buffer, options, &error)` or `w95_image_save(path, format, &bitmap, options, &error)` |
+| Release owned output | `w95_bitmap_free(&bitmap)` and `w95_image_buffer_free(&buffer)` |
+| Upload to an `s_w95_image` | `w95_gl_image(renderer, &bitmap)` or `w95_glfw_image(backend, &bitmap)`. Release the returned `.texture` with the corresponding delete function. |
+| Capture top-down RGBA8 before swapping | `w95_gl_capture(renderer, width, height, &bitmap, options, &error)` or `w95_glfw_capture(backend, &bitmap, options, &error)` |
+
+`s_w95_bitmap` stores top-down gray, gray-alpha, RGB or straight RGBA samples, with `stride` and `size` in bytes. Decoding returns packed 8-bit pixels by default. Set `keep_16` to retain native-endian 16-bit PNG samples. Encoding accepts padded rows. JPEG composites alpha onto `background`, white by default. File operations are synchronous. Probing skips pixel decoding and cannot detect every corrupt stream.
+
+Use fresh output structs. The output owns its allocation independently of the input and retains its allocator callbacks. Free the result once, including when a later operation fails. Successful upload allows immediate CPU bitmap release. Check for a zero texture and use `w95_error(ctx)` to diagnose upload errors. [Formats, feature switches, limits and examples](docs/images.md)
+
 ## MDI windows, menus and popups
 
 Call `w95_workspace(ctx, rect)` each frame before submitting child windows. Reserve space for application menus and status bars when choosing this rectangle. Hit testing starts with the preceding frame’s window geometry. Submit an externally opened modal before interactive siblings on the frame when it first appears so it can take ownership of that input sample. Use a unique full title for each window. A hidden suffix lets two windows share a caption.

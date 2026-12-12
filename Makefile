@@ -11,7 +11,7 @@ WEB_DIR = $(BUILD)/web
 WEB_FILES = $(addprefix $(WEB_DIR)/,index.html index.js index.wasm LICENSE.txt font-license.md)
 WEB_FLAGS = -sUSE_GLFW=3 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB -sENVIRONMENT=web
 
-.PHONY: all run web test test-gl smoke gallery-smoke widgets-smoke clean
+.PHONY: all run web test test-images test-image-config test-image-interop test-gl smoke gallery-smoke widgets-smoke clean
 all: $(BUILD)/demo
 
 $(BUILD):
@@ -45,8 +45,25 @@ TEST_SOURCES = tests/layout.c tests/core.c tests/windows.c tests/widgets.c tests
 $(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-test: $(BUILD)/test-core
+test: $(BUILD)/test-core test-images
 	$(BUILD)/test-core
+
+$(BUILD)/test-images: tests/images.c tests/png.c tests/jpeg_decode.c tests/jpeg_encode.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(filter %.c,$^) $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+test-images: $(BUILD)/test-images
+	@work=$$(mktemp -d) || exit 1; \
+	trap 'rm -f "$$work/image-test.bin"; rmdir "$$work"' EXIT; \
+	$(BUILD)/test-images "$$work/image-test.bin"
+
+test-image-config:
+	CC="$(CC)" CXX="$(CXX)" python3 tests/image_config.py
+
+$(BUILD)/image-tool: tests/image_tool.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+test-image-interop: $(BUILD)/image-tool
+	python3 tests/image_interop.py $< $(IMAGE_FILES)
 
 $(BUILD)/test-gl: tests/gl.c w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -I. $(shell pkg-config --cflags egl gl) tests/gl.c $(LDFLAGS) $(shell pkg-config --libs egl gl) -lm $(LDLIBS) -o $@
@@ -64,5 +81,5 @@ widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
 
 clean:
-	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl
+	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool
 	$(RM) $(WEB_FILES)

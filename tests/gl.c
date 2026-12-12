@@ -380,6 +380,46 @@ static void test_window_title_gradient(s_w95 *ctx, s_w95_gl *renderer){
     }
 }
 
+#ifndef W95_NO_IMAGES
+
+/*========================================================================*/
+
+static void test_image_pixels(s_w95 *ctx, s_w95_gl *renderer, GLuint buffer){
+    uint8_t rgb[] = {200, 30, 0, 0, 40, 100, 8, 9, 10};
+    s_w95_bitmap src = {.pixels = rgb, .width = 1, .height = 2, .channels = 3, .depth = 8, .stride = 6, .size = sizeof(rgb)};
+    s_w95_image image = w95_gl_image(renderer, &src);
+    CHECK(image.texture && image.width == 1 && image.height == 2 && image.u1 == 1 && image.v1 == 1);
+    w95_begin_frame(ctx, 64, 64, NULL);
+    w95_picture(ctx, (s_w95_rect){0, 0, 64, 64}, image.texture, 0, 0, 1, 1, 0xffffffffu);
+    w95_end_frame(ctx);
+    w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+    w95_gl_delete_texture(renderer, image.texture);
+
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
+    glPixelStorei(GL_PACK_ALIGNMENT, 8);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 84);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 5);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 4);
+
+    s_w95_bitmap capture = {0};
+    const char *error = NULL;
+    CHECK(w95_gl_capture(renderer, 64, 64, &capture, NULL, &error));
+    CHECK(!error && capture.channels == 4 && capture.stride == 256 && capture.size == 16384);
+    CHECK(!memcmp(capture.pixels, rgb, 3));
+    CHECK(!memcmp(capture.pixels + 63 * capture.stride, rgb + 6, 3));
+    w95_bitmap_free(&capture);
+
+    CHECK(integer_state(GL_PIXEL_PACK_BUFFER_BINDING) == (int)buffer);
+    CHECK(integer_state(GL_PACK_ALIGNMENT) == 8 && integer_state(GL_PACK_ROW_LENGTH) == 84);
+    CHECK(integer_state(GL_PACK_SKIP_ROWS) == 5 && integer_state(GL_PACK_SKIP_PIXELS) == 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+}
+#endif
+
 /*========================================================================*/
 
 static void test_render(void){
@@ -466,6 +506,9 @@ static void test_render(void){
     glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
     CHECK(!mask[0] && mask[1] && !mask[2] && mask[3]);
 
+#ifndef W95_NO_IMAGES
+    test_image_pixels(ctx, renderer, buffers[0]);
+#endif
     test_font_pixels(ctx, renderer);
     test_outline_pixels(ctx, renderer);
     test_plot_pixels(ctx, renderer);

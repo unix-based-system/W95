@@ -45,6 +45,7 @@
 
         var Module = {
             canvas: demoCanvas,
+            arguments: new URLSearchParams(location.search).has("images") ? ["--images"] : [],
             onDemoState(state) {
                 if (state === "ready") {
                     panel.hidden = true;
