@@ -67,6 +67,41 @@ static void test_projections(s_w95 *ctx){
 
 /*========================================================================*/
 
+static void test_graticule_labels(s_w95 *ctx){
+    const s_w95_color ink = W95_RGBA(12, 34, 56, 255);
+    s_w95_color saved = w95_style(ctx)->text;
+    w95_style(ctx)->text = ink;
+    w95_begin_frame(ctx, 600, 300, NULL);
+    assert(w95_plot_begin(ctx, "Grid labels", W95_PLOT_NO_LEGEND | W95_PLOT_NO_TITLE | W95_PLOT_NO_INPUT));
+    const s_w95_axis axis = {.flags = W95_AXIS_NO_GRID | W95_AXIS_NO_TICKS | W95_AXIS_NO_LABELS};
+    w95_plot_axis(ctx, false, 0, axis);
+    w95_plot_axis(ctx, true, 0, axis);
+    s_w95_graticule grid = {.x = {-180, 180}, .y = {-90, 90}, .x_step = 45, .y_step = 30, .labels = true};
+    assert(w95_plot_graticule(ctx, (s_w95_series){.label = "Grid", .color = 0xeeeeeeffu}, (s_w95_projection){0}, grid));
+    charts_end(ctx);
+    w95_style(ctx)->text = saved;
+
+    s_w95_rect area = w95_plot_area(ctx);
+    s_w95_draw_data draw = w95_draw_data(ctx);
+    size_t vertices = 0u;
+
+    for(size_t i = 0; i < draw.vertex_count; ++i){
+        const s_w95_vertex *v = &draw.vertices[i];
+
+        if(W95_RGBA(v->r, v->g, v->b, v->a) == ink){
+            assert(v->x >= area.x && v->x <= area.x + area.w);
+            assert(v->y >= area.y && v->y <= area.y + area.h);
+            ++vertices;
+        }
+    }
+
+    //<----- the latitude zero label overlaps the first longitude at this width.
+    const char labels[] = "-180" "-135" "-90" "-45" "0" "45" "90" "135" "180" "-90" "-60" "-30" "30" "60" "90";
+    assert(vertices == 4 * (sizeof(labels) - 1));
+}
+
+/*========================================================================*/
+
 static bool charts_filled_at(s_w95 *ctx, s_w95_point p, s_w95_color color){
     double x, y;
     assert(w95_plot_pixels(ctx, p, &x, &y));
@@ -194,6 +229,7 @@ void test_plot_charts(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
     test_projections(ctx);
+    test_graticule_labels(ctx);
     test_stacks_and_flows(ctx);
     test_chart_geometry(ctx);
     w95_destroy(ctx);

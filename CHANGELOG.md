@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Widget captions that fit their bounds can share draw commands with nearby controls. Focus rings generate only visible dots, translucent outlines blend once at each corner, and draw commands are grouped by layer in a stable counting pass.
+- Grids reuse automatic cell positions across frames and handle spans that extend beyond the automatic columns. Controls replacing a panel no longer inherit its size.
+- Dense line plots scan circular float and double buffers in contiguous sections. Zooming across skipped NaNs preserves connecting lines, independent segments stay separate, and downsampled markers respect the overhang option.
+- Cropped tabs show the start of their captions. Projected grid labels stay inside the plot and skip positions that overlap earlier labels.
+
 - Widget geometry now comes from hierarchical grid, horizontal box and vertical box layouts. Widget calls use intrinsic size hints, optional per-axis constraints and the active client. This is a breaking change for applications using the former positioning calls or passing widget frame dimensions. [Layout guide](docs/layout.md)
 
 - Added an interactive WebAssembly build of Desktop Explorer, including both galleries, with a WebGL 2 renderer and automatic GitHub Pages deployment. [Live demo](https://unix-based-system.github.io/W95/) · [Local build](README.md#run-the-demo-in-a-browser)

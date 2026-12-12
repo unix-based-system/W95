@@ -206,6 +206,23 @@ static int window_pixel_gray(int x, int y){
 
 /*========================================================================*/
 
+static void test_outline_pixels(s_w95 *ctx, s_w95_gl *renderer){
+    w95_begin_frame(ctx, 64, 64, NULL);
+    w95_fill(ctx, (s_w95_rect){0, 0, 64, 64}, 0xffffffffu);
+    w95_outline(ctx, (s_w95_rect){5, 5, 10, 10}, 0x00000080u);
+    w95_outline(ctx, (s_w95_rect){20, 5, 1, 10}, 0x00000080u);
+    w95_end_frame(ctx);
+    CHECK(!w95_error(ctx));
+    w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+
+    int edge = window_pixel_gray(10, 5);
+    CHECK(edge == 127 && window_pixel_gray(10, 6) == 255);
+    CHECK(window_pixel_gray(5, 14) == edge && window_pixel_gray(14, 14) == edge);
+    CHECK(window_pixel_gray(20, 5) == edge && window_pixel_gray(20, 14) == edge);
+}
+
+/*========================================================================*/
+
 static void window_shadow_frame(s_w95 *ctx, s_w95_gl *renderer, unsigned flags, bool raise_back){
     w95_begin_frame(ctx, 64, 64, NULL);
     w95_fill(ctx, (s_w95_rect){0, 0, 64, 64}, 0xffffffffu);
@@ -450,6 +467,7 @@ static void test_render(void){
     CHECK(!mask[0] && mask[1] && !mask[2] && mask[3]);
 
     test_font_pixels(ctx, renderer);
+    test_outline_pixels(ctx, renderer);
     test_plot_pixels(ctx, renderer);
     test_plot_line_antialias(ctx, renderer);
     test_window_shadows(ctx, renderer);

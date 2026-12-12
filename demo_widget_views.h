@@ -63,6 +63,11 @@ static void demo_widget_views(s_w95 *ctx, s_demo_widget_views *state, s_w95_imag
 
         if(w95_scroll_panel_begin(ctx, "accessory panel", 3 * column, 12 * row, &state->offset)){
             w95_layout_grid(ctx, 3);
+            s_w95_layout_tree *grid = w95_layout_tree_current(ctx);
+
+            for(int i = 0; i < 3; ++i){
+                w95_layout_track(grid, false, i, (s_w95_dimension){.preferred = column}, 1);
+            }
 
             for(int i = 0; i < 12; ++i){
                 char name[32];

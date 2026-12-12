@@ -162,6 +162,55 @@ static void test_clipped_text(s_w95 *ctx){
 
 /*========================================================================*/
 
+static void test_button_clipping(s_w95 *ctx){
+    for(int narrow = 0; narrow < 2; ++narrow){
+        w95_begin_frame(ctx, 200, 60, NULL);
+        assert(w95_push_clip(ctx, (s_w95_rect){0, 0, 150, 40}));
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = narrow ? 9 : 80, .policy = W95_SIZE_FIXED}});
+        w95_button(ctx, "W");
+        s_w95_rect button = w95_last_rect(ctx);
+        w95_pop_clip(ctx);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+
+        //<----- a fully visible caption shares the bevel's command. partial ink needs the inset scissor.
+        s_w95_draw_data draw = w95_draw_data(ctx);
+        assert(draw.command_count == (narrow ? 2u : 1u));
+        assert(draw.commands[0].clip.w == 150);
+
+        if(narrow){
+            assert(draw.commands[1].clip.x == button.x + 3 && draw.commands[1].clip.w == button.w - 6);
+            assert(draw.commands[1].count == 6);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void test_clipped_edges(s_w95 *ctx){
+    w95_begin_frame(ctx, 32, 32, NULL);
+    assert(w95_push_clip(ctx, (s_w95_rect){5, 5, 8, 8}));
+    w95_focus_ring(ctx, (s_w95_rect){INT_MAX - 1, INT_MAX - 1, 7, 7});
+    w95_focus_ring(ctx, (s_w95_rect){-1, 6, INT_MAX, 3});
+    w95_focus_ring(ctx, (s_w95_rect){6, -2, 3, INT_MAX});
+    w95_outline(ctx, (s_w95_rect){10, 10, INT_MAX, INT_MAX}, W95_COLOR_INDIGO);
+    w95_pop_clip(ctx);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+
+    //<----- clipping skips the hidden prefix without moving the dots to the other pixel parity.
+    s_w95_draw_data draw = w95_draw_data(ctx);
+    assert(draw.vertex_count == (16 + 2) * 4);
+
+    for(int i = 0; i < 16; ++i){
+        const s_w95_vertex *v = &draw.vertices[i * 4];
+        assert(v->x >= 5 && v->x < 13 && v->y >= 5 && v->y < 13);
+        assert(((int)v->x & 1) == (i < 8) && !((int)v->y & 1));
+    }
+}
+
+/*========================================================================*/
+
 static void test_focus(s_w95 *ctx){
     s_w95_input input = {0};
 
@@ -250,6 +299,8 @@ int main(void){
     test_ids_and_layout(ctx);
     test_wrapped_height(ctx);
     test_clipped_text(ctx);
+    test_button_clipping(ctx);
+    test_clipped_edges(ctx);
     test_focus(ctx);
     assert(w95_text_width(ctx, "Wi") > w95_text_width(ctx, "ii"));
     assert(w95_text_width(ctx, "é") > 0);

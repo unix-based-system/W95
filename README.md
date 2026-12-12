@@ -942,6 +942,8 @@ Subplot grids offer adjustable row/column proportions, shared margins, linked pr
 
 Numeric views accept floats, doubles, signed/unsigned integers, byte strides, circular offsets, and computed getters. The real-time example follows a ring-buffer acquisition stream. The performance page compares **1,000, 10,000, 100,000, and 1,000,000 samples**, with optional downsampling and zooming into individual sections. Sorted X sources can use binary search and line envelopes preserve first/minimum/maximum/last samples per pixel column.
 
+Dense float and double circular buffers are scanned in contiguous sections, including independently wrapped channels. Downsampled markers honor the overhang option, and line plots preserve connections across skipped NaN samples. Grid layouts reuse automatic cell positions across frames, while fully visible captions share draw batches with nearby controls.
+
 [Plot API and custom-series example](API.md#plotting) · [Plot gallery source](demo_gallery.h) · [Feature comparison with ImPlot](docs/implot-comparison.md)
 
 ### Every live plot-gallery example

@@ -124,6 +124,49 @@ static void test_password_render(void){
 
 /*========================================================================*/
 
+static void test_tab_overflow(void){
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx);
+    w95_begin_frame(ctx, 100, 60, NULL);
+    w95_text(ctx, 0, 0, "P", w95_style(ctx)->text);
+    w95_end_frame(ctx);
+    s_w95_draw_data plain = w95_draw_data(ctx);
+    assert(plain.vertex_count == 4);
+    s_w95_vertex initial = plain.vertices[0];
+
+    const s_w95_tab tabs[] = {{"One", 42, NULL}, {"Projections", 0, NULL}};
+    int selected = 0;
+
+    for(int frame = 0; frame < 3; ++frame){
+        s_w95_input input = {.mx = 50, .my = 10, .pressed = {frame == 1}, .down = {frame == 1}, .released = {frame == 2}};
+        w95_begin_frame(ctx, 100, 60, &input);
+        assert(w95_tabs_begin(ctx, "pages", tabs, 2, &selected));
+        w95_tabs_end(ctx);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+
+        //<----- the cropped tab should show the start of its label and remain clickable.
+        s_w95_draw_data draw = w95_draw_data(ctx);
+        bool found = false;
+
+        for(size_t i = 0; i < draw.vertex_count; ++i){
+            const s_w95_vertex *v = &draw.vertices[i];
+
+            if(v->u == initial.u && v->v == initial.v && v->x == tabs[0].width + 4 + initial.x){
+                found = true;
+                break;
+            }
+        }
+
+        assert(found);
+    }
+
+    assert(selected == 1);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 static void test_value_label(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
@@ -262,6 +305,7 @@ static void test_multiselect(void){
 void test_widgets(void){
     test_multiselect();
     test_password_render();
+    test_tab_overflow();
     test_value_label();
     test_status_light_colors();
     s_w95 *ctx = w95_create(NULL);

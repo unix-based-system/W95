@@ -80,6 +80,14 @@ static void test_frame(s_w95 *ctx, s_test_desktop *desk, s_w95_input input){
     assert(!outside.x && !outside.y && !outside.w && !outside.h);
     w95_end_frame(ctx);
     assert(!w95_error(ctx));
+
+    s_w95_draw_data draw = w95_draw_data(ctx);
+
+    for(size_t i = 1; i < draw.command_count; ++i){
+        const s_w95_command *prev = &draw.commands[i - 1];
+        const s_w95_command *cmd = &draw.commands[i];
+        assert(prev->layer < cmd->layer || (prev->layer == cmd->layer && prev->first + prev->count <= cmd->first));
+    }
 }
 
 /*========================================================================*/

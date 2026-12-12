@@ -249,6 +249,97 @@ static void layout_client_frames(void){
 
 /*========================================================================*/
 
+static void layout_grid_changes(void){
+    s_w95 *ctx = w95_create(NULL);
+
+    //<----- expected positions are row-major indices in the three automatic columns.
+    const struct{
+        int explicit_index;
+        s_w95_cell cell;
+        int positions[4];
+    } cases[] = {
+        { 0, {.column_span = 2},                              {0, 2, 3, -1}},
+        { 0, {.column_span = 2},                              {0, 2, 3,  4}},
+        {-1, {0},                                             {0, 1, 2,  3}},
+        { 1, {.column = 1, .row_span = 2, .column_span = 2},  {0, 1, 3,  6}},
+        { 1, {.column = 1, .row_span = 2, .column_span = 2},  {0, 1, 3,  6}},
+        { 1, {.row = 1, .row_span = 2, .column_span = 2},     {0, 3, 1,  2}},
+        { 0, {.column = 2, .column_span = 2},                 {2, 0, 1,  3}}
+    };
+
+    assert(ctx);
+
+    for(size_t frame = 0; frame < sizeof(cases) / sizeof(*cases); ++frame){
+        w95_begin_frame(ctx, 240, 90, NULL);
+        assert(w95_layout_grid(ctx, 3));
+        s_w95_layout_tree *grid = w95_layout_tree_current(ctx);
+        w95_layout_spacing(grid, 0, 0);
+
+        for(int i = 0; i < 3; ++i){
+            assert(w95_layout_track(grid, false, i, (s_w95_dimension){.preferred = 80, .policy = W95_SIZE_FIXED}, 0));
+            assert(w95_layout_track(grid, true, i, (s_w95_dimension){.preferred = 30, .policy = W95_SIZE_FIXED}, 0));
+        }
+
+        for(int i = 0; i < 4 && cases[frame].positions[i] >= 0; ++i){
+            int position = cases[frame].positions[i];
+
+            if(i == cases[frame].explicit_index){
+                w95_layout_next_cell(ctx, cases[frame].cell);
+            }
+
+            s_w95_rect slot = w95_layout_slot(ctx);
+            assert(slot.x == position % 3 * 80 && slot.y == position / 3 * 30);
+            assert(slot.w > 0 && slot.h > 0);
+        }
+
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    w95_begin_frame(ctx, 240, 90, NULL);
+    assert(w95_layout_grid(ctx, 2));
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.minimum = 80, .x.maximum = 40});
+    assert(!w95_layout_slot(ctx).w && w95_error(ctx));
+    assert(w95_layout_slot(ctx).x == 0);
+    w95_end_frame(ctx);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
+static void layout_replaced_container(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_rect button = {0};
+    assert(ctx);
+
+    for(int frame = 0; frame < 4; ++frame){
+        w95_begin_frame(ctx, 420, 200, NULL);
+
+        if(frame == 1 || frame == 2){
+            assert(w95_panel_begin(ctx, "Options", 0));
+            w95_layout_spacer(ctx, (s_w95_layout_hint){.x.minimum = 240, .y.minimum = 130});
+            w95_end_container(ctx);
+        }else{
+            w95_button(ctx, "Expand all");
+            s_w95_rect rect = w95_last_rect(ctx);
+
+            if(!frame){
+                button = rect;
+                assert(button.w < 240 && button.h == w95_style(ctx)->control_h);
+            }else{
+                assert(rect.w == button.w && rect.h == button.h);
+            }
+        }
+
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 static void layout_deep_clients(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
@@ -534,6 +625,8 @@ void test_layout(void){
     layout_extremes();
     layout_allocation();
     layout_client_frames();
+    layout_grid_changes();
+    layout_replaced_container();
     layout_resized_input();
     layout_deep_clients();
     layout_window_minimum();

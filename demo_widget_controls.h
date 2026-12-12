@@ -252,12 +252,13 @@ static void demo_widget_layout(s_w95 *ctx, s_demo_widget_controls *state){
             w95_end_container(ctx);
         }
 
-        if(state->group_size){
-            w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 152, .policy = W95_SIZE_FIXED}});
-        }
+        static const char *const labels[] = {"Readme.txt", "Text file", "1 KB"};
+        const s_w95_style *style = w95_style(ctx);
+        int rows = state->horizontal ? 1 : (int)(sizeof(labels) / sizeof(labels[0]));
+        int height = (state->titled ? W95_FONT_LINE : 2) + 2 * style->padding + rows * style->control_h + (rows - 1) * style->spacing;
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = state->group_size ? 152 : height, .policy = W95_SIZE_FIXED}});
 
         if(w95_group_begin(ctx, state->titled ? "File properties" : "")){
-            static const char *const labels[] = {"Readme.txt", "Text file", "1 KB"};
             w95_layout_box(ctx, state->horizontal ? W95_LAYOUT_HBOX : W95_LAYOUT_VBOX);
 
             for(size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i){

@@ -207,12 +207,7 @@ static void test_item_options(s_w95 *ctx){
 
 /*========================================================================*/
 
-static void test_dense_fit_pick(s_w95 *ctx){
-    double values[4096] = {0};
-    values[2047] = 10;
-    values[2048] = 5;
-    values[3] = 1000;
-    values[4000] = NAN;
+static void series_dense_fit_pick(s_w95 *ctx, s_w95_xy xy){
     s_w95_input input = {0};
 
     for(int frame = 0; frame < 2; ++frame){
@@ -221,11 +216,12 @@ static void test_dense_fit_pick(s_w95 *ctx){
         assert(w95_plot_begin(ctx, "Dense fit and pick", W95_PLOT_NEAREST | W95_PLOT_NO_LEGEND));
         w95_plot_axis(ctx, false, 0, (s_w95_axis){.range = {700, 3600}, .flags = W95_AXIS_MANUAL});
         w95_plot_axis(ctx, true, 0, (s_w95_axis){.flags = W95_AXIS_RANGE_FIT});
-        assert(w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Dense"}, w95_xy(NULL, values, 4096), (s_w95_plot_options){.flags = W95_DATA_LOD}));
+        assert(w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Dense"}, xy, (s_w95_plot_options){.flags = W95_DATA_SORTED | W95_DATA_LOD}));
         w95_plot_end(ctx);
         w95_end_frame(ctx);
         s_w95_range yr = w95_plot_range(ctx, true, 0);
         assert(yr.min <= 0 && yr.max >= 10 && yr.max < 100);
+        assert(w95_plot_metrics(ctx).visible == 2900);
 
         if(frame == 0){
             double x, y;
@@ -236,6 +232,82 @@ static void test_dense_fit_pick(s_w95 *ctx){
             s_w95_point hit;
             assert(w95_plot_pick(ctx, &hit, NULL) && hit.x == 2048 && hit.y == 5);
         }
+    }
+}
+
+/*========================================================================*/
+
+static void test_dense_fit_pick(s_w95 *ctx){
+    double values[4096] = {0};
+    values[2047] = 10;
+    values[2048] = 5;
+    values[3] = 1000;
+    values[2800] = NAN;
+    series_dense_fit_pick(ctx, w95_xy(NULL, values, 4096));
+
+    //<----- packed channels wrap independently, with the peak and picked point straddling a seam.
+    uint8_t records[4131][1 + sizeof(double) + sizeof(float)] = {0};
+    size_t capacity = sizeof(records) / sizeof(records[0]);
+    s_w95_xy ring = {
+        .x = {.data = records[0] + 1, .count = 4096, .capacity = capacity, .offset = capacity - 1200, .stride = sizeof(records[0])},
+        .y = {.data = records[0] + 1 + sizeof(double), .count = 4096, .capacity = capacity, .offset = 2 * capacity - 2048, .stride = sizeof(records[0]), .type = W95_F32}
+    };
+
+    for(size_t i = 0; i < ring.y.count; ++i){
+        double x = (double)i;
+        float y = (float)values[i];
+        memcpy(records[(ring.x.offset + i) % capacity] + 1, &x, sizeof(x));
+        memcpy(records[(ring.y.offset + i) % capacity] + 1 + sizeof(x), &y, sizeof(y));
+    }
+
+    series_dense_fit_pick(ctx, ring);
+}
+
+/*========================================================================*/
+
+static void test_skipped_samples(s_w95 *ctx){
+    double samples[] = {1, NAN, NAN, NAN, NAN, NAN, 9};
+    s_w95_range zoom = {2, 4};
+    s_w95_plot_metrics metrics;
+    double top;
+    assert(!series_frame(ctx, w95_xy(NULL, samples, 7), 0, zoom, &top, &metrics));
+    assert(series_frame(ctx, w95_xy(NULL, samples, 7), W95_DATA_SKIP_NAN, zoom, &top, &metrics));
+
+    double pairs[] = {NAN, 1, NAN, 9};
+    assert(!series_frame(ctx, w95_xy(NULL, pairs, 4), W95_DATA_SKIP_NAN | W95_DATA_SEGMENTS, (s_w95_range){0, 3}, &top, &metrics));
+}
+
+/*========================================================================*/
+
+static void test_dense_markers(s_w95 *ctx){
+    double samples[2048] = {0};
+    s_w95_series s = {.label = "Samples", .color = W95_RGBA(123, 45, 67, 255), .marker = W95_MARKER_SQUARE, .marker_size = 5};
+
+    for(int overhang = 0; overhang < 2; ++overhang){
+        unsigned flags = W95_DATA_LOD | (overhang ? W95_DATA_MARKER_OVERHANG : 0u);
+        series_axes(ctx, "Dense markers", (s_w95_range){0, 2047}, (s_w95_range){-1, 1}, W95_SCALE_LINEAR);
+        assert(w95_plot_series(ctx, W95_LINE, s, w95_xy(NULL, samples, 2048), (s_w95_plot_options){.flags = flags}));
+        w95_plot_end(ctx);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+        s_w95_draw_data draw = w95_draw_data(ctx);
+        int left = w95_plot_area(ctx).x;
+        bool extends = false;
+
+        for(size_t i = 0; i < draw.command_count; ++i){
+            const s_w95_command *cmd = &draw.commands[i];
+
+            if(cmd->clip.x >= left){
+                continue;
+            }
+
+            for(size_t j = 0; j < cmd->count; ++j){
+                const s_w95_vertex *v = &draw.vertices[draw.indices[cmd->first + j]];
+                extends |= v->r == 123 && v->g == 45 && v->b == 67 && v->x < left - 3;
+            }
+        }
+
+        assert(extends == (overhang != 0));
     }
 }
 
@@ -299,6 +371,8 @@ void test_series(void){
     test_stacked_visibility(ctx);
     test_item_options(ctx);
     test_dense_fit_pick(ctx);
+    test_skipped_samples(ctx);
+    test_dense_markers(ctx);
     test_digital_lanes(ctx);
     test_distributions(ctx);
     double samples[12000] = {0};
