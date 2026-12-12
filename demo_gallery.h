@@ -537,7 +537,7 @@ static void gallery_polar_grid(s_w95 *ctx, bool radar){
 
 /*========================================================================*/
 
-static void gallery_special(s_w95 *ctx, s_demo_gallery *g, int example, s_w95_texture texture, float u0){
+static void gallery_special(s_w95 *ctx, s_demo_gallery *g, int example, s_w95_image icon){
     if(example == 0 && gallery_begin(ctx, "Logic analyzer", "Time (ms)", NULL, W95_PLOT_CROSSHAIR)){
         w95_plot_axis(ctx, true, 0, (s_w95_axis){.flags = W95_AXIS_NO_TICKS | W95_AXIS_NO_GRID | W95_AXIS_NO_LABELS});
         s_w95_xy data = w95_xy(g->x, g->bit, GALLERY_SAMPLES);
@@ -549,7 +549,6 @@ static void gallery_special(s_w95 *ctx, s_demo_gallery *g, int example, s_w95_te
         w95_plot_series(ctx, W95_DIGITAL, gallery_series("Data"), data, (s_w95_plot_options){.width = row * 0.65, .baseline = row * 2.6});
         gallery_end(ctx, g);
     }else if(example == 1 && gallery_begin(ctx, "Registration target", "x (mm)", "y (mm)", W95_PLOT_EQUAL)){
-        s_w95_image icon = {texture, 16, 16, u0, 0, 1, 1};
         w95_plot_image(ctx, gallery_series("Test pattern"), (s_w95_point){1, 1}, (s_w95_point){9, 9}, icon);
         w95_plot_text_ex(ctx, gallery_series("Origin label"), (s_w95_point){1, 1}, "Origin", 3, -16, false);
         w95_plot_dummy(ctx, (s_w95_series){.label = "Fixture 02", .color = 0x808080ffu});
@@ -966,7 +965,7 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
 
 /*========================================================================*/
 
-static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_w95_texture texture, float chart_u, double fps, double render_ms){
+static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_w95_image chart, double fps, double render_ms){
     s_w95_rect initial = demo_window_initial(workspace, (s_w95_rect){workspace.x + 20, workspace.y + 14, (int)fmin(860, workspace.w - 28), (int)fmin(535, workspace.h - 20)});
 
     g->emitted = 0;
@@ -1012,7 +1011,7 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
                     gallery_statistical(ctx, g, ex);
                     break;
                 case GALLERY_SPECIAL:
-                    gallery_special(ctx, g, ex, texture, chart_u);
+                    gallery_special(ctx, g, ex, chart);
                     break;
                 case GALLERY_FINANCE:
                     gallery_financial(ctx, g);

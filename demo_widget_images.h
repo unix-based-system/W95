@@ -1,8 +1,16 @@
 #ifndef W95_NO_IMAGES
+#if defined(__EMSCRIPTEN__) || !defined(W95_NO_IMAGE_FILES)
+#define DEMO_IMAGE_PICKER
+#ifndef __EMSCRIPTEN__
+#include "demo_image_picker.h"
+#endif
+#endif
 
 typedef struct{
     s_w95_glfw *backend;
-    const char *path;
+#if !defined(__EMSCRIPTEN__) && !defined(W95_NO_IMAGE_FILES)
+    s_demo_image_picker picker;
+#endif
     s_w95_bitmap source;
     s_w95_image original;
     s_w95_image preview;
@@ -11,82 +19,200 @@ typedef struct{
     int format;
     int sampling;
     bool capture;
-    bool started;
+    bool refresh;
+    char name[256];
     char status[128];
 } s_demo_images;
 
 /*========================================================================*/
 
 //<----- generate the sample on demand so the gallery works offline and without asset files.
-static bool demo_image_source(s_demo_images *state){
-    state->started = true;
-    state->options = w95_image_defaults();
-    state->sampling = state->options.subsampling;
-    state->options.jpeg_quality = 70;
+static s_w95_bitmap demo_image_sample(void){
+    enum{
+        WIDTH = 256,
+        HEIGHT = 160
+    };
 
-#ifndef W95_NO_IMAGE_FILES
-    if(state->path){
-        const char *error = NULL;
+    static uint8_t sample[HEIGHT][WIDTH][3];
 
-        if(!w95_image_load(state->path, &state->source, NULL, &error)){
-            snprintf(state->status, sizeof(state->status), "%s", error);
-            return false;
-        }
-    }else
-#endif
-    {
-        enum{
-            WIDTH = 256,
-            HEIGHT = 160
-        };
+    for(int x = 0; x < WIDTH; ++x){
+        int ridge = 79 + (int)(15 * sin(x * 0.045) + 7 * sin(x * 0.107) + 2 * cos(x * 0.39));
 
-        static uint8_t sample[HEIGHT][WIDTH][3];
+        for(int y = 0; y < HEIGHT; ++y){
+            uint8_t *p = sample[y][x];
+            int level = y < 102 ? y : 203 - y;
+            int dx = x - 170, dy = level - 60;
+            int ripple = (x * 7 + y * 137 + y * y) % 47;
 
-        for(int x = 0; x < WIDTH; ++x){
-            int ridge = 79 + (int)(15 * sin(x * 0.045) + 7 * sin(x * 0.107) + 2 * cos(x * 0.39));
+            if(level > ridge){
+                p[0] = 42;
+                p[1] = 34;
+                p[2] = 88;
+            }else if(dx * dx + dy * dy < 24 * 24){
+                p[0] = 255;
+                p[1] = 236;
+                p[2] = 155;
+            }else{
+                p[0] = (uint8_t)(51 + level * 2);
+                p[1] = (uint8_t)(49 + level);
+                p[2] = (uint8_t)(145 + level / 3);
+            }
 
-            for(int y = 0; y < HEIGHT; ++y){
-                uint8_t *p = sample[y][x];
-                int level = y < 102 ? y : 203 - y;
-                int dx = x - 170, dy = level - 60;
-                int ripple = (x * 7 + y * 137 + y * y) % 47;
-
-                if(level > ridge){
-                    p[0] = 42;
-                    p[1] = 34;
-                    p[2] = 88;
-                }else if(dx * dx + dy * dy < 24 * 24){
+            if(y >= 102){
+                if(abs(dx) < 14 + (y - 100) / 3 && ripple < 14){
                     p[0] = 255;
-                    p[1] = 236;
-                    p[2] = 155;
+                    p[1] = 178;
+                    p[2] = 110;
                 }else{
-                    p[0] = (uint8_t)(51 + level * 2);
-                    p[1] = (uint8_t)(49 + level);
-                    p[2] = (uint8_t)(145 + level / 3);
-                }
-
-                if(y >= 102){
-                    if(abs(dx) < 14 + (y - 100) / 3 && ripple < 14){
-                        p[0] = 255;
-                        p[1] = 178;
-                        p[2] = 110;
-                    }else{
-                        p[0] = (uint8_t)(p[0] / 2 + ripple);
-                        p[1] = (uint8_t)(p[1] / 2 + 34);
-                        p[2] = (uint8_t)(p[2] / 2 + 70);
-                    }
+                    p[0] = (uint8_t)(p[0] / 2 + ripple);
+                    p[1] = (uint8_t)(p[1] / 2 + 34);
+                    p[2] = (uint8_t)(p[2] / 2 + 70);
                 }
             }
         }
-
-        state->source = (s_w95_bitmap){.pixels = &sample[0][0][0], .width = WIDTH, .height = HEIGHT, .channels = 3,
-                                         .depth = 8, .stride = WIDTH * 3, .size = sizeof(sample)};
     }
 
-    state->original = w95_glfw_image(state->backend, &state->source);
-
-    return state->original.texture != 0;
+    return (s_w95_bitmap){.pixels = &sample[0][0][0], .width = WIDTH, .height = HEIGHT, .channels = 3,
+                          .depth = 8, .stride = WIDTH * 3, .size = sizeof(sample)};
 }
+
+/*========================================================================*/
+
+static void demo_image_release(s_demo_images *state){
+    w95_glfw_delete_texture(state->backend, state->original.texture);
+    w95_glfw_delete_texture(state->backend, state->preview.texture);
+    state->original = (s_w95_image){0};
+    state->preview = (s_w95_image){0};
+    w95_image_buffer_free(&state->encoded);
+    w95_bitmap_free(&state->source);
+}
+
+/*========================================================================*/
+
+//<----- keep the current bitmap, texture and encoded preview until the replacement is usable.
+static bool demo_image_replace(s_demo_images *state, s_w95_bitmap source, const char *name){
+    s_w95_image image = w95_glfw_image(state->backend, &source);
+
+    if(!image.texture){
+        w95_bitmap_free(&source);
+        snprintf(state->status, sizeof(state->status), "Could not upload this image to the graphics device.");
+        return false;
+    }
+
+    demo_image_release(state);
+    state->source = source;
+    state->original = image;
+    state->refresh = true;
+    snprintf(state->name, sizeof(state->name), "%s", name);
+
+    return true;
+}
+
+#ifndef W95_NO_IMAGE_FILES
+
+/*========================================================================*/
+
+static bool demo_image_load(s_demo_images *state, const char *path){
+    const char *error = NULL;
+    s_w95_bitmap bitmap = {0};
+
+    if(!w95_image_load(path, &bitmap, &state->options, &error)){
+        snprintf(state->status, sizeof(state->status), "Open failed. %s", error);
+        return false;
+    }
+
+    const char *name = strrchr(path, '/');
+#ifdef _WIN32
+    const char *backslash = strrchr(path, '\\');
+
+    if(backslash && (!name || backslash > name)){
+        name = backslash;
+    }
+#endif
+
+    return demo_image_replace(state, bitmap, name ? name + 1 : path);
+}
+#endif
+
+#ifdef __EMSCRIPTEN__
+
+/*========================================================================*/
+
+EMSCRIPTEN_KEEPALIVE void demo_web_image(s_demo_images *state, const uint8_t *bytes, size_t count, const char *name){
+    const char *error = NULL;
+    s_w95_bitmap bitmap = {0};
+
+    if(!bytes || !name){
+        snprintf(state->status, sizeof(state->status), "%s", count > state->options.max_bytes ? "The selected file exceeds the image size limit." : "Could not read the selected file.");
+    }else if(!w95_image_decode(bytes, count, &bitmap, &state->options, &error)){
+        snprintf(state->status, sizeof(state->status), "Open failed. %s", error);
+    }else{
+        demo_image_replace(state, bitmap, name);
+    }
+}
+
+/*========================================================================*/
+
+//<----- a newer selection or a closed demo invalidates any outstanding browser read.
+EM_JS(void, demo_web_images, (s_demo_images *state, size_t limit), {
+    const input = document.getElementById('image-file');
+    let serial = 0;
+    const select = async () => {
+        const file = input.files[0];
+        input.value = "";
+        Module['canvas'].focus();
+        if(!file){
+            return;
+        }
+
+        const ticket = ++serial;
+        if(file.size > limit){
+            _demo_web_image(state, 0, limit + 1, 0);
+            return;
+        }
+
+        let buffer;
+        try {
+            buffer = await file.arrayBuffer();
+        } catch {
+            buffer = null;
+        }
+        if(input.onchange !== select || ticket !== serial){
+            return;
+        }
+
+        const bytes = buffer ? _malloc(file.size || 1) : 0;
+        const name = stringToNewUTF8(file.name);
+        try {
+            if(bytes){
+                HEAPU8.set(new Uint8Array(buffer), bytes);
+            }
+            _demo_web_image(state, bytes, file.size, name);
+        } finally {
+            _free(name);
+            _free(bytes);
+        }
+    };
+    input.onchange = state ? select : null;
+})
+
+/*========================================================================*/
+
+EM_JS(void, demo_image_choose, (s_demo_images *state), {
+    document.getElementById('image-file').click();
+})
+#elif !defined(W95_NO_IMAGE_FILES)
+
+/*========================================================================*/
+
+static void demo_image_choose(s_demo_images *state){
+    demo_image_picker_open(&state->picker);
+
+    if(!state->picker.open){
+        snprintf(state->status, sizeof(state->status), "%s", state->picker.error);
+    }
+}
+#endif
 
 /*========================================================================*/
 
@@ -183,9 +309,26 @@ static void demo_image_view(s_w95 *ctx, s_w95_image image){
 static void demo_widget_images(s_w95 *ctx, s_demo_images *state){
     static const char *const formats[] = {"PNG", "JPEG"};
     static const char *const sampling[] = {"4:4:4", "4:2:2", "4:2:0"};
-    bool refresh = !state->started && demo_image_source(state);
+    if(!state->source.pixels){
+        demo_image_replace(state, demo_image_sample(), "Sample landscape");
+    }
 
-    if(demo_field_begin(ctx, "Format")){
+#ifdef DEMO_IMAGE_PICKER
+    if(demo_row_begin(ctx, "image source")){
+        if(w95_button(ctx, "Load PNG/JPEG...")){
+            demo_image_choose(state);
+        }
+
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.minimum = 0, .policy = W95_SIZE_EXPANDING}});
+        w95_label(ctx, state->name);
+        w95_end_container(ctx);
+    }
+#endif
+
+    bool refresh = state->refresh;
+    state->refresh = false;
+
+    if(demo_field_begin(ctx, "Output format")){
         refresh |= w95_combo(ctx, "##format", formats, 2, &state->format);
         w95_end_container(ctx);
     }
@@ -241,9 +384,11 @@ static void demo_widget_images(s_w95 *ctx, s_demo_images *state){
 /*========================================================================*/
 
 static void demo_images_destroy(s_demo_images *state){
-    w95_glfw_delete_texture(state->backend, state->original.texture);
-    w95_glfw_delete_texture(state->backend, state->preview.texture);
-    w95_image_buffer_free(&state->encoded);
-    w95_bitmap_free(&state->source);
+#ifdef __EMSCRIPTEN__
+    demo_web_images(NULL, 0);
+#elif !defined(W95_NO_IMAGE_FILES)
+    demo_image_picker_destroy(&state->picker);
+#endif
+    demo_image_release(state);
 }
 #endif

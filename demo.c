@@ -21,6 +21,7 @@ enum{
     ICON_DISPLAY,
     ICON_PAGE,
     ICON_NETWORK,
+    ICON_PICTURE,
     ICON_CHART,
     ICON_COUNT
 };
@@ -38,6 +39,7 @@ enum{
     CMD_GRID,
     CMD_GALLERY,
     CMD_WIDGETS,
+    CMD_IMAGE,
     CMD_CASCADE,
     CMD_TILE_H,
     CMD_TILE_V,
@@ -168,6 +170,7 @@ typedef struct{
     double last_frame;
 } s_demo_loop;
 
+static const int demo_file_icons[] = {ICON_FOLDER, ICON_PAGE, ICON_PICTURE, ICON_COMPUTER};
 static const char *const demo_kinds[] = {"File folder", "Text document", "Bitmap image", "Application"};
 static const char *const demo_patterns[] = {"(None)", "Brick", "Crosshatch", "Dots", "Grid", "Tiles", "Weave", "Wide stripes", "Diagonal", "Fine mesh"};
 static const char *const demo_colors[] = {"Windows Standard", "Storm Grey", "Marine Blue", "Spruce", "Plum", "Custom"};
@@ -180,91 +183,48 @@ enum{
     DEMO_CUSTOM_COLOR = sizeof(demo_swatches) / sizeof(demo_swatches[0])
 };
 
-/*========================================================================*/
-
-//<----- original 16 by 16 indexed-color artwork. each icon occupies one atlas subregion.
-static const char *const demo_art[ICON_COUNT][16] = {
-    {
-        "  kkkkkkkkkkk   ", "  kWWWWWWWWWSk  ", "  kWkkkkkkkWSk  ", "  kWkbbbcCkWSk  ",
-        "  kWkbbcCCkWSk  ", "  kWkbcCCCkWSk  ", "  kWkcCCCWkWSk  ", "  kWkkkkkkkWSk  ",
-        "  kWSSSSSSSWSk  ", "  kSSSSSSSSSSk  ", "   kkkkSSkkkk   ", " kWWWWWWWWWWWk  ",
-        " kWSSSSSSSSSSSk ", " kWSSSkkkkkGSsk ", " kssssssssssssk ", "  kkkkkkkkkkkkk "
-    },{
-        "                ", "                ", "     kkkkkkkkk  ", "    kWWWWWWWSsk ",
-        "   kWWWWWWWSssk ", "  kWWWWWWWSSssk ", " kWWWWWWWSSSSsk ", "kWWWWWWWWWWWssk ",
-        "kWSSSSSSSSSSSsk ", "kWSkkkkkkkSSGsk ", "kWSSSSSSSSSSssk ", "kssssssssssssk  ",
-        " kkkkkkkkkkkk   ", "                ", "                ", "                "
-    },{
-        "                ", "                ", "  kkkkk         ", " kWYYYWkkkkkk   ",
-        " kWYYYYYYYYYsk  ", " kWYYYYYYYYYsk  ", " kWkkkkkkkkkkkk ", " kWkWWWWWWWWWYk ",
-        " kkWYYYYYYYYYsk ", " kWYYYYYYYYYsk  ", " kWYYYYYYYYYsk  ", " kYYYYYYYYYsk   ",
-        " ksYYYYYYYssk   ", " ksssssssssk    ", "  kkkkkkkkk     ", "                "
-    },{
-        " kkkkkkkkkkkk   ", " kWWWWWWWWWWsk  ", " kWsssssssssSk  ", " kWskbbbbbcSsk  ",
-        " kWskbbcCCCSsk  ", " kWskbbCWWCSsk  ", " kWskbcCWCCSsk  ", " kWskcCCCCCSsk  ",
-        " kWsSSSSSSSSsk  ", " kWSSSSSSGSSsk  ", " ksssssssssssk  ", "  kkkkkSskkkk   ",
-        "     kWSSsk     ", "    kWWSSssk    ", "    kssssssk    ", "     kkkkkk     "
-    },{
-        "   kkkkkkkk     ", "   kWWWWWWsk    ", "   kWWWWWWsWk   ", "   kWWWWWWsssk  ",
-        "   kWWWWWWWWWk  ", "   kWbbbbbbWWk  ", "   kWWWWWWWWWk  ", "   kWsssssssWk  ",
-        "   kWWWWWWWWWk  ", "   kWsssssssWk  ", "   kWWWWWWWWWk  ", "   kWsssssWWWk  ",
-        "   kWWWWWWWWWk  ", "   kWWWWWWWWWk  ", "   ksssssssssk  ", "   kkkkkkkkkkk  "
-    },{
-        " kkkkkkkk       ", " kWWWWWSsk      ", " kWkbbbWsk      ", " kWkbcCWsk      ",
-        " kWkCCCWsk      ", " kWSSSSSsk      ", "  kkkkkkk       ", "  kWSSssk       ",
-        "   kkkkkskkkkk  ", "      k kWCCWsk ", "      k kWCCWsk ", "      k kWSSSsk ",
-        "  kkkkWk kkkkk  ", "  bbbWWWbbkWsk  ", "      W   kkkk  ", "                "
-    },{
-        "   kkkkkkkkkk   ", "   kWWWWWWWSWk  ", "   kWWWWWWWsSk  ", "   kWWWWWWWkkk  ",
-        "   kWWWWWWWWWk  ", "   kWWWWWbbWWk  ", "   kWWWWWbbWWk  ", "   kWWbbWbbWWk  ",
-        "   kWWbbWbbWWk  ", "   kWGbbWbbWWk  ", "   kWGbbWbbWWk  ", "   kWkkkkkkWWk  ",
-        "   kWWWWWWWWWk  ", "   kWWWWWWWWWk  ", "   ksssssssssk  ", "   kkkkkkkkkkk  "
-    }
-};
-
-/*========================================================================*/
-
-static s_w95_color demo_pixel(char p){
-    switch(p){
-        case 'k': return 0x101010ffu;
-        case 'W': return 0xffffffffu;
-        case 'S': return 0xc0c0c0ffu;
-        case 's': return 0x808080ffu;
-        case 'Y': return 0xffff80ffu;
-        case 'G': return 0x20dd40ffu;
-        case 'b': return 0x000080ffu;
-        case 'c': return 0x008080ffu;
-        case 'C': return 0x55ddddffu;
-        default: return 0u;
-    }
-}
+#if !defined(W95_NO_IMAGES) && !defined(W95_NO_PNG_DECODE) && (defined(DEMO_EMBED_ICONS) || !defined(W95_NO_IMAGE_FILES))
 
 /*========================================================================*/
 
 static s_w95_texture demo_atlas(s_w95_glfw *backend){
-    uint8_t pixels[16 * ICON_COUNT * 16 * 4];
+    s_w95_bitmap atlas = {0};
+    const char *error = NULL;
+#ifdef DEMO_EMBED_ICONS
+    static const uint8_t png[] = {
+#include "demo_icons.inc"
+    };
+    bool loaded = w95_image_decode(png, sizeof(png), &atlas, NULL, &error);
+#else
+    bool loaded = w95_image_load("assets/demo-icons.png", &atlas, NULL, &error);
+#endif
 
-    for(int y = 0; y < 16; ++y){
-        for(int icon = 0; icon < ICON_COUNT; ++icon){
-            for(int x = 0; x < 16; ++x){
-                s_w95_color c = demo_pixel(demo_art[icon][y][x]);
-                size_t i = (size_t)(y * ICON_COUNT * 16 + icon * 16 + x) * 4u;
-                pixels[i] = (uint8_t)(c >> 24);
-                pixels[i + 1] = (uint8_t)(c >> 16);
-                pixels[i + 2] = (uint8_t)(c >> 8);
-                pixels[i + 3] = (uint8_t)c;
-            }
-        }
+    if(!loaded || atlas.width != 32 * ICON_COUNT || atlas.height != 72){
+        fprintf(stderr, "Cannot open the demo icon sheet. %s\n", error ? error : "Unexpected dimensions.");
+        w95_bitmap_free(&atlas);
+        return 0;
     }
 
-    return w95_glfw_texture(backend, ICON_COUNT * 16, 16, pixels);
+    s_w95_image image = w95_glfw_image(backend, &atlas);
+    w95_bitmap_free(&atlas);
+
+    return image.texture;
 }
 
 /*========================================================================*/
 
+//<----- use the closest atlas row at or above the physical size of the icon.
 static s_w95_image demo_icon(const s_demo *app, int index, int size){
-    return (s_w95_image){app->icons, size, size, (float)index / ICON_COUNT, 0.0f, (float)(index + 1) / ICON_COUNT, 1.0f};
+    int pixels = size * app->scale;
+    int side = pixels <= 16 ? 16 : pixels <= 24 ? 24 : 32;
+    int y = side == 16 ? 56 : side == 24 ? 32 : 0;
+    float width = 32.0f * ICON_COUNT;
+
+    return (s_w95_image){app->icons, size, size, index * side / width, y / 72.0f, (index + 1) * side / width, (y + side) / 72.0f};
 }
+#else
+#include "demo_icons_fallback.h"
+#endif
 
 /*========================================================================*/
 
@@ -398,6 +358,14 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
             app->widgets.open = true;
             w95_window_raise(ctx, WIDGETS_TITLE);
             break;
+#ifdef DEMO_IMAGE_PICKER
+        case CMD_IMAGE:
+            app->widgets.open = true;
+            app->widgets.page = WIDGET_IMAGES;
+            w95_window_raise(ctx, WIDGETS_TITLE);
+            demo_image_choose(&app->widgets.images);
+            break;
+#endif
         case CMD_CASCADE:
             w95_window_arrange(ctx, W95_CASCADE);
             break;
@@ -425,7 +393,7 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
             app->staged.color = app->applied.color;
             break;
         case CMD_ABOUT:
-            snprintf(app->message, sizeof(app->message), "Desktop Explorer\n\nA Windows 95-style desktop built with w95.\nAll files in this workspace are simulated.");
+            snprintf(app->message, sizeof(app->message), "Desktop Explorer\n\nA Windows 95-style desktop built with w95.\nThe drive and its documents are simulated.\nThe image gallery works with local files.");
             app->about = true;
             break;
         case CMD_EXIT:
@@ -440,7 +408,11 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
 
 static void demo_chrome(s_w95 *ctx, s_demo *app){
     static const s_w95_menu file_menu[] = {
-        {"&Open drive", "Alt+F, O", CMD_DRIVE, 0, NULL, 0}, {"Print...", NULL, 0, W95_MENU_DISABLED, NULL, 0},
+        {"&Open drive", "Alt+F, O", CMD_DRIVE, 0, NULL, 0},
+#ifdef DEMO_IMAGE_PICKER
+        {"Open &image...", "Alt+F, I", CMD_IMAGE, 0, NULL, 0},
+#endif
+        {"Print...", NULL, 0, W95_MENU_DISABLED, NULL, 0},
         {NULL, NULL, 0, W95_MENU_SEPARATOR, NULL, 0}, {"E&xit", "Alt+F, X", CMD_EXIT, 0, NULL, 0}
     };
     s_w95_menu colors[] = {
@@ -461,7 +433,7 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
     };
     static const s_w95_menu help[] = {{"&About Desktop Explorer...", "Alt+H, A", CMD_ABOUT, 0, NULL, 0}};
     s_w95_menu bar[] = {
-        {"&File", NULL, 0, 0, file_menu, 4}, {"&View", NULL, 0, 0, view, 3},
+        {"&File", NULL, 0, 0, file_menu, (int)(sizeof(file_menu) / sizeof(file_menu[0]))}, {"&View", NULL, 0, 0, view, 3},
         {"&Window", NULL, 0, 0, windows, (int)(sizeof(windows) / sizeof(windows[0]))}, {"&Help", NULL, 0, 0, help, 1}
     };
     w95_layout_select(ctx, app->desktop, app->desktop_menu);
@@ -473,6 +445,9 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
         {.action = {.label = "Local Disk", .command = CMD_DRIVE}, .image = demo_icon(app, ICON_DRIVE, 16), .tooltip = "Browse drive C:"},
         {.action = {.label = "Properties", .command = CMD_DISPLAY, .children = view, .count = 3}, .image = demo_icon(app, ICON_DISPLAY, 16), .tooltip = "Change display properties"},
         {.action = {.flags = W95_MENU_SEPARATOR}},
+#ifdef DEMO_IMAGE_PICKER
+        {.action = {.label = "Open image...", .command = CMD_IMAGE}, .image = demo_icon(app, ICON_PICTURE, 16), .tooltip = "Load a local PNG or JPEG in the image gallery"},
+#endif
         {.action = {.label = "Plot Gallery", .command = CMD_GALLERY}, .image = demo_icon(app, ICON_CHART, 16), .tooltip = "Open the plot gallery"},
         {.action = {.label = "Widget Gallery", .command = CMD_WIDGETS}, .image = demo_icon(app, ICON_PAGE, 16), .tooltip = "Try widgets and change their properties"},
         {.action = {.flags = W95_MENU_SEPARATOR}},
@@ -570,7 +545,7 @@ static void demo_cell(s_w95 *ctx, int row, int col, void *user){
 
     switch(col){
         case 0:
-            w95_image_label(ctx, demo_icon(app, f->kind ? ICON_PAGE : ICON_FOLDER, 16), f->name, W95_LEFT, 0u);
+            w95_image_label(ctx, demo_icon(app, demo_file_icons[f->kind], 16), f->name, W95_LEFT, 0u);
             break;
         case 1:
             w95_label(ctx, demo_kinds[f->kind]);
@@ -593,7 +568,7 @@ static s_w95_icon demo_file_icon(int index, void *user){
     const s_demo *app = user;
     const s_demo_file *file = &app->files[app->file_rows[index]];
 
-    return (s_w95_icon){file->name, demo_icon(app, file->kind ? ICON_PAGE : ICON_FOLDER, 32)};
+    return (s_w95_icon){file->name, demo_icon(app, demo_file_icons[file->kind], 32)};
 }
 
 /*========================================================================*/
@@ -998,13 +973,21 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
     s->window_shadows = app->applied.window_shadows;
     w95_workspace(ctx, workspace);
     demo_wallpaper(ctx, workspace, &app->applied, app->patterns);
+#if defined(DEMO_IMAGE_PICKER) && !defined(__EMSCRIPTEN__)
+    s_demo_images *images = &app->widgets.images;
+    const char *path = demo_image_picker_dialog(ctx, &images->picker, demo_icon(app, ICON_FOLDER, 24), demo_icon(app, ICON_PICTURE, 24));
+
+    if(path){
+        demo_image_load(images, path);
+    }
+#endif
     demo_widget_file_dialog(ctx, &app->widgets.files, demo_icon(app, ICON_FOLDER, 24), demo_icon(app, ICON_PAGE, 24));
     w95_message_box(ctx, "Desktop Explorer", app->message, &app->about);
     demo_chrome(ctx, app);
     demo_computer(ctx, app, workspace);
     demo_drive(ctx, app, workspace, h);
     demo_properties(ctx, app, workspace);
-    demo_gallery(ctx, &app->gallery, workspace, app->icons, (float)ICON_CHART / ICON_COUNT, app->fps, app->render_ms);
+    demo_gallery(ctx, &app->gallery, workspace, demo_icon(app, ICON_CHART, 32), app->fps, app->render_ms);
     app->widgets.hierarchy.folder_image = demo_icon(app, ICON_FOLDER, 16);
     app->widgets.hierarchy.file_image = demo_icon(app, ICON_PAGE, 16);
     demo_widgets(ctx, &app->widgets, workspace, demo_icon(app, ICON_COMPUTER, 16));
@@ -1128,9 +1111,7 @@ static bool demo_step(s_demo_loop *loop){
 #ifndef W95_NO_IMAGES
         if(app->widgets.page == WIDGET_IMAGES && loop->frames % 2 == 0){
             app->widgets.images.format = pass;
-            app->widgets.images.started = false;
-            w95_glfw_delete_texture(backend, app->widgets.images.original.texture);
-            w95_bitmap_free(&app->widgets.images.source);
+            app->widgets.images.refresh = true;
         }
 #endif
         app->widgets.hierarchy.variable = pass != 0;
@@ -1374,7 +1355,9 @@ static int demo_run(int argc, char **argv){
     bool layouts_open = false;
 #ifndef W95_NO_IMAGES
     bool images_open = false;
+#ifndef W95_NO_IMAGE_FILES
     const char *image_path = NULL;
+#endif
 #endif
 
     for(int i = 1; i < argc; ++i){
@@ -1499,8 +1482,27 @@ static int demo_run(int argc, char **argv){
     app->widgets.open = widgets_open;
 
 #ifndef W95_NO_IMAGES
-    app->widgets.images.backend = backend;
-    app->widgets.images.path = image_path;
+    s_demo_images *images = &app->widgets.images;
+    images->backend = backend;
+    images->options = w95_image_defaults();
+    images->options.jpeg_quality = 70;
+    images->options.keep_16 = true;
+    images->sampling = images->options.subsampling;
+    int max_texture = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
+    images->options.max_width = demo_widget_clamp(max_texture, 1, images->options.max_width);
+    images->options.max_height = demo_widget_clamp(max_texture, 1, images->options.max_height);
+
+#ifdef __EMSCRIPTEN__
+    demo_web_images(images, images->options.max_bytes);
+#endif
+#ifndef W95_NO_IMAGE_FILES
+    if(image_path && !demo_image_load(images, image_path)){
+        fprintf(stderr, "%s\n", images->status);
+        demo_cleanup(&loop);
+        return EXIT_FAILURE;
+    }
+#endif
 
     if(images_open){
         app->widgets.page = WIDGET_IMAGES;

@@ -1,8 +1,10 @@
 """Exercise the published demo with Chrome, ChromeDriver, and Selenium."""
 
+import base64
 import os
 import shutil
 import sys
+import tempfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -56,12 +58,53 @@ def check_demo(browser, url):
     wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed(),
                "Restart did not reopen the desktop")
 
-
     # Both the original and the PNG decoded in WebAssembly contain a yellow sun.
     browser.get(url + "?images")
     wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+    wait.until(lambda driver: preview_color(driver, [255, 236, 155]), "Missing demo image")
+
+    # Chrome produces independent fixtures outside the directory served by HTTP.
+    picker = browser.find_element(By.ID, "image-file")
+    # Intercept the system chooser, then let WebDriver make the selection.
+    browser.execute_script("""
+        const input = arguments[0];
+        input.addEventListener("click", event => {
+            event.preventDefault();
+            input.dataset.opened = String(navigator.userActivation.isActive);
+        }, {once: true});
+    """, picker)
+    actions = ActionChains(browser)
+    actions.w3c_actions.pointer_action.move_to_location(372, 39)
+    actions.click().perform()
+    wait.until(lambda _: picker.get_attribute("data-opened") == "true",
+               "The Open image toolbar action did not request a file during user activation")
+
+    with tempfile.TemporaryDirectory() as work:
+        for fmt, color in [("png", [220, 30, 180]), ("jpeg", [45, 205, 75])]:
+            encoded = browser.execute_script("""
+                const canvas = document.createElement("canvas");
+                canvas.width = canvas.height = 16;
+                const ctx = canvas.getContext("2d");
+                ctx.fillStyle = "rgb(" + arguments[1].join(",") + ")";
+                ctx.fillRect(0, 0, 16, 16);
+                return canvas.toDataURL("image/" + arguments[0]);
+            """, fmt, color)
+            assert encoded.startswith(f"data:image/{fmt};base64,")
+            path = Path(work) / f"local image.{fmt}"
+            path.write_bytes(base64.b64decode(encoded.split(",", 1)[1]))
+            picker.send_keys(str(path))
+            wait.until(lambda driver: preview_color(driver, color), f"Missing {fmt} preview")
+
+            if fmt == "png":
+                invalid = Path(work) / "truncated.jpg"
+                invalid.write_bytes(b"\xff\xd8")
+                picker.send_keys(str(invalid))
+                assert preview_color(browser, color), "Invalid JPEG discarded the previous image"
+
+
+def preview_color(browser, color):
     left, right, error = browser.execute_async_script("""
-        const done = arguments[0];
+        const [r, g, b] = arguments[0], done = arguments[1];
         requestAnimationFrame(() => requestAnimationFrame(() => {
             const gl = document.querySelector("canvas").getContext("webgl2");
             const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
@@ -69,14 +112,16 @@ def check_demo(browser, url):
             gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
             const counts = [0, 0];
             for (let i = 0; i < data.length; i += 4) {
-                if (data[i] === 255 && data[i + 1] === 236 && data[i + 2] === 155) {
+                if (Math.abs(data[i] - r) <= 4 && Math.abs(data[i + 1] - g) <= 4 &&
+                    Math.abs(data[i + 2] - b) <= 4) {
                     counts[Number((i / 4) % w >= w / 2)]++;
                 }
             }
             done([...counts, gl.getError()]);
         }));
-    """)
-    assert min(left, right) > 100 and not error, (left, right, error)
+    """, color)
+    assert not error, f"WebGL error reading image previews: {error}"
+    return min(left, right) > 100
 
 
 def main(directory):
@@ -100,7 +145,7 @@ def main(directory):
                 check_demo(browser, f"http://127.0.0.1:{server.server_port}/{directory.name}/")
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, restart, and PNG preview passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, and local PNG/JPEG previews passed.")
 
 
 if __name__ == "__main__":
