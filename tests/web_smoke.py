@@ -57,6 +57,28 @@ def check_demo(browser, url):
                "Restart did not reopen the desktop")
 
 
+    # Both the original and the PNG decoded in WebAssembly contain a yellow sun.
+    browser.get(url + "?images")
+    wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+    left, right, error = browser.execute_async_script("""
+        const done = arguments[0];
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            const gl = document.querySelector("canvas").getContext("webgl2");
+            const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+            const data = new Uint8Array(w * h * 4);
+            gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+            const counts = [0, 0];
+            for (let i = 0; i < data.length; i += 4) {
+                if (data[i] === 255 && data[i + 1] === 236 && data[i + 2] === 155) {
+                    counts[Number((i / 4) % w >= w / 2)]++;
+                }
+            }
+            done([...counts, gl.getError()]);
+        }));
+    """)
+    assert min(left, right) > 100 and not error, (left, right, error)
+
+
 def main(directory):
     options = webdriver.ChromeOptions()
     for arg in ("--headless", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
@@ -78,7 +100,7 @@ def main(directory):
                 check_demo(browser, f"http://127.0.0.1:{server.server_port}/{directory.name}/")
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, and restart passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, and PNG preview passed.")
 
 
 if __name__ == "__main__":

@@ -1125,6 +1125,14 @@ static bool demo_step(s_demo_loop *loop){
 
         app->scale = pass + 1;
         app->widgets.page = (loop->frames / 2) % WIDGET_FAMILY_COUNT;
+#ifndef W95_NO_IMAGES
+        if(app->widgets.page == WIDGET_IMAGES && loop->frames % 2 == 0){
+            app->widgets.images.format = pass;
+            app->widgets.images.started = false;
+            w95_glfw_delete_texture(backend, app->widgets.images.original.texture);
+            w95_bitmap_free(&app->widgets.images.source);
+        }
+#endif
         app->widgets.hierarchy.variable = pass != 0;
         app->widgets.layouts.tab = pass;
         app->widgets.extended.field = pass ? 2 : 0;
@@ -1164,6 +1172,20 @@ static bool demo_step(s_demo_loop *loop){
 #endif
     double rendered_at = glfwGetTime();
     w95_glfw_render(backend);
+#ifndef W95_NO_IMAGES
+    if(app->widgets.images.capture){
+        demo_image_screenshot(&app->widgets.images);
+#ifndef __EMSCRIPTEN__
+        loop->settle = true;
+#endif
+    }
+
+    if(loop->smoke && app->widgets.page == WIDGET_IMAGES && !app->widgets.images.preview.texture){
+        fprintf(stderr, "Image preview failed. %s\n", app->widgets.images.status);
+        loop->result = EXIT_FAILURE;
+        return false;
+    }
+#endif
     double end = glfwGetTime();
     app->gui_ms = (rendered_at - start) * 1000.0;
     app->render_ms = (end - rendered_at) * 1000.0;
@@ -1207,6 +1229,9 @@ static void demo_cleanup(s_demo_loop *loop){
     s_w95_glfw *backend = loop->backend;
 
     if(app && backend){
+#ifndef W95_NO_IMAGES
+        demo_images_destroy(&app->widgets.images);
+#endif
         w95_glfw_delete_texture(backend, app->patterns);
         w95_glfw_delete_texture(backend, app->icons);
     }
@@ -1347,6 +1372,10 @@ static int demo_run(int argc, char **argv){
     static s_demo_loop loop;
     bool gallery_open = false, widgets_open = false, sheet_open = false, dock_open = false;
     bool layouts_open = false;
+#ifndef W95_NO_IMAGES
+    bool images_open = false;
+    const char *image_path = NULL;
+#endif
 
     for(int i = 1; i < argc; ++i){
         if(!strcmp(argv[i], "--smoke")){
@@ -1361,6 +1390,15 @@ static int demo_run(int argc, char **argv){
             layouts_open = widgets_open = true;
         }else if(!strcmp(argv[i], "--workspace")){
             dock_open = widgets_open = true;
+#ifndef W95_NO_IMAGES
+        }else if(!strcmp(argv[i], "--images")){
+            images_open = widgets_open = true;
+#ifndef W95_NO_IMAGE_FILES
+        }else if(!strcmp(argv[i], "--image") && i + 1 < argc){
+            images_open = widgets_open = true;
+            image_path = argv[++i];
+#endif
+#endif
         }else if(!strcmp(argv[i], "--widgets-smoke")){
             loop.widgets_smoke = widgets_open = loop.smoke = true;
         }else if(!strcmp(argv[i], "--gallery-smoke")){
@@ -1368,7 +1406,7 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
             loop.requested_scale = argv[++i][0] - '0';
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke] [--gallery] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--layouts] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke] [--gallery] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1459,6 +1497,15 @@ static int demo_run(int argc, char **argv){
     app->gallery.open = gallery_open;
     demo_widgets_init(&app->widgets);
     app->widgets.open = widgets_open;
+
+#ifndef W95_NO_IMAGES
+    app->widgets.images.backend = backend;
+    app->widgets.images.path = image_path;
+
+    if(images_open){
+        app->widgets.page = WIDGET_IMAGES;
+    }
+#endif
 
     if(layouts_open){
         app->widgets.page = WIDGET_LAYOUTS;
