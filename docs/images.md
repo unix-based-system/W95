@@ -11,6 +11,14 @@ Copy `w95.h` and compile the implementation once as C99. The codecs work without
 
 To use the combined adapter in the examples below, also define `W95_GLFW_OPENGL` before including the header in both the implementation and callers. The standalone `W95_OPENGL` adapter offers equivalent texture and capture functions.
 
+## Try a local image
+
+Use **Open image…** in the toolbar or File menu, or **Load PNG/JPEG…** in the gallery. The native dialog starts in the working directory. Double-click a folder, use **Up** to go to its parent, or switch to **Details**. It remembers the last folder for this session and shows visible directories and PNG and JPEG files. It skips dot-prefixed entries, names longer than 255 bytes and paths longer than 4,095 bytes.
+
+In the browser, the system file chooser passes the selected bytes to the same W95 decoder entirely on your device. Canceling or choosing a corrupt image preserves the previous preview. The selected filename appears next to the load button. **Output format** controls the preview and export independently of the input format.
+
+The demo embeds the [PNG icon sheet](../assets/demo-icons.png) in both Makefile builds using `od` and `awk`. Its rows hold 32, 24 and 16 pixel icons. W95 decodes and uploads a single texture. A manual build of `demo.c` without `DEMO_EMBED_ICONS` reads the PNG relative to the working directory. Builds without PNG decoding keep the small indexed icons.
+
 ## Load and display an icon or photo
 
 Both `.jpg` and `.jpeg` work. W95 recognizes the signature even when the file has no extension. Load once while the application's OpenGL context is current.

@@ -10,7 +10,9 @@ A single-header, immediate-mode GUI library written in C99. Each frame, the appl
 
 ## Native PNG and JPEG
 
-[Try the image gallery](https://unix-based-system.github.io/W95/?images) or run `build/demo --images`. Select PNG to adjust compression or JPEG to change quality and chroma subsampling. The two panes show the source and the actual decoded output. Run `build/demo --image path/to/photo.jpg` to compare your own image.
+Choose **File → Open image…** or click the picture icon on the toolbar. You can also [open the image gallery](https://unix-based-system.github.io/W95/?images) and choose **Load PNG/JPEG…**. Select a local `.png`, `.jpg` or `.jpeg` file. The browser reads the file on your device without uploading it.
+
+Compare the source with the decoded output, adjust PNG compression or JPEG quality and chroma subsampling, then save the result. Run `build/demo --images` for the sample landscape or `build/demo --image path/to/photo.jpg` to open a file from the command line.
 
 ![JPEG preview, quality and chroma controls, and screenshot export](docs/widgets/image-codecs.png)
 
@@ -96,7 +98,7 @@ Open [localhost:8000](http://localhost:8000/) to try the build. The Pages workfl
 
 ## Explore the demo
 
-- **My Computer** displays original pixel icons from a single texture atlas. Double-click an icon to open it, or right-click for Open and Properties.
+- **My Computer** uses the [PNG icon sheet](assets/demo-icons.png) shared by the toolbar, file dialogs and drive views. W95 decodes it once at startup and selects 16, 24 or 32 pixel icons for the display scale. Double-click an icon to open it, or right-click for Open and Properties.
 - **Local Disk (C:)** contains 4,096 generated records. Select a folder in the tree to filter the table and drag the divider to resize the panes. Click a heading to sort or drag its edge to resize the column. Switch to **Large Icons** to browse the same files in a grid.
 - **Display Properties** has a desktop preview, a scrollable pattern list, and a scheme selector. On the Appearance tab, toggle **Show window shadows** and choose **Apply** to change the setting for all windows. The other tabs demonstrate numeric fields, a slider and progress bar, checkboxes, radio buttons, a toggle, disabled controls, and single-line and multiline editors.
 - **Widget Gallery** opens from the toolbar, the Window menu, or `build/demo --widgets`. Pick a family to edit its live examples. Under Lists, enable Multiple selection to try Ctrl-click and Shift-click. Menus and dialogs includes a Yes/No/Cancel prompt. Trees and splitters lets you switch between side-by-side and stacked panes. Other pages demonstrate scroll panels, icon views, editable combos, split buttons, date pickers, range sliders and level meters. Under **Open and save files**, edit a document and use **Save As** and **Open** to try the file dialogs. Demo documents and settings last for the session.
