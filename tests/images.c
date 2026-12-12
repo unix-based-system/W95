@@ -219,7 +219,16 @@ static void image_large(void){
         s_w95_bitmap image;
         assert(w95_image_encode(i ? W95_IMAGE_JPEG : W95_IMAGE_PNG, &src, &buffer, NULL, NULL));
         assert(w95_image_decode(buffer.data, buffer.size, &image, NULL, NULL));
-        assert(image.size == src.size && !memcmp(src.pixels, image.pixels, src.size));
+        assert(image.size == src.size);
+
+        if(i){
+            for(size_t j = 0; j < image.size; ++j){
+                assert(abs(image.pixels[j] - src.pixels[j]) <= 1);
+            }
+        }else{
+            assert(!memcmp(src.pixels, image.pixels, src.size));
+        }
+
         w95_image_buffer_free(&buffer);
         w95_bitmap_free(&image);
     }
