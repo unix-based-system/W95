@@ -2,11 +2,34 @@
 
 A single-header, immediate-mode GUI library written in C99. Each frame, the application submits windows and widgets to an explicit context. The core handles layout, input, focus, and window ordering, then emits clipped, textured triangles. The bundled GLFW input adapter and OpenGL renderer can be enabled independently. The renderer supports desktop OpenGL 3.3 and WebGL 2 through Emscripten.
 
-> Classic desktop controls, interactive spreadsheets, scientific plotting, and 3D scenes in one C99 header.
+> Classic desktop controls, interactive spreadsheets, native PNG and JPEG, scientific plotting, and 3D scenes in one C99 header.
 
-[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
+
+## Native PNG and JPEG
+
+[Try the image gallery](https://unix-based-system.github.io/W95/?images) or run `build/demo --images`. Select PNG to adjust compression or JPEG to change quality and chroma subsampling. The two panes show the source and the actual decoded output. Run `build/demo --image path/to/photo.jpg` to compare your own image.
+
+![JPEG preview, quality and chroma controls, and screenshot export](docs/widgets/image-codecs.png)
+
+Load from memory or a file, inspect dimensions, encode to memory, save an image, or capture the framebuffer. All codecs live in `w95.h`. They need no external image libraries. The gallery exports `w95-image.png`, `w95-image.jpg` or `w95-screen.png` to the current directory on desktop and offers a browser download on the web.
+
+```c
+s_w95_image icon = {0};
+s_w95_bitmap bitmap = {0};
+const char *error = NULL;
+
+if(w95_image_load("icon.png", &bitmap, NULL, &error)){
+    icon = w95_glfw_image(backend, &bitmap);
+    w95_bitmap_free(&bitmap);
+}
+```
+
+Keep the returned `s_w95_image icon` for later frames, use it with `w95_image_button` or other image widgets, then call `w95_glfw_delete_texture(backend, icon.texture)` after the last draw. Define `W95_NO_IMAGES` to omit the subsystem or disable individual encoders, decoders or file operations. C++ applications can link the C99 implementation directly.
+
+[Formats, configuration, ownership and examples](docs/images.md) · [Image API](API.md#native-images) · [Benchmarks against stb](docs/image-benchmarks.md)
 
 ## Hierarchical layouts
 
@@ -972,7 +995,10 @@ The following names match the gallery's selectors.
 
 | Target | What it exercises |
 | --- | --- |
-| `make test` | Backend-independent GUI and plotting tests. Covers transforms, projection seams, 3D depth ordering, contour boundaries, spectral normalization, fitting, tick generation, clipping, histogram boundaries, strides, ring offsets, peak-preserving downsampling, subplot layout, input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
+| `make test` | Backend-independent image, GUI and plotting tests. Covers transforms, projection seams, 3D depth ordering, contour boundaries, spectral normalization, fitting, tick generation, clipping, histogram boundaries, strides, ring offsets, peak-preserving downsampling, subplot layout, input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
+| `make test-images` | Native PNG and JPEG tests, including malformed inputs, allocation failures, padded rows, transparency and file handling. |
+| `make test-image-config` | Build and run 33 combinations with a C99 compiler, C++11 linker and Python 3. |
+| `make test-image-interop` | Independent decoding and encoding checks using Python and Pillow. Use `IMAGE_FILES="photo.png photo.jpg"` to include local inputs. |
 | `make test-gl` | Surfaceless Mesa/EGL framebuffer readback, texture upload, heatmap cells and thin-line coverage at two scales, and restoration of host OpenGL state. Also requires EGL development headers, available as `libegl-dev` on Debian and Ubuntu. |
 | `make smoke` | Creates a hidden GLFW window on a desktop display, renders three complete demo frames, checks for errors, and exits. |
 | `make widgets-smoke` | Renders all widget families in a hidden GLFW window at two GUI scales, including the combined workspace. |

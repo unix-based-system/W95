@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added native PNG and JPEG file and memory codecs, metadata probes, configurable limits, optional 16-bit PNG samples, texture upload and framebuffer capture. The [image gallery](https://unix-based-system.github.io/W95/?images) compares encoded previews and exports images and screenshots. [Guide](docs/images.md) · [Measurements](docs/image-benchmarks.md)
+- C++ callers can include the public declarations and link the C99 implementation directly. Define `W95_NO_IMAGES` to remove the image subsystem, or select individual codec and file switches.
+
 - Widget captions that fit their bounds can share draw commands with nearby controls. Focus rings generate only visible dots, translucent outlines blend once at each corner, and draw commands are grouped by layer in a stable counting pass.
 - Grids reuse automatic cell positions across frames and handle spans that extend beyond the automatic columns. Controls replacing a panel no longer inherit its size.
 - Dense line plots scan circular float and double buffers in contiguous sections. Zooming across skipped NaNs preserves connecting lines, independent segments stay separate, and downsampled markers respect the overhang option.
