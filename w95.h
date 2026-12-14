@@ -317,6 +317,12 @@ typedef struct{
     bool disabled;
 } s_w95_action;
 
+typedef struct{
+    s_w95_rect bounds;
+    s_w95_action action;
+    int wheel;
+} s_w95_viewport;
+
 /*========================================================================*/
 
 //<----- contexts own their state and reusable draw buffers. pass NULL for the standard allocator.
@@ -363,6 +369,8 @@ void w95_layout_next_hint(s_w95 *ctx, s_w95_layout_hint hint);
 void w95_layout_next_align(s_w95 *ctx, e_w95_layout_align horizontal, e_w95_layout_align vertical);
 void w95_layout_spacer(s_w95 *ctx, s_w95_layout_hint hint);
 s_w95_rect w95_layout_slot(s_w95 *ctx);
+//<----- an expanding custom drawing slot with left-button capture and optional wheel consumption on hover.
+s_w95_viewport w95_viewport(s_w95 *ctx, const char *label, bool take_wheel);
 //<----- arrange a caller-owned tree in the active client, then select each visible leaf before submission.
 bool w95_layout_bind(s_w95 *ctx, s_w95_layout_tree *tree);
 bool w95_layout_select(s_w95 *ctx, const s_w95_layout_tree *tree, uint64_t item);
@@ -1751,6 +1759,21 @@ typedef struct{
 bool w95_project3(s_w95_camera3 camera, s_w95_point3 point, s_w95_point *projected, double *depth);
 //<----- layers in one scene share a legend entry and a depth sort. descriptors are copied. keep referenced arrays through plot end.
 bool w95_plot_spatial(s_w95 *ctx, s_w95_series series, s_w95_camera3 camera, const s_w95_spatial_layer *layers, size_t count);
+
+typedef struct{
+    int width;
+    int height;
+    uint8_t *rgba;
+    double *depth;
+    uint32_t *ids;
+} s_w95_raster3;
+
+//<----- caller-owned top-down RGBA8 and depth arrays, plus optional picking ids.
+//<----- vertices use pixel coordinates and the depth from w95_project3. alpha controls stippled coverage.
+bool w95_raster3_clear(s_w95_raster3 *raster, s_w95_color background);
+void w95_raster3_triangle(s_w95_raster3 *raster, s_w95_point3 a, s_w95_point3 b, s_w95_point3 c, s_w95_color color, uint32_t id);
+void w95_raster3_line(s_w95_raster3 *raster, s_w95_point3 a, s_w95_point3 b, s_w95_color color, uint32_t id);
+uint32_t w95_raster3_pick(const s_w95_raster3 *raster, int x, int y);
 
 bool w95_plot_violin(s_w95 *ctx, s_w95_series series, s_w95_values samples, double position, double half_width, double bandwidth, size_t points, bool horizontal);
 bool w95_plot_hexbin(s_w95 *ctx, s_w95_series series, s_w95_xy data, int columns, int rows, s_w95_range x, s_w95_range y);
@@ -5359,6 +5382,20 @@ static s_w95_action w95_interact_button(s_w95 *ctx, s_w95_id id, s_w95_rect r, b
 
 s_w95_action w95_interact(s_w95 *ctx, s_w95_id id, s_w95_rect r, bool focusable){
     return w95_interact_button(ctx, id, r, focusable, W95_MOUSE_LEFT);
+}
+
+/*========================================================================*/
+
+s_w95_viewport w95_viewport(s_w95 *ctx, const char *label, bool take_wheel){
+    s_w95_viewport view = {.bounds = w95_layout_slot(ctx)};
+    view.action = w95_interact(ctx, w95_id(ctx, label), view.bounds, true);
+
+    if(take_wheel && view.action.hovered){
+        view.wheel = ctx->input.wheel_y;
+        ctx->input.wheel_y = 0;
+    }
+
+    return view;
 }
 
 /*========================================================================*/
@@ -25833,6 +25870,146 @@ bool w95_project3(s_w95_camera3 camera, s_w95_point3 point, s_w95_point *project
     s_w95_spatial_basis basis = w95_spatial_basis(camera);
 
     return w95_spatial_project(&basis, point, projected, depth);
+}
+
+/*========================================================================*/
+
+static bool w95_raster3_valid(const s_w95_raster3 *r){
+    return r && r->width > 0 && r->height > 0 && r->rgba && r->depth && (size_t)r->width <= SIZE_MAX / sizeof(double) / (size_t)r->height;
+}
+
+/*========================================================================*/
+
+static void w95_raster3_store(s_w95_raster3 *r, size_t index, double z, s_w95_color color, uint32_t id){
+    uint8_t *pixel = r->rgba + 4u * index;
+    pixel[0] = (uint8_t)(color >> 24);
+    pixel[1] = (uint8_t)(color >> 16);
+    pixel[2] = (uint8_t)(color >> 8);
+    pixel[3] = (uint8_t)color;
+    r->depth[index] = z;
+
+    if(r->ids){
+        r->ids[index] = id;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_raster3_clear(s_w95_raster3 *r, s_w95_color background){
+    if(!w95_raster3_valid(r)){
+        return false;
+    }
+
+    size_t count = (size_t)r->width * (size_t)r->height;
+
+    for(size_t i = 0; i < count; ++i){
+        w95_raster3_store(r, i, -INFINITY, background, 0u);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+uint32_t w95_raster3_pick(const s_w95_raster3 *r, int x, int y){
+    if(!w95_raster3_valid(r) || !r->ids || x < 0 || y < 0 || x >= r->width || y >= r->height){
+        return 0u;
+    }
+
+    return r->ids[(size_t)y * (size_t)r->width + (size_t)x];
+}
+
+/*========================================================================*/
+
+static void w95_raster3_fragment(s_w95_raster3 *r, int x, int y, double z, s_w95_color color, uint32_t id){
+    size_t index = (size_t)y * (size_t)r->width + (size_t)x;
+
+    if(!isfinite(z) || z < r->depth[index]){
+        return;
+    }
+
+    //<----- screen-door transparency leaves holes in both depth and picking, independent of submission order.
+    static const uint8_t threshold[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    unsigned cell = ((unsigned)y % 4u) * 4u + (unsigned)x % 4u;
+
+    if((color & 255u) <= 16u * threshold[(cell + id) % 16u] + 7u){
+        return;
+    }
+
+    w95_raster3_store(r, index, z, color | 255u, id);
+}
+
+/*========================================================================*/
+
+static bool w95_raster3_finite(s_w95_point3 p){
+    return isfinite(p.x) && isfinite(p.y) && isfinite(p.z);
+}
+
+/*========================================================================*/
+
+void w95_raster3_triangle(s_w95_raster3 *r, s_w95_point3 a, s_w95_point3 b, s_w95_point3 c, s_w95_color color, uint32_t id){
+    if(!w95_raster3_valid(r) || !w95_raster3_finite(a) || !w95_raster3_finite(b) || !w95_raster3_finite(c)){
+        return;
+    }
+
+    double ux = b.x - a.x, uy = b.y - a.y;
+    double vx = c.x - a.x, vy = c.y - a.y;
+    double area = ux * vy - uy * vx;
+
+    if(!isfinite(area) || area == 0.0){
+        return;
+    }
+
+    double left = fmax(0.0, fmin(a.x, fmin(b.x, c.x)));
+    double top = fmax(0.0, fmin(a.y, fmin(b.y, c.y)));
+    double right = fmin(r->width, fmax(a.x, fmax(b.x, c.x)));
+    double bottom = fmin(r->height, fmax(a.y, fmax(b.y, c.y)));
+
+    if(left >= right || top >= bottom){
+        return;
+    }
+
+    for(int y = (int)top; y < bottom; ++y){
+        double dy = y + 0.5 - a.y;
+
+        for(int x = (int)left; x < right; ++x){
+            double dx = x + 0.5 - a.x;
+            double u = (dx * vy - dy * vx) / area;
+            double v = (dy * ux - dx * uy) / area;
+            double w = 1.0 - u - v;
+
+            if(u >= -1e-12 && v >= -1e-12 && w >= -1e-12){
+                w95_raster3_fragment(r, x, y, w * a.z + u * b.z + v * c.z, color, id);
+            }
+        }
+    }
+}
+
+/*========================================================================*/
+
+void w95_raster3_line(s_w95_raster3 *r, s_w95_point3 a, s_w95_point3 b, s_w95_color color, uint32_t id){
+    if(!w95_raster3_valid(r) || !w95_raster3_finite(a) || !w95_raster3_finite(b)){
+        return;
+    }
+
+    //<----- sample along the longer projected axis so work stays bounded by the raster dimensions.
+    bool vertical = fabs(b.y - a.y) > fabs(b.x - a.x);
+    double start = vertical ? a.y : a.x, end = vertical ? b.y : b.x;
+    double first = fmax(0.0, floor(fmin(start, end)));
+    double last = fmin((vertical ? r->height : r->width) - 1, floor(fmax(start, end)));
+
+    if(first > last || !isfinite(end - start)){
+        return;
+    }
+
+    for(int i = (int)first; i <= last; ++i){
+        double t = start == end ? (b.z > a.z ? 1.0 : 0.0) : fmax(0.0, fmin(1.0, (i + 0.5 - start) / (end - start)));
+        double cross = vertical ? (1.0 - t) * a.x + t * b.x : (1.0 - t) * a.y + t * b.y;
+
+        if(cross >= 0.0 && cross < (vertical ? r->width : r->height)){
+            w95_raster3_fragment(r, vertical ? (int)cross : i, vertical ? i : (int)cross, (1.0 - t) * a.z + t * b.z, color, id);
+        }
+    }
 }
 
 /*========================================================================*/

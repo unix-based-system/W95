@@ -308,6 +308,31 @@ Optional `colors[count]` overrides the layer's `color`. Otherwise a nonempty `co
 
 Rendering uses the existing 2D triangle backend. In scenes with 3D bars, the renderer uses the planes of the visible column faces to order overlapping geometry from back to front. For heavily intersecting scenes, each scene has a subdivision work and memory limit. Remaining pieces use approximate depth order when the limit is reached. In other scenes it sorts primitives by mean camera depth, preserving input order for ties. Intersecting surfaces can require subdivision for exact occlusion. Separate series keep the plot's ordinary series order. The metrics count source points or indexed faces visited during drawing and primitives that emitted visible geometry.
 
+#### Per-pixel depth and picking
+
+For intersecting meshes, `s_w95_raster3` is an alternative drawing target with a depth test at each pixel. This API also works without a GUI context or image codecs. The caller supplies tightly packed row-major arrays of `width * height` elements. Each color element occupies four RGBA bytes, each depth one double, and each optional picking ID one `uint32_t`. Ensure the dimensions fit all buffers. No pointers are retained after a call.
+
+1. Initialize the arrays with `w95_raster3_clear(&raster, background)`. This sets the background RGBA, depth to negative infinity and IDs to zero. A missing required array or invalid dimensions return false.
+2. Use `w95_project3` for the camera transform. Map its XY output to local top-down pixels and keep the returned depth as Z. Submit `w95_raster3_triangle` and `w95_raster3_line` with these screen-space points, a color and an object ID. Faces accept either winding and sample at pixel centers. Single-pixel lines sample along their major axis. Both are clipped to the buffer and interpolate depth linearly. Nonfinite coordinates and zero-area triangles are skipped. The nearest fragment wins, with later submissions winning exact depth ties.
+3. Use `w95_raster3_pick(&raster, x, y)` with local integer pixel coordinates. It returns zero outside the target or when the ID array is omitted. Reserve ID zero for the background and unselectable shapes. Partial alpha uses 16-level screen-door coverage phased by ID. Covered pixels become opaque and gaps preserve underlying color, depth and picking. This makes coverage independent of draw order for distinct depths. It does not simulate optical blending.
+4. Display using `w95_viewport` and `w95_picture` with a texture uploaded from `raster.rgba`. See [custom views](docs/layout.md#custom-views) for input routing and texture lifetime.
+
+For example, the following fills a depth-tested target with crossing faces. The sloping surface is visible on the right, the flat surface on the left.
+
+```c
+uint8_t rgba[64 * 64 * 4];
+double depth[64 * 64];
+uint32_t ids[64 * 64];
+s_w95_raster3 buffer = {64, 64, rgba, depth, ids};
+
+if(w95_raster3_clear(&buffer, W95_RGBA(0, 0, 0, 255))){
+    w95_raster3_triangle(&buffer, (s_w95_point3){0, 0, -1}, (s_w95_point3){64, 0, 1}, (s_w95_point3){32, 64, 0}, W95_COLOR_RED, 1u);
+    w95_raster3_triangle(&buffer, (s_w95_point3){0, 0, 0}, (s_w95_point3){64, 0, 0}, (s_w95_point3){32, 64, 0}, W95_COLOR_BLUE, 2u);
+    uint32_t picked = w95_raster3_pick(&buffer, 40, 12);
+    assert(picked == 1u);
+}
+```
+
 ### Distributions and binned observations
 
 All four functions submit a standard legend series. Data views and explicit edges must remain valid through `w95_plot_end`. The library computes the distribution once for each visible series per submission and shares its result between fitting and drawing.
