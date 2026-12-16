@@ -64,6 +64,8 @@ Use `w95_fill`, `w95_outline` and `w95_triangle` for solid geometry. A filled re
 
 `w95_picture(ctx, rect, texture, u0, v0, u1, v1, tint)` draws a textured quad. UVs run from 0 through 1 across an entire texture, with `(0, 0)` at the upper left. Opaque white preserves the image colors. All primitives use the current clip and draw layer.
 
+Use `w95_stock_icon(ctx, icon, size, scale)` to borrow one of the eight built-in desktop icons. Pass the logical size and integer display scale. The OpenGL and GLFW/OpenGL renderers register the atlas during creation. For a custom renderer, allocate `W95_ICON_ATLAS_WIDTH * W95_ICON_ATLAS_HEIGHT * 4` bytes, fill them with `w95_icon_atlas(rgba)`, upload the RGBA pixels and call `w95_bind_icon_atlas(ctx, texture)`. The renderer owns the texture.
+
 ## Native images
 
 The memory and file APIs operate without a GUI context. They detect PNG and JPEG from their signatures. Pass `NULL` for defaults or customize a copy of `w95_image_defaults()`. The optional last argument receives a static error message on failure and `NULL` on success.
@@ -148,7 +150,7 @@ Controls consume a slot in the active layout when submitted. Give ID-only contro
 
 Submit `w95_file_dialog` as a modal window each frame while its open flag is set. Pass `W95_FILE_OPEN` or `W95_FILE_SAVE`, a writable directory ID and a null-terminated filename buffer with its capacity. These are working values while the dialog is open. Act on them when the function returns `W95_DIALOG_YES`. Cancel, Escape and the title-bar close button return `W95_DIALOG_CANCEL`. The dialog clears the open flag on either result.
 
-The provider callback takes a directory ID and fills an `s_w95_file_listing` with the location label, parent ID, count and array of unique nonempty entry names. The optional parallel `directories` array maps each folder to a nonnegative ID and each file to a negative value. Leave that array null for a directory containing only files. Set `parent` to `-1` at the root. Optional folder and file images appear in icon view. Supply `breadcrumbs` and `breadcrumb_count` for a navigable location bar. Keep the listing data valid until the next provider call and return false for an unreadable directory.
+The provider callback takes a directory ID and fills an `s_w95_file_listing` with the location label, parent ID, count and array of unique nonempty entry names. The optional parallel `directories` array maps each folder to a nonnegative ID and each file to a negative value. Leave that array null for a directory containing only files. Set `parent` to `-1` at the root. Icon view and Details use the stock folder and document icons. Set `folder_image` or `file_image` to override either image. Supply `breadcrumbs` and `breadcrumb_count` for a navigable location bar. Keep the listing data valid until the next provider call and return false for an unreadable directory.
 
 Users can browse icons or details, enter folders, go up, or type a filename. Open accepts an existing file. Save accepts a new name and asks for confirmation before returning an existing file. Name matching is case-sensitive and names are single components. The host performs the actual read or write. The Widget Gallery's **Open and save files** page demonstrates the full flow with in-memory documents.
 

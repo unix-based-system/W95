@@ -6,8 +6,7 @@ C99 = -std=c99 $(WARN)
 BUILD ?= build
 GLFW_CFLAGS = $(shell pkg-config --cflags glfw3 gl)
 GLFW_LIBS = $(shell pkg-config --libs glfw3 gl)
-DEMO_SOURCES = demo.c $(wildcard demo_*.h) w95.h $(BUILD)/demo_icons.inc
-DEMO_FLAGS = -DDEMO_EMBED_ICONS -I$(BUILD)
+DEMO_SOURCES = demo.c $(wildcard demo_*.h) w95.h
 WEB_DIR = $(BUILD)/web
 WEB_FILES = $(addprefix $(WEB_DIR)/,index.html index.js index.wasm LICENSE.txt font-license.md)
 WEB_FLAGS = -sUSE_GLFW=3 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB -sENVIRONMENT=web
@@ -18,11 +17,8 @@ all: $(BUILD)/demo
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/demo_icons.inc: assets/demo-icons.png | $(BUILD)
-	od -An -v -tu1 $< | awk '{for(i=1; i<=NF; ++i) printf "%s,", $$i; print ""}' > $@
-
 $(BUILD)/demo: $(DEMO_SOURCES) | $(BUILD)
-	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(DEMO_FLAGS) $(GLFW_CFLAGS) demo.c $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(GLFW_CFLAGS) demo.c $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
 
 run: $(BUILD)/demo
 	$(BUILD)/demo
@@ -42,7 +38,7 @@ $(WEB_DIR)/font-license.md: docs/font-license.md | $(WEB_DIR)
 	cp $< $@
 
 $(WEB_DIR)/%.js $(WEB_DIR)/%.wasm: $(DEMO_SOURCES) Makefile | $(WEB_DIR)
-	$(EMCC) $(CPPFLAGS) $(C99) $(CFLAGS) $(DEMO_FLAGS) demo.c $(LDFLAGS) $(WEB_FLAGS) -lm $(LDLIBS) -o $(WEB_DIR)/$*.js
+	$(EMCC) $(CPPFLAGS) $(C99) $(CFLAGS) demo.c $(LDFLAGS) $(WEB_FLAGS) -lm $(LDLIBS) -o $(WEB_DIR)/$*.js
 
 TEST_SOURCES = tests/layout.c tests/core.c tests/windows.c tests/widgets.c tests/navigation.c tests/value_controls.c tests/dialog_controls.c tests/views.c tests/editors.c tests/meters.c tests/file_dialog.c tests/properties.c tests/commands.c tests/logs.c tests/series.c tests/plot_engine.c tests/plot_charts.c tests/plot_fields.c tests/plot_spatial.c tests/plot_analysis.c tests/plot_layout.c tests/sheet_model.c tests/sheet_edit.c tests/sheet_view.c tests/extended_controls.c tests/hierarchy.c tests/code_editor.c tests/arrangement.c
 
@@ -85,5 +81,5 @@ widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
 
 clean:
-	$(RM) $(BUILD)/demo $(BUILD)/demo_icons.inc $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool
+	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool
 	$(RM) $(WEB_FILES)

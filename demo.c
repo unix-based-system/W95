@@ -15,18 +15,6 @@
 #endif
 
 enum{
-    ICON_COMPUTER,
-    ICON_DRIVE,
-    ICON_FOLDER,
-    ICON_DISPLAY,
-    ICON_PAGE,
-    ICON_NETWORK,
-    ICON_PICTURE,
-    ICON_CHART,
-    ICON_COUNT
-};
-
-enum{
     CMD_COMPUTER = 1,
     CMD_DRIVE,
     CMD_DISPLAY,
@@ -116,7 +104,7 @@ typedef struct{
     uint64_t desktop_workspace;
     uint64_t desktop_tasks;
     uint64_t desktop_status;
-    s_w95_texture icons;
+    s_w95 *ctx;
     s_w95_texture patterns;
     s_demo_file files[FILE_COUNT];
     int file_rows[FILE_COUNT];
@@ -170,7 +158,7 @@ typedef struct{
     double last_frame;
 } s_demo_loop;
 
-static const int demo_file_icons[] = {ICON_FOLDER, ICON_PAGE, ICON_PICTURE, ICON_COMPUTER};
+static const int demo_file_icons[] = {W95_ICON_FOLDER, W95_ICON_PAGE, W95_ICON_PICTURE, W95_ICON_COMPUTER};
 static const char *const demo_kinds[] = {"File folder", "Text document", "Bitmap image", "Application"};
 static const char *const demo_patterns[] = {"(None)", "Brick", "Crosshatch", "Dots", "Grid", "Tiles", "Weave", "Wide stripes", "Diagonal", "Fine mesh"};
 static const char *const demo_colors[] = {"Windows Standard", "Storm Grey", "Marine Blue", "Spruce", "Plum", "Custom"};
@@ -183,48 +171,11 @@ enum{
     DEMO_CUSTOM_COLOR = sizeof(demo_swatches) / sizeof(demo_swatches[0])
 };
 
-#if !defined(W95_NO_IMAGES) && !defined(W95_NO_PNG_DECODE) && (defined(DEMO_EMBED_ICONS) || !defined(W95_NO_IMAGE_FILES))
-
 /*========================================================================*/
 
-static s_w95_texture demo_atlas(s_w95_glfw *backend){
-    s_w95_bitmap atlas = {0};
-    const char *error = NULL;
-#ifdef DEMO_EMBED_ICONS
-    static const uint8_t png[] = {
-#include "demo_icons.inc"
-    };
-    bool loaded = w95_image_decode(png, sizeof(png), &atlas, NULL, &error);
-#else
-    bool loaded = w95_image_load("assets/demo-icons.png", &atlas, NULL, &error);
-#endif
-
-    if(!loaded || atlas.width != 32 * ICON_COUNT || atlas.height != 72){
-        fprintf(stderr, "Cannot open the demo icon sheet. %s\n", error ? error : "Unexpected dimensions.");
-        w95_bitmap_free(&atlas);
-        return 0;
-    }
-
-    s_w95_image image = w95_glfw_image(backend, &atlas);
-    w95_bitmap_free(&atlas);
-
-    return image.texture;
+static s_w95_image demo_icon(const s_demo *app, e_w95_stock_icon icon, int size){
+    return w95_stock_icon(app->ctx, icon, size, app->scale);
 }
-
-/*========================================================================*/
-
-//<----- use the closest atlas row at or above the physical size of the icon.
-static s_w95_image demo_icon(const s_demo *app, int index, int size){
-    int pixels = size * app->scale;
-    int side = pixels <= 16 ? 16 : pixels <= 24 ? 24 : 32;
-    int y = side == 16 ? 56 : side == 24 ? 32 : 0;
-    float width = 32.0f * ICON_COUNT;
-
-    return (s_w95_image){app->icons, size, size, index * side / width, y / 72.0f, (index + 1) * side / width, (y + side) / 72.0f};
-}
-#else
-#include "demo_icons_fallback.h"
-#endif
 
 /*========================================================================*/
 
@@ -441,15 +392,15 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
     demo_command(app, ctx, action);
 
     const s_w95_tool tools[] = {
-        {.action = {.label = "My Computer", .command = CMD_COMPUTER}, .image = demo_icon(app, ICON_COMPUTER, 16), .tooltip = "Open My Computer"},
-        {.action = {.label = "Local Disk", .command = CMD_DRIVE}, .image = demo_icon(app, ICON_DRIVE, 16), .tooltip = "Browse drive C:"},
-        {.action = {.label = "Properties", .command = CMD_DISPLAY, .children = view, .count = 3}, .image = demo_icon(app, ICON_DISPLAY, 16), .tooltip = "Change display properties"},
+        {.action = {.label = "My Computer", .command = CMD_COMPUTER}, .image = demo_icon(app, W95_ICON_COMPUTER, 16), .tooltip = "Open My Computer"},
+        {.action = {.label = "Local Disk", .command = CMD_DRIVE}, .image = demo_icon(app, W95_ICON_DRIVE, 16), .tooltip = "Browse drive C:"},
+        {.action = {.label = "Properties", .command = CMD_DISPLAY, .children = view, .count = 3}, .image = demo_icon(app, W95_ICON_DISPLAY, 16), .tooltip = "Change display properties"},
         {.action = {.flags = W95_MENU_SEPARATOR}},
 #ifdef DEMO_IMAGE_PICKER
-        {.action = {.label = "Open image...", .command = CMD_IMAGE}, .image = demo_icon(app, ICON_PICTURE, 16), .tooltip = "Load a local PNG or JPEG in the image gallery"},
+        {.action = {.label = "Open image...", .command = CMD_IMAGE}, .image = demo_icon(app, W95_ICON_PICTURE, 16), .tooltip = "Load a local PNG or JPEG in the image gallery"},
 #endif
-        {.action = {.label = "Plot Gallery", .command = CMD_GALLERY}, .image = demo_icon(app, ICON_CHART, 16), .tooltip = "Open the plot gallery"},
-        {.action = {.label = "Widget Gallery", .command = CMD_WIDGETS}, .image = demo_icon(app, ICON_PAGE, 16), .tooltip = "Try widgets and change their properties"},
+        {.action = {.label = "Plot Gallery", .command = CMD_GALLERY}, .image = demo_icon(app, W95_ICON_CHART, 16), .tooltip = "Open the plot gallery"},
+        {.action = {.label = "Widget Gallery", .command = CMD_WIDGETS}, .image = demo_icon(app, W95_ICON_PAGE, 16), .tooltip = "Try widgets and change their properties"},
         {.action = {.flags = W95_MENU_SEPARATOR}},
         {.action = {.label = "Diagnostics", .command = CMD_DETAILS, .flags = app->applied.details ? W95_MENU_CHECKED : 0u}}
     };
@@ -468,15 +419,15 @@ static void demo_computer(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
     }
 
     s_w95_style *s = w95_style(ctx);
-    static const int icons[] = {ICON_DRIVE, ICON_FOLDER, ICON_DISPLAY, ICON_NETWORK, ICON_PAGE, ICON_COMPUTER};
+    static const int icons[] = {W95_ICON_DRIVE, W95_ICON_FOLDER, W95_ICON_DISPLAY, W95_ICON_NETWORK, W95_ICON_PAGE, W95_ICON_COMPUTER};
     static const char *const names[] = {"Local Disk (C:)", "Documents", "Control Panel", "Network", "Readme.txt", "System"};
 
     enum{
-        ICON_OPEN = 1,
-        ICON_INFO
+        W95_ICON_OPEN = 1,
+        W95_ICON_INFO
     };
 
-    static const s_w95_menu actions[] = {{.label = "&Open", .command = ICON_OPEN}, {.label = "&Properties", .command = ICON_INFO}};
+    static const s_w95_menu actions[] = {{.label = "&Open", .command = W95_ICON_OPEN}, {.label = "&Properties", .command = W95_ICON_INFO}};
     static const char *const types[] = {"Local disk", "File folder", "Settings folder", "Network folder", "Text document", "System settings"};
     w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y = {.minimum = 64, .preferred = 163, .policy = W95_SIZE_EXPANDING}});
 
@@ -514,10 +465,10 @@ static void demo_computer(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
                 app->icon = i;
             }
 
-            if(command == ICON_INFO){
+            if(command == W95_ICON_INFO){
                 snprintf(app->message, sizeof(app->message), "%s\n\nType: %s", names[i], types[i]);
                 app->about = true;
-            }else if(command == ICON_OPEN || (a.pressed && w95_double_clicked(ctx)) || (a.focused && w95_input(ctx)->key[W95_KEY_ENTER])){
+            }else if(command == W95_ICON_OPEN || (a.pressed && w95_double_clicked(ctx)) || (a.focused && w95_input(ctx)->key[W95_KEY_ENTER])){
                 if(i == 2 || i == 5){
                     demo_command(app, ctx, CMD_DISPLAY);
                 }else if(i == 0 || i == 1){
@@ -787,8 +738,8 @@ static void demo_monitor(s_w95 *ctx, const s_demo *app){
 
         if(w95_push_clip(ctx, icons)){
             int size = (int)(16.0f * app->staged.zoom + 0.5f);
-            demo_blit(ctx, app, ICON_FOLDER, (s_w95_rect){icons.x + 4, icons.y + 1, size, size});
-            demo_blit(ctx, app, ICON_PAGE, (s_w95_rect){icons.x + 8 + size, icons.y + 1, size, size});
+            demo_blit(ctx, app, W95_ICON_FOLDER, (s_w95_rect){icons.x + 4, icons.y + 1, size, size});
+            demo_blit(ctx, app, W95_ICON_PAGE, (s_w95_rect){icons.x + 8 + size, icons.y + 1, size, size});
             w95_pop_clip(ctx);
         }
 
@@ -890,7 +841,7 @@ static void demo_properties(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
 
             int size = (int)(16.0f * settings->zoom + 0.5f);
             w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 40, .policy = W95_SIZE_FIXED}});
-            w95_image_label(ctx, demo_icon(app, ICON_DISPLAY, size), "Desktop monitor", W95_LEFT, 0u);
+            w95_image_label(ctx, demo_icon(app, W95_ICON_DISPLAY, size), "Desktop monitor", W95_LEFT, 0u);
         }else if(app->tab == 2){
             if(w95_group_begin(ctx, "Computer")){
                 w95_label(ctx, "Computer name");
@@ -975,22 +926,22 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
     demo_wallpaper(ctx, workspace, &app->applied, app->patterns);
 #if defined(DEMO_IMAGE_PICKER) && !defined(__EMSCRIPTEN__)
     s_demo_images *images = &app->widgets.images;
-    const char *path = demo_image_picker_dialog(ctx, &images->picker, demo_icon(app, ICON_FOLDER, 24), demo_icon(app, ICON_PICTURE, 24));
+    const char *path = demo_image_picker_dialog(ctx, &images->picker, demo_icon(app, W95_ICON_FOLDER, 24), demo_icon(app, W95_ICON_PICTURE, 24));
 
     if(path){
         demo_image_load(images, path);
     }
 #endif
-    demo_widget_file_dialog(ctx, &app->widgets.files, demo_icon(app, ICON_FOLDER, 24), demo_icon(app, ICON_PAGE, 24));
+    demo_widget_file_dialog(ctx, &app->widgets.files, demo_icon(app, W95_ICON_FOLDER, 24), demo_icon(app, W95_ICON_PAGE, 24));
     w95_message_box(ctx, "Desktop Explorer", app->message, &app->about);
     demo_chrome(ctx, app);
     demo_computer(ctx, app, workspace);
     demo_drive(ctx, app, workspace, h);
     demo_properties(ctx, app, workspace);
-    demo_gallery(ctx, &app->gallery, workspace, demo_icon(app, ICON_CHART, 32), app->fps, app->render_ms);
-    app->widgets.hierarchy.folder_image = demo_icon(app, ICON_FOLDER, 16);
-    app->widgets.hierarchy.file_image = demo_icon(app, ICON_PAGE, 16);
-    demo_widgets(ctx, &app->widgets, workspace, demo_icon(app, ICON_COMPUTER, 16));
+    demo_gallery(ctx, &app->gallery, workspace, demo_icon(app, W95_ICON_CHART, 32), app->fps, app->render_ms);
+    app->widgets.hierarchy.folder_image = demo_icon(app, W95_ICON_FOLDER, 16);
+    app->widgets.hierarchy.file_image = demo_icon(app, W95_ICON_PAGE, 16);
+    demo_widgets(ctx, &app->widgets, workspace, demo_icon(app, W95_ICON_COMPUTER, 16));
     w95_layout_select(ctx, app->desktop, app->desktop_tasks);
     w95_task_strip(ctx, "Open windows");
     w95_layout_select(ctx, app->desktop, app->desktop_status);
@@ -1214,7 +1165,6 @@ static void demo_cleanup(s_demo_loop *loop){
         demo_images_destroy(&app->widgets.images);
 #endif
         w95_glfw_delete_texture(backend, app->patterns);
-        w95_glfw_delete_texture(backend, app->icons);
     }
 
     if(app){
@@ -1452,10 +1402,10 @@ static int demo_run(int argc, char **argv){
     }
 
     app->window = window;
-    app->icons = demo_atlas(backend);
+    app->ctx = ctx;
     app->patterns = demo_pattern_atlas(backend);
 
-    if(!app->icons || !app->patterns){
+    if(!app->patterns){
         fprintf(stderr, "Unable to upload demo textures.\n");
         demo_cleanup(&loop);
         return EXIT_FAILURE;
