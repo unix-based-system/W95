@@ -145,8 +145,8 @@ static void demo_extended_calendar(s_w95 *ctx, s_demo_extended *g){
     }
 
     s_w95_calendar_mark marks[] = {
-        {{g->today.year, g->today.month, 7}, w95_style(ctx)->selection, false},
-        {{g->today.year, g->today.month, 15}, w95_style(ctx)->shadow, true}
+        {{g->today.year, g->today.month, 7}, w95_style(ctx)->accent, false},
+        {{g->today.year, g->today.month, 15}, w95_style(ctx)->disabled, true}
     };
     s_w95_calendar_options options = {.today = g->today, .range = g->range, .week_numbers = g->weeks, .first_weekday = g->sunday ? 6 : 0,
         .marks = marks, .mark_count = 2, .minimum = {g->today.year - 1, 1, 1}, .maximum = {g->today.year + 1, 12, 31}};

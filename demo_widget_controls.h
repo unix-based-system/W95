@@ -8,6 +8,7 @@ typedef struct{
     bool filled;
     bool lit;
     bool edit_alpha;
+    bool custom_ink;
     s_w95_color ink;
     char label[128];
     char value[48];
@@ -55,6 +56,11 @@ static void demo_widget_display(s_w95 *ctx, s_demo_widget_controls *state, s_w95
     static const char *const icon_sizes[] = {"16 pixels", "24 pixels", "32 pixels"};
     const s_w95_style *style = w95_style(ctx);
     s_w95_color bg = state->filled ? style->field : 0u;
+
+    if(!state->custom_ink){
+        state->ink = style->link;
+    }
+
     e_w95_align align = (e_w95_align)state->align;
 
     if(demo_field_begin(ctx, "Widget")){
@@ -104,7 +110,7 @@ static void demo_widget_display(s_w95 *ctx, s_demo_widget_controls *state, s_w95
 
     if(state->display_sample < 2){
         if(demo_field_begin(ctx, "Text color")){
-            w95_color_picker(ctx, "##label-ink", &state->ink, state->edit_alpha);
+            state->custom_ink |= w95_color_picker(ctx, "##label-ink", &state->ink, state->edit_alpha);
             w95_end_container(ctx);
         }
 
