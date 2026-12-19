@@ -2355,6 +2355,7 @@ typedef struct{
     uintptr_t bound_root;
     bool has_cell;
     bool has_selection;
+    bool table_cell;
     bool selected_cell;
     bool measure_parent;
 } s_w95_layout;
@@ -6037,6 +6038,7 @@ struct s_w95_layout_tree{
     s_w95_layout_hint measured;
     s_w95_rect bounds;
     bool client_owned;
+    bool compact;
     bool explicit_spacing;
     bool needs_measure;
     bool needs_arrange;
@@ -6058,7 +6060,9 @@ static void *w95_layout_reserve(const s_w95_layout_tree *tree, void *old, size_t
         return NULL;
     }
 
-    size_t next = *capacity > 0 ? *capacity : 4u;
+    //<----- automatic vertical boxes often host just one widget per visible table cell.
+    size_t initial = tree->compact ? 1u : 4u;
+    size_t next = *capacity > 0 ? *capacity : initial;
 
     while(next < count && next <= SIZE_MAX / stride / 2u){
         next *= 2u;
@@ -7067,6 +7071,7 @@ static bool w95_client_configure(s_w95 *ctx, e_w95_layout_kind kind, int columns
     w95_layout_spacing(tree, gap, gap);
     tree->explicit_spacing = false;
     tree->client_owned = true;
+    tree->compact = scope->table_cell && kind == W95_LAYOUT_VBOX;
     scope->configured = true;
 
     if(kind == W95_LAYOUT_GRID){
@@ -18185,7 +18190,9 @@ static bool w95_table_cell_begin(s_w95 *ctx, const char *key, s_w95_rect inner, 
         return false;
     }
 
-    ctx->layouts[ctx->layout_depth - 1].selected_cell = selected;
+    s_w95_layout *scope = &ctx->layouts[ctx->layout_depth - 1];
+    scope->table_cell = true;
+    scope->selected_cell = selected;
 
     return true;
 }
