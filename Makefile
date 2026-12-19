@@ -112,11 +112,12 @@ smoke: $(BUILD)/demo
 gallery-smoke: $(BUILD)/demo
 	$(BUILD)/demo --gallery-smoke
 	$(BUILD)/demo --smoke --scene --dark --scale 2
+	$(BUILD)/demo --smoke --axes
 
 widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
 
-SCENE_TESTS = themes colors camera ticks axes3 scene3 scene_edges scene_cache geometry_export
+SCENE_TESTS = themes colors camera ticks axes3 fit_edges scene3 scene_edges scene_cache geometry_export
 SCENE_BINS = $(addprefix $(BUILD)/test-,$(SCENE_TESTS))
 
 .PHONY: test-science test-optional bench-plots bench-ui
