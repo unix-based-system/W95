@@ -1502,7 +1502,8 @@ enum{
     W95_AXIS_LOCK_MIN = 256u,
     W95_AXIS_LOCK_MAX = 512u,
     W95_AXIS_RANGE_FIT = 1024u,
-    W95_AXIS_ENGINEERING = 2048u
+    W95_AXIS_ENGINEERING = 2048u,
+    W95_AXIS_DECIMAL = 4096u
 };
 
 enum{
@@ -1640,6 +1641,7 @@ s_w95_plot_bindings *w95_plot_bindings(s_w95 *ctx);
 //<----- copies the item description and payload bytes. referenced data lives through plot end.
 bool w95_plot_register(s_w95 *ctx, s_w95_series series, w95_plot_item_fn callback, const void *payload, size_t bytes);
 size_t w95_plot_ticks(s_w95_axis axis, s_w95_range range, int target, double *values, size_t capacity);
+bool w95_plot_tick_label(const s_w95_axis *axis, s_w95_range range, double value, char *out, size_t capacity);
 void w95_plot_fit_value(s_w95 *ctx, bool vertical, double value);
 void w95_plot_fit_point(s_w95 *ctx, s_w95_point p);
 //<----- query or change an already submitted item's visibility by its key (defaults to the full label).
@@ -24667,6 +24669,85 @@ static void w95_axis_prepare(s_w95_plot_engine *p, int i, bool force){
 
 /*========================================================================*/
 
+//<----- index from zero to avoid accumulated error and cancellation on axes crossing zero.
+static size_t w95_axis_steps(const s_w95_axis *axis, s_w95_range range, s_w95_range scaled, long double step, double *out, size_t capacity){
+    if(!(step > 0) || !isfinite(step) || !w95_range_valid(scaled)){
+        return 0;
+    }
+
+    bool consecutive = step < nextafter(scaled.min, scaled.max) - scaled.min;
+    long double first = consecutive ? 0 : roundl((long double)scaled.min / step);
+    double tick = scaled.min;
+    size_t count = 0;
+
+    for(size_t i = 0; count < capacity && i <= 102; ++i){
+        if(consecutive){
+            //<----- below the local spacing, several multiples round to the same coordinate.
+            if(i){
+                tick = nextafter(tick, scaled.max);
+            }
+        }else{
+            long double coordinate = (first + i) * step;
+
+            if(coordinate < scaled.min || coordinate > scaled.max){
+                //<----- a decimal manual step, e.g. 0.1, can round past the last grid line.
+                long double tolerance = 2 * DBL_EPSILON * fabsl(coordinate);
+
+                if(coordinate < scaled.min - tolerance){
+                    continue;
+                }
+                if(!isfinite(coordinate) || coordinate > scaled.max + tolerance){
+                    break;
+                }
+
+                coordinate = coordinate < scaled.min ? scaled.min : scaled.max;
+            }
+
+            tick = (double)coordinate;
+        }
+
+        double value = tick == scaled.min ? range.min : tick == scaled.max ? range.max : w95_axis_inverse(axis, tick);
+
+        if(value >= range.min && value <= range.max && (!count || value > out[count - 1])){
+            out[count++] = value == 0 ? 0.0 : value;
+        }
+
+        if(tick == scaled.max){
+            break;
+        }
+    }
+
+    return count;
+}
+
+/*========================================================================*/
+
+//<----- add two and five within each decade when the available spacing permits it.
+static size_t w95_axis_decades(s_w95_range range, s_w95_range scaled, double *out, size_t capacity){
+    static const int factors[] = {1, 2, 5};
+    size_t count = 0;
+
+    for(int e = (int)floor(scaled.min); e <= (int)floor(scaled.max) && count < capacity; ++e){
+        long double base = powl(10.0L, e < 0 ? e + 1 : e);
+
+        for(size_t j = 0; j < sizeof(factors) / sizeof(factors[0]) && count < capacity; ++j){
+            long double v = e < 0 ? base * factors[j] / 10 : base * factors[j];
+
+            if(v <= DBL_MAX){
+                double value = (double)v;
+
+                if(value >= range.min && value <= range.max && (!count || value > out[count - 1])){
+                    out[count++] = value;
+                }
+            }
+        }
+    }
+
+    return count;
+}
+
+/*========================================================================*/
+
 //<----- ticks use transformed coordinates while text always describes data coordinates.
 size_t w95_plot_ticks(s_w95_axis axis, s_w95_range range, int target, double *values, size_t capacity){
     if(!values || !capacity || !w95_range_valid(range)){
@@ -24688,17 +24769,31 @@ size_t w95_plot_ticks(s_w95_axis axis, s_w95_range range, int target, double *va
     }
 
     s_w95_range sr = w95_axis_scaled(&axis, range);
-    long double step = ((long double)sr.max - sr.min) / w95_clamp(target, 2, 100);
-    long double power = powl(10.0L, floorl(log10l(step)));
 
-    if(!isfinite(step) || !(power > 0)){
+    if(!w95_range_valid(sr)){
         return 0;
     }
 
-    long double fraction = step / power;
-    step = power * (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10);
+    int intervals = w95_clamp(target, 2, 100);
+    long double span = (long double)sr.max - sr.min;
 
-    if(axis.scale == W95_SCALE_CATEGORY || (axis.scale == W95_SCALE_LOG && sr.max - sr.min >= 1.0)){
+    if(axis.scale == W95_SCALE_LOG && span >= 1 && intervals >= 3 * span){
+        return w95_axis_decades(range, sr, values, capacity);
+    }
+
+    long double step = isfinite(span) ? span / intervals : (long double)sr.max / intervals - (long double)sr.min / intervals;
+    step = fmaxl(step, nextafter(sr.min, sr.max) - sr.min);
+    long double power = powl(10.0L, floorl(log10l(step)));
+
+    if(power > 0){
+        //<----- allow for rounding of decimal input limits, e.g. 0.001 / 5.
+        long double fraction = step / power * (1 - 4 * DBL_EPSILON);
+        step = power * (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5L ? 2.5L : fraction <= 5 ? 5 : 10);
+    }
+
+    step = fminl(step, DBL_MAX);
+
+    if(axis.scale == W95_SCALE_CATEGORY || (axis.scale == W95_SCALE_LOG && span >= 1.0)){
         step = fmaxl(1, ceill(step));
     }
 
@@ -24713,24 +24808,15 @@ size_t w95_plot_ticks(s_w95_axis axis, s_w95_range range, int target, double *va
         }
     }
 
-    long double first = ceill((long double)sr.min / step) * step;
-
-    for(size_t i = 0; i < capacity && i <= 102; ++i){
-        long double v = first + i * step;
-
-        if(v > sr.max){
-            break;
-        }
-
-        double value = w95_axis_inverse(&axis, (double)v);
-
-        if(isfinite(value) && value >= range.min && value <= range.max && (!count || value > values[count - 1])){
-            values[count++] = value;
-        }
-    }
+    count = w95_axis_steps(&axis, range, sr, step, values, capacity);
 
     if(!count){
         values[count++] = range.min;
+    }
+
+    if(count == 1 && capacity > 1 && axis.scale == W95_SCALE_LINEAR && nextafter(range.min, range.max) == range.max){
+        values[0] = range.min;
+        values[count++] = range.max;
     }
 
     return count;
@@ -24738,10 +24824,9 @@ size_t w95_plot_ticks(s_w95_axis axis, s_w95_range range, int target, double *va
 
 /*========================================================================*/
 
-static void w95_time_label(double v, double span, char *out, size_t cap){
+static int w95_time_label(double v, double span, char *out, size_t cap){
     if(v < -62135596800.0 || v > 253402300799.0){
-        snprintf(out, cap, "%.6g", v);
-        return;
+        return snprintf(out, cap, "%.6g", v);
     }
 
     int64_t day = (int64_t)floor(v / 86400.0);
@@ -24751,12 +24836,10 @@ static void w95_time_label(double v, double span, char *out, size_t cap){
     if(span < 86400.0){
         if(span < 2.0){
             int decimals = span > 0 ? (int)fmin(9.0, fmax(3.0, ceil(-log10(span)) + 2.0)) : 3;
-            snprintf(out, cap, "%02d:%02d:%0*.*f", t / 3600, t / 60 % 60, decimals + 3, decimals, fmod(seconds, 60.0));
-        }else{
-            snprintf(out, cap, "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
+            return snprintf(out, cap, "%02d:%02d:%0*.*f", t / 3600, t / 60 % 60, decimals + 3, decimals, fmod(seconds, 60.0));
         }
 
-        return;
+        return snprintf(out, cap, "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
     }
 
     //<----- split elapsed days since year one into gregorian 400-year cycles.
@@ -24777,42 +24860,69 @@ static void w95_time_label(double v, double span, char *out, size_t cap){
         rest -= months[month++];
     }
 
-    snprintf(out, cap, "%04d-%02d-%02d", year, month + 1, rest + 1);
+    return snprintf(out, cap, "%04d-%02d-%02d", year, month + 1, rest + 1);
 }
 
 /*========================================================================*/
 
-static void w95_axis_format(const s_w95_axis *s, s_w95_range range, double v, char *out, size_t cap){
+static bool w95_axis_format(const s_w95_axis *s, s_w95_range range, double v, char *out, size_t cap){
     if(s->format){
         out[0] = 0;
         s->format(v, out, cap, s->user);
         out[cap - 1] = 0;
-    }else if(s->scale == W95_SCALE_TIME){
-        w95_time_label(v, range.max - range.min, out, cap);
+
+        return true;
+    }
+
+    int n;
+
+    if(s->scale == W95_SCALE_TIME){
+        n = w95_time_label(v, range.max - range.min, out, cap);
     }else{
         int digits = s->precision > 0 ? w95_min(17, s->precision) : 6;
-        if(!s->precision && v && w95_range_valid(range)){
+
+        if(!s->precision && v && !(s->flags & W95_AXIS_DECIMAL) && w95_range_valid(range)){
             double extra = log10(fabs(v)) - log10(range.max - range.min) + 3.0;
             digits = (int)fmin(17.0, fmax(digits, ceil(extra)));
         }
 
         if((s->flags & W95_AXIS_ENGINEERING) && isfinite(v)){
             int exponent = v ? 3 * (int)floor(log10(fabs(v)) / 3.0) : 0;
-            double power = pow(10.0, exponent * 0.5);
-            double mantissa = v / power / power;
+            long double power = powl(10.0L, exponent * 0.5L);
+            long double mantissa = v / power / power;
 
-            if(fabs(mantissa) >= 1000.0 - 0.5 * pow(10.0, -digits)){
+            if(fabsl(mantissa) >= 1000.0L - 0.5L * powl(10.0L, -digits)){
                 exponent += 3;
-                mantissa /= 1000.0;
+                mantissa /= 1000.0L;
             }
 
-            snprintf(out, cap, "%.*fe%+03d", digits, mantissa, exponent);
-
-            return;
+            n = snprintf(out, cap, "%.*fe%+03d", digits, (double)mantissa, exponent);
+        }else if((s->flags & W95_AXIS_SCIENTIFIC) || ((s->flags & W95_AXIS_DECIMAL) && fabs(v) >= 1e40)){
+            n = snprintf(out, cap, "%.*e", digits, v);
+        }else if(s->flags & W95_AXIS_DECIMAL){
+            n = snprintf(out, cap, "%.*f", w95_clamp(s->precision, 0, 17), v);
+        }else{
+            n = snprintf(out, cap, "%.*g", digits, v);
         }
-
-        snprintf(out, cap, (s->flags & W95_AXIS_SCIENTIFIC) ? "%.*e" : "%.*g", digits, v);
     }
+
+    return n >= 0 && (size_t)n < cap;
+}
+
+/*========================================================================*/
+
+bool w95_plot_tick_label(const s_w95_axis *axis, s_w95_range range, double value, char *out, size_t capacity){
+    if(!out || !capacity){
+        return false;
+    }
+
+    out[0] = 0;
+
+    if(!axis || !isfinite(value) || !isfinite(w95_axis_forward(axis, value))){
+        return false;
+    }
+
+    return w95_axis_format(axis, range, value, out, capacity);
 }
 
 /*========================================================================*/
@@ -29619,7 +29729,7 @@ static void w95_view3_grid(s_w95 *ctx, const s_w95_projection3 *p, int axis, dou
 
 /*========================================================================*/
 
-static size_t w95_view3_ticks(const s_w95_projection3 *p, int i, double length, double *out, size_t capacity){
+static size_t w95_view3_ticks(const s_w95_projection3 *p, int i, double target, double *out, size_t capacity){
     const s_w95_axis *a = &p->view->axes[i];
     double step = p->view->tick_step[i];
 
@@ -29627,28 +29737,10 @@ static size_t w95_view3_ticks(const s_w95_projection3 *p, int i, double length, 
         return a->tick_count;
     }
     if(!(step > 0) || !isfinite(step)){
-        return w95_plot_ticks(*a, a->range, (int)fmin(12, length / 40), out, capacity);
+        return w95_plot_ticks(*a, a->range, (int)fmin(100, fmax(2, target)), out, capacity);
     }
 
-    s_w95_range r = p->scaled[i];
-    long double first = ceill((long double)r.min / step) * step;
-    size_t count = 0;
-
-    for(size_t j = 0; j < capacity; ++j){
-        double tick = (double)(first + (long double)j * step);
-
-        if(!isfinite(tick) || tick > r.max){
-            break;
-        }
-
-        double value = w95_axis_inverse(a, tick);
-
-        if(value >= a->range.min && value <= a->range.max && (!count || value > out[count - 1])){
-            out[count++] = value;
-        }
-    }
-
-    return count;
+    return w95_axis_steps(a, a->range, p->scaled[i], step, out, capacity);
 }
 
 /*========================================================================*/
