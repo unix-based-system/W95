@@ -1,0 +1,84 @@
+# Scientific cameras and axes
+
+The optional 3D view maps XYZ data to W95 logical pixels. It uses the same scale functions, formatters, tick generator and stroke renderer as the 2D plot engine. The original `w95_project3`, `w95_plot_spatial` and raster calls are unchanged. Define `W95_NO_SCENE3` consistently in all translation units to omit the new views.
+
+## A camera in a viewport
+
+Create a view once. Keep it in application state or in a typed block obtained from `w95_state` for the plot's lifetime. Each view is a plain value. Sharing its address links the cameras of different widgets. Apply the input of the active widget before preparing both projections when they must update in the same frame.
+
+```c
+s_w95_view3 view = w95_view3_default();
+view.axes[0].label = "Length (mm)";
+view.axes[1].label = "Width (mm)";
+view.axes[2].label = "Height (mm)";
+view.indicator = true;
+view.minor_ticks[0] = 4;
+view.perspective = true;
+w95_view3_fit(&view, points, count);
+```
+
+Inside a frame, pass logical pixels directly to W95 drawing functions. To draw into a local image, prepare the projection with an origin of `{0, 0}` and the image dimensions instead. Use the same origin when unprojecting.
+
+```c
+s_w95_viewport canvas = w95_viewport(ctx, "Inspection", true);
+w95_view3_input(&view, ctx, canvas);
+s_w95_projection3 projection;
+s_w95_point3 pixel;
+
+if(w95_view3_prepare(&projection, &view, canvas.bounds)){
+    w95_fill(ctx, canvas.bounds, w95_plot_style(ctx)->background);
+    w95_view3_axes(ctx, &projection);
+
+    if(w95_view3_project(&projection, point, &pixel)){
+        s_w95_point3 recovered;
+        bool valid = w95_view3_unproject(&projection, pixel, &recovered);
+        (void)valid;
+    }
+}
+```
+
+The projection borrows the view, including its axis strings, tick arrays and callback state. Keep them alive and unchanged from successful preparation through the last use of the projection. Reprepare after resizing or changing camera or axis settings. None of the math functions allocate memory. Drawing uses the context's ordinary clip stack and draw buffers.
+
+## Camera reference
+
+| Call | Behavior and result |
+| --- | --- |
+| `w95_view3_default()` | Returns a new isometric, orthographic view with equal units, ranges from −1 to 1, all rear grids and the bounding box enabled. The optional corner buttons are off. Initialize with this function because a zero-filled view has no valid rotation, ranges or lens. |
+| `w95_view3_preset(&view, W95_VIEW3_TOP)` | Sets only the rotation. The presets are `W95_VIEW3_ISOMETRIC`, `FRONT`, `REAR`, `LEFT`, `RIGHT`, `TOP`, `BOTTOM` with that prefix. `XY`, `XZ`, `YZ` alias top, front and right. Front looks along +Y with Z up. Returns void. |
+| `w95_view3_orbit(&view, azimuth, elevation)` | Sets the orientation in radians with the same Z-up convention as `w95_project3`. Nonfinite angles are ignored. Returns void. |
+| `w95_view3_turn(&view, goal.rotation, 0.1)` | Moves a fraction of the remaining shortest arc toward a quaternion. Pass a preset view's rotation or an application quaternion in XYZW order. Returns false for a fraction outside [0,1] or invalid rotation. For time-based easing, use `1.0 - exp(-speed * elapsed)` with nonnegative speed and elapsed seconds. |
+| `w95_view3_reset(&view)` | Restores `home`, zero pan and unit zoom. To customize the initial orientation, save `view.home = view.rotation` after choosing a preset. Axis ranges, lens, aspect and target remain unchanged. Returns void. |
+| `w95_view3_fit(&view, points, count)` | Reads an array of `count` XYZ values during the call. Fits unlocked axes to jointly valid samples, expands constant ranges, recenters on the fitted box, clears pan and restores unit zoom. Retains rotation and lens. Returns false without changing the view when there is no usable data or the resulting ranges are invalid. Fit once on load or repeat after changing data. A narrow field of view or custom clip distances can still exclude part of the box. |
+| `w95_view3_input(&view, ctx, canvas)` | Consumes the supplied viewport action and wheel value with the current frame's mouse state. Returns true when it handles a rotation, pan, reset, view switch or zoom change. Drag to rotate a virtual trackball, Shift-drag to pan and use the wheel to zoom around the cursor. Double-click to reset. With `indicator` enabled, click X/Y/Z for a perpendicular view and Shift-click for the opposite side. Buttons require 150 × 98 logical pixels. |
+| `w95_view3_prepare(&projection, &view, area)` | Caches the rotation matrix, transformed axis intervals, scale and viewport center. Returns false for empty bounds, invalid rotation, lens or range, and unrepresentable scale. Only use the output on success. |
+| `w95_view3_project(&projection, world, &pixel)` | Projects one data point, returning false for invalid transforms, nonfinite results or clipping in depth. XY can lie outside the viewport. Pixel Z is negative eye distance for orthographic projection and reciprocal eye distance for perspective. Larger means closer. |
+| `w95_view3_unproject(&projection, pixel, &world)` | Returns XYZ in original data units using pixel XY and the depth returned by projection or the rasterizer. Returns false for nonfinite or clipped coordinates. Use pixel centers for a sampled depth buffer, for example `{x + 0.5, y + 0.5, depth}`. XY alone describes a ray and cannot determine a unique point. |
+| `w95_view3_axes(ctx, &projection)` | Draws a clipped box, selected grids, axes, ticks, labels and optional corner buttons during an active frame. Returns void. Draw before the data when grids should appear behind it. The overlay uses the current plot style and has no depth buffer. Labels outside the clip or colliding with earlier labels can be omitted. |
+| `w95_distance3(a, b, &delta)` | Returns Euclidean length in data units and optionally writes the signed components of `b - a`. Pass `NULL` to skip the components. Use the original points for measurements. Nonfinite coordinates or an unrepresentably large distance can yield NaN or infinity. |
+| `w95_angle3(u, v)` | Returns the unsigned angle in radians between two direction vectors, or NaN for nonfinite or zero vectors. Pass face normals for the angle between oriented surfaces. Use `w95_distance3(origin, end, &u)` to construct a direction by subtraction. |
+
+## Physical proportions and navigation
+
+The default `equal = true` gives identical units the same length along X, Y and Z before rotation and projection. With nonlinear transforms, equality refers to transformed units. For measured geometry use linear axes, unit aspect and orthographic projection. Set `equal = false` for independent normalization to a cube. The three positive `aspect` values multiply the resulting side lengths in either mode. A wider widget adds horizontal space without stretching the image.
+
+The half-diagonal of the scaled box is one camera unit. By default the target is its center. Set `use_target = true` and `target` to orbit a particular data point. The normalized quaternion `rotation` maps scaled data to camera right, up and toward the eye. Pan is in fractions of the shorter viewport side, positive right and down. Zoom multiplies the projected scale. The default eye distance is 3.2 and the near/far distances are 0.01 and 100. Use positive `distance`, `near_clip` and `far_clip` with near less than far. Perspective `fov` covers the shorter viewport dimension in radians and defaults to π/4. Use a value strictly between zero and π.
+
+Set `flags` to any combination of `W95_VIEW3_NO_ROTATE`, `W95_VIEW3_NO_PAN`, `W95_VIEW3_NO_ZOOM` or to `W95_VIEW3_NO_INPUT`. With panning locked, zoom retains the projected target. These restrictions apply to view input only. Programmatic setters remain available.
+
+## Axes
+
+Each `axes[i]` is an ordinary `s_w95_axis`. Use indices 0, 1, 2 for X, Y, Z. Provide finite ascending ranges. Use `W95_AXIS_INVERT` for reversal. Logarithmic ranges require positive endpoints. Custom scales need increasing forward and inverse functions defined on the data. A shared `W95_AXIS_ENGINEERING` formatting flag uses exponents divisible by three for 2D and 3D labels. Precision specifies decimal places as for `W95_AXIS_SCIENTIFIC`. A formatting callback overrides both flags. Add units directly to the label.
+
+```c
+view.axes[2] = (s_w95_axis){
+    .label = "Pressure (Pa)", .range = {1, 100000}, .scale = W95_SCALE_LOG,
+    .flags = W95_AXIS_MANUAL | W95_AXIS_ENGINEERING, .precision = 1
+};
+view.tick_step[2] = 1.0;
+view.minor_ticks[2] = 3;
+view.planes = 4u;
+```
+
+Automatic ticks use the common tick generator. Positive `tick_step[i]` specifies spacing in transformed units, with up to 64 generated major ticks. Explicit `ticks`, `tick_count` and optional `tick_labels` override that spacing. Minor ticks subdivide consecutive major ticks evenly in transformed space, up to 16 per interval. Hide individual decorations with `W95_AXIS_NO_GRID`, `W95_AXIS_NO_LABELS` or `W95_AXIS_NO_TICKS`. Set bits 1, 2 and 4 in `hidden_axes` to suppress the X, Y and Z decorations. The same bits in `planes` show the YZ, XZ and XY rear grids, respectively. `box` selects the remaining outline edges. Zero `box_color` uses the style's grid ink.
+
+Manual or locked axes retain their entire range on fit. Other axes use `min_span`, `max_span` and `limits` during fitting. `W95_AXIS_LOCK_MIN` and `W95_AXIS_LOCK_MAX` override the corresponding fitted endpoints. Panning and zooming move the camera without rewriting data limits. Use a shared view or copy axis ranges explicitly for synchronization. The 2D-specific `link`, opposite placement and orthogonal range fitting options do not control the camera.

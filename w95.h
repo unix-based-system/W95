@@ -28166,6 +28166,18 @@ bool w95_view3_fit(s_w95_view3 *view, const s_w95_point3 *points, size_t count){
         return false;
     }
 
+    double padding = 0.0;
+
+    for(int k = 0; k < 3; ++k){
+        if(view->axes[k].scale == W95_SCALE_LINEAR){
+            padding = fmax(padding, 0.035 * bounds[k].max - 0.035 * bounds[k].min);
+        }
+    }
+
+    if(!padding){
+        padding = 0.5;
+    }
+
     for(int k = 0; k < 3; ++k){
         const s_w95_axis *a = &view->axes[k];
         s_w95_range r = bounds[k];
@@ -28175,8 +28187,8 @@ bool w95_view3_fit(s_w95_view3 *view, const s_w95_point3 *points, size_t count){
         }else{
             if(r.min == r.max && view->equal && a->scale == W95_SCALE_LINEAR){
                 //<----- avoid letting a large offset on a constant axis swamp the other dimensions.
-                r.min = fmax(-DBL_MAX, fmin(r.min - 0.5, nextafter(r.min, -INFINITY)));
-                r.max = fmin(DBL_MAX, fmax(r.max + 0.5, nextafter(r.max, INFINITY)));
+                r.min = fmax(-DBL_MAX, fmin(r.min - padding, nextafter(r.min, -INFINITY)));
+                r.max = fmin(DBL_MAX, fmax(r.max + padding, nextafter(r.max, INFINITY)));
             }else{
                 r = w95_axis_expand(a, r, true);
             }
@@ -28253,7 +28265,7 @@ bool w95_view3_prepare(s_w95_projection3 *p, const s_w95_view3 *view, s_w95_rect
         const s_w95_axis *axis = &view->axes[i];
         s_w95_range r = w95_axis_scaled(axis, axis->range);
 
-        if(!w95_range_valid(r) || !(view->aspect[i] > 0) || !isfinite(view->aspect[i])){
+        if(!w95_range_valid(axis->range) || !w95_range_valid(r) || !(view->aspect[i] > 0) || !isfinite(view->aspect[i])){
             return false;
         }
 
@@ -28338,12 +28350,14 @@ bool w95_view3_unproject(const s_w95_projection3 *p, s_w95_point3 pixel, s_w95_p
         return false;
     }
 
-    double distance = p->view->perspective ? 1.0 / pixel.z : -pixel.z;
+    double closest = p->view->perspective ? 1.0 / p->view->near_clip : -p->view->near_clip;
+    double furthest = p->view->perspective ? 1.0 / p->view->far_clip : -p->view->far_clip;
 
-    if(distance < p->view->near_clip || distance > p->view->far_clip){
+    if(pixel.z < furthest || pixel.z > closest){
         return false;
     }
 
+    double distance = p->view->perspective ? 1.0 / pixel.z : -pixel.z;
     double scale = p->view->perspective ? p->scale / distance : p->scale;
     double x = (pixel.x - p->center.x) / scale, y = (p->center.y - pixel.y) / scale;
     double z = p->view->distance - distance;
@@ -28503,8 +28517,10 @@ static void w95_view3_label(s_w95 *ctx, s_w95_view3_labels *labels, s_w95_point 
     }
 
     int width = w95_text_width(ctx, text);
-    double x = point.x + normal.x * (gap + width * 0.5) - width * 0.5;
-    double y = point.y + normal.y * (gap + W95_FONT_LINE * 0.5) - W95_FONT_LINE * 0.5;
+    double dx = fmax(-1.0, fmin(1.0, 1.8 * normal.x));
+    double dy = fmax(-1.0, fmin(1.0, 1.8 * normal.y));
+    double x = point.x + normal.x * gap + (dx - 1) * width * 0.5;
+    double y = point.y + normal.y * gap + (dy - 1) * W95_FONT_LINE * 0.5;
 
     if(!(x >= ctx->clip.x && x + width <= (double)ctx->clip.x + ctx->clip.w && y >= ctx->clip.y && y + W95_FONT_LINE <= (double)ctx->clip.y + ctx->clip.h)){
         return;
@@ -28603,7 +28619,7 @@ static size_t w95_view3_ticks(const s_w95_projection3 *p, int i, double length, 
         return a->tick_count;
     }
     if(!(step > 0) || !isfinite(step)){
-        return w95_plot_ticks(*a, a->range, (int)fmin(12, length / 55), out, capacity);
+        return w95_plot_ticks(*a, a->range, (int)fmin(12, length / 40), out, capacity);
     }
 
     s_w95_range r = p->scaled[i];
@@ -28726,7 +28742,7 @@ void w95_view3_axes(s_w95 *ctx, const s_w95_projection3 *p){
 
         s_w95_point a = corners[start], b = corners[start | (1 << i)];
         s_w95_point mid = {a.x * 0.5 + b.x * 0.5, a.y * 0.5 + b.y * 0.5};
-        double gap = view->axes[i].flags & W95_AXIS_NO_LABELS ? 7 : 22;
+        double gap = view->axes[i].flags & W95_AXIS_NO_LABELS ? 7 : 25;
         w95_view3_label(ctx, &labels, mid, edges[i].normal, gap, view->axes[i].label);
     }
 
