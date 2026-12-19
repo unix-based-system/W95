@@ -33,6 +33,14 @@ if(w95_plot_begin(ctx, "Survey", 0)){
 - **Cost.** Each opted-in plot retains one raster, typically 16 bytes per pixel, plus a small key proportional to the object count and palette sizes. The buffer grows to the largest required size and is reused when possible. The total is included in `w95_memory_used`. Separate plot IDs retain separate buffers. To release one, replay that plot with `revision = 0`. The ordinary shared scratch buffer can then grow as needed. Context destruction releases all buffers. Check `w95_error` after the frame for allocation failures.
 - **Metrics.** On a hit, the scene contributes zero newly processed primitives to `w95_plot_metrics` and preserves the visible count. Draw buffer metrics still reflect the work of presenting the scene.
 
+## Axis layout
+
+Each plot drawing XYZ axes retains a separate, bounded block of tick values, built-in strings, widths, range keys and the previous edge choice. It works with or without a scene revision. On the tested 64-bit build the three axes take 15,576 bytes plus the context storage entry. They are allocated on first use and released with the context. Reuse plot IDs across frames.
+
+W95 projects corners and evaluates spacing, clipping and collisions every frame. Zoom, orientation, aspect, viewport size and display scale affect projected lengths in logical pixels. A change to the requested interval count, range, step, transform, precision or flags refreshes the generated ticks. A small tolerance around each density threshold prevents repeated reformatting during tiny movements. Titles are compared by content. Custom transforms, callback formatters and explicit tick sources are read again each frame because their contents can change behind a stable pointer. Theme colors are resolved during drawing. The embedded font has fixed logical metrics at every framebuffer scale.
+
+Run `make bench-plots` or `build/test-axes3 --bench` after `make test-science`. The [axis benchmark](../tests/axes3.c) draws an 800 × 600 isometric frame with engineering notation on all three axes. The first loop forces regeneration. The second uses the same camera and tick cache. Both include drawing the grid, labels, box and frame, with no scene rasterization or GPU calls. On Linux x86-64 with GCC 13.3 at `-O2`, the median of three runs of 3,000 frames per loop was **61.35 µs with regeneration and 32.63 µs with reuse**. These figures measure the benefit within this implementation. A moving or dynamically formatted plot can spend more time on labels.
+
 ## Reproduce the CPU measurement
 
 ```sh
@@ -47,8 +55,8 @@ One Linux x86-64 run used an Intel Core i7-7700K and GCC 13.3.0 at `-O2`.
 
 | Revision | Timed frames | Mean CPU ms/frame | Retained context bytes | Allocations in timed loop |
 | --- | ---: | ---: | ---: | ---: |
-| 0, redraw | 10 | 23.488 | 8,437,340 | 0 |
-| 1, all hits | 1,000 | 0.00857 | 7,161,852 | 0 |
+| 0, redraw | 10 | 26.216 | 8,467,300 | 0 |
+| 1, all hits | 1,000 | 0.02331 | 7,191,812 | 0 |
 
 The smaller footprint here comes from allocating exactly the initial cache size. The ordinary scratch buffer grows in powers of two. Multiple cached plots or switching back and forth between modes can require more memory than the shared scratch path. Timings represent the best case of a stationary view. Rotation, resizing, changing the data and hovering over different legend entries trigger fresh work.
 

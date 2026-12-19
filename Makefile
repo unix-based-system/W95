@@ -112,11 +112,12 @@ smoke: $(BUILD)/demo
 gallery-smoke: $(BUILD)/demo
 	$(BUILD)/demo --gallery-smoke
 	$(BUILD)/demo --smoke --scene --dark --scale 2
+	$(BUILD)/demo --smoke --axes
 
 widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
 
-SCENE_TESTS = themes colors camera scene3 scene_edges scene_cache geometry_export
+SCENE_TESTS = themes colors camera ticks axes3 fit_edges scene3 scene_edges scene_cache geometry_export
 SCENE_BINS = $(addprefix $(BUILD)/test-,$(SCENE_TESTS))
 
 .PHONY: test-science test-optional bench-plots bench-ui
@@ -133,9 +134,10 @@ test-optional:
 $(BUILD)/plot_bench $(BUILD)/ui_bench: $(BUILD)/%: tests/%.c w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-bench-plots: $(BUILD)/plot_bench $(BUILD)/test-scene_cache
+bench-plots: $(BUILD)/plot_bench $(BUILD)/test-scene_cache $(BUILD)/test-axes3
 	$<
 	$(BUILD)/test-scene_cache --bench
+	$(BUILD)/test-axes3 --bench
 
 bench-ui: $(BUILD)/ui_bench
 	$<

@@ -1438,9 +1438,9 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--gallery")){
             gallery_open = true;
 #ifndef W95_NO_SCENE3
-        }else if(!strcmp(argv[i], "--scene")){
+        }else if(!strcmp(argv[i], "--scene") || !strcmp(argv[i], "--axes")){
             gallery_open = true;
-            scene = 11;
+            scene = !strcmp(argv[i], "--axes") ? GALLERY_AXES : GALLERY_SURVEY;
 #endif
         }else if(!strcmp(argv[i], "--sheet")){
             widgets_open = sheet_open = true;
@@ -1466,7 +1466,7 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
             loop.requested_scale = argv[++i][0] - '0';
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }

@@ -152,6 +152,50 @@ def check_demo(browser, url):
                    result[1] > 300 && result[1] < innerWidth && result[2] > 100;
         """, name), f"Missing plot download: {name}")
 
+    browser.get(url + "?axes")
+    wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+    wait.until(lambda _: surface()[0] > 100, "Missing axes example surface")
+
+    def axes_delta():
+        # Keep the first frame in the browser. Include axis labels but omit the
+        # controls, pointer inspection text and continuously updating timings.
+        changed, error = browser.execute_async_script("""
+            const done = arguments[0];
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                const gl = document.querySelector("canvas").getContext("webgl2");
+                const pixels = new Uint8Array(400 * 260 * 4);
+                gl.readPixels(250, gl.drawingBufferHeight - 521, 400, 260,
+                              gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                const frame = new Uint32Array(pixels.buffer);
+                if (!window.axesBaseline) window.axesBaseline = frame;
+                let changed = 0;
+                for (let i = 0; i < frame.length; ++i) {
+                    if (frame[i] !== window.axesBaseline[i]) ++changed;
+                }
+                done([changed, gl.getError()]);
+            }));
+        """)
+        assert not error, f"WebGL error reading axes: {error}"
+        return changed
+
+    axes_delta()
+    click(275, 222)
+    wait.until(lambda _: axes_delta() > 50, "Hiding X labels did not change the plot")
+    click(275, 222)
+    wait.until(lambda _: axes_delta() == 0, "X labels did not return")
+
+    actions = ActionChains(browser)
+    actions.w3c_actions.pointer_action.move_to_location(450, 385)
+    actions.click_and_hold().pause(0.1).move_by_offset(78, -42).release()
+    # Leave the plot before comparing so a hover tooltip cannot pass the test.
+    actions.w3c_actions.pointer_action.move_to_location(930, 80)
+    actions.perform()
+    wait.until(lambda _: axes_delta() > 1000, "Dragging did not rotate the axes example")
+    click(427, 168)
+    wait.until(lambda _: axes_delta() == 0, "Reset did not restore the initial view")
+    click(232, 168)
+    wait.until(lambda _: axes_delta() > 1000, "Perspective did not change the axes example")
+
 
 def preview_color(browser, color):
     left, right, error = browser.execute_async_script("""
@@ -196,7 +240,7 @@ def main(directory):
                 check_demo(browser, f"http://127.0.0.1:{server.server_port}/{directory.name}/")
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, theme switching, camera and plot exports passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, theme switching, axis labels, camera controls and plot exports passed.")
 
 
 if __name__ == "__main__":

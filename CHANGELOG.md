@@ -8,13 +8,20 @@
 - Integrated editor tokens, links, focus and disabled ink, table selections, plot decorations, node grids and optional dark socket and link colors. Overflowing tab strips reveal a newly selected page.
 - Documented the retained [node editor](API.md#node-editor) and its standalone two-canvas example, including typed connections, grouping, layout-only and read-only interaction, dependency tracing, minimap and selected diagram export. The standalone viewport raster supports depth testing and object IDs.
 
+### 3D navigation and numerical axes
+
+- Migrated all eleven older 3D gallery pages to the shared depth-tested camera, retaining the compact orthographic API and its demo fallback with `W95_NO_SCENE3`. Added [Axes and interaction](https://unix-based-system.github.io/W95/?axes), available with `--axes` on desktop.
+- Added remappable drag buttons, modifier masks, gesture sensitivities, middle-drag zoom, wheel and reset locks, and `w95_view3_viewport`. Added immediate `w95_scene3_fit` and one-shot `scene.fit` using plot visibility. Fits account for mesh connectivity, baselines, arrow tips, box extents and constrained or constant ranges.
+- Added [shared tick formatting](docs/ticks.md) with `W95_AXIS_DECIMAL` and `w95_plot_tick_label`. Improved interval selection, small spans at large offsets and log spacing. Added projection-aware XYZ label placement, cached values and widths, separate foreground annotations, configurable major and minor grids, individual edges and origin lines. Wireframes honor mapped scalar colors.
+- Rebuild applications against the extended view and scene structures. Existing function signatures are unchanged. [Migration guide and verification](docs/axes3.md)
+
 ### Scientific plotting
 
 - Added [interactive XYZ scenes](docs/plots3d.md) with independent legend keys, typed and strided data, paths, point clouds, regular and indexed surfaces, contours, independent triangles and quads, image planes, anchored text, bars, stems, vectors and voxels. Existing orthographic submissions remain available.
 - Added [arcball cameras](docs/camera.md), orthographic and perspective lenses, preset and linked views, XYZ ticks and scales, physical aspect controls, projection and inverse conversion, visible object and face inspection, selection callbacks, distance and vector angle helpers.
 - Added indexed solids of revolution, per-vertex and per-face styling, flat and smooth directional lighting, wire overlays, backface culling, a clip box and multiple planes. Opaque samples use a CPU depth test. Translucent samples use approximate stippled coverage.
 - Expanded [scalar colors and legends](docs/colormaps.md) with 16 built-in palettes, custom ramps, reusable linear and log scales, invalid and out-of-range policies, interactive colorbars, marker outlines, directional symbols, outside legends, isolation and visibility menus.
-- Added [PNG and JPEG plot capture](docs/images.md#save-an-individual-plot), arbitrary-size geometry rendering and [streaming CSV and OBJ export](docs/geometry-export.md). The gallery now includes 95 examples. Open [Surface survey](https://unix-based-system.github.io/W95/?scene) or run `build/demo --scene`.
+- Added [PNG and JPEG plot capture](docs/images.md#save-an-individual-plot), arbitrary-size geometry rendering and [streaming CSV and OBJ export](docs/geometry-export.md). The gallery now includes 96 examples. Open [Surface survey](https://unix-based-system.github.io/W95/?scene) or run `build/demo --scene`.
 
 ### Performance, configuration and verification
 

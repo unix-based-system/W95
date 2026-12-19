@@ -135,6 +135,34 @@ static void check_cache(void){
     size_t calls = memory.calls;
     assert(frame(ctx, &test, true));
     assert(memory.calls == calls);
+
+    //<----- annotations are regenerated over the retained scene texture.
+    size_t labeled = w95_draw_data(ctx).vertex_count;
+    test.view.axes[0].flags |= W95_AXIS_NO_LABELS;
+    assert(frame(ctx, &test, true));
+    assert(w95_draw_data(ctx).vertex_count < labeled);
+    test.view.axes[0].flags &= ~W95_AXIS_NO_LABELS;
+    test.view.axes[0].precision = 2;
+    test.view.axes[0].flags |= W95_AXIS_DECIMAL;
+    test.view.minor_ticks[0] = 2;
+    test.view.minor_grid = 1u;
+    assert(frame(ctx, &test, true));
+    s_w95_draw_data draw = w95_draw_data(ctx);
+    bool foreground = false;
+
+    for(size_t i = 1; i + 1 < draw.command_count; ++i){
+        if(draw.commands[i].texture == 2u){
+            assert(draw.commands[i - 1].texture == W95_FONT_TEXTURE);
+            assert(draw.commands[i + 1].texture == W95_FONT_TEXTURE);
+            foreground = true;
+        }
+    }
+
+    assert(foreground && draw.vertex_count > labeled);
+    test.view.axes[0].flags &= ~W95_AXIS_DECIMAL;
+    test.view.axes[0].precision = 0;
+    test.view.minor_grid = 0;
+    test.view.minor_ticks[0] = 0;
     p.x = .55;
     ++test.scene.revision;
     assert(frame(ctx, &test, false));

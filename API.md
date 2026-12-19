@@ -393,7 +393,8 @@ static s_w95_xy reading_view(const s_reading *ring, size_t count, size_t capacit
 | `scale` | Linear, base-10 logarithmic, symmetric log, UTC Unix time in seconds, category index, or custom. Supply mutually inverse, increasing `forward` and `inverse` callbacks for a custom scale. Use the inversion flag to reverse its direction. |
 | `range`, `flags` | Auto-fit follows finite, visible-series data until navigation freezes the viewport. `W95_AXIS_MANUAL` supplies an initial or changed range. Add `W95_AXIS_LOCK` to prevent interactive movement. `W95_AXIS_LOCK_MIN` and `W95_AXIS_LOCK_MAX` fix individual ends. `W95_AXIS_RANGE_FIT` restricts point-based fitting to the visible span of the perpendicular axis when that axis has fixed limits. Equal endpoints are expanded where representable. |
 | `limits`, `min_span`, `max_span` | Bound the viewport extent and zoom. Zero-initialized constraints leave the range unconstrained. |
-| `ticks`, `tick_labels`, `tick_count` | Use explicit positions, custom names, or a set of labels indexed from zero. `w95_plot_ticks` generates tick locations into a caller-owned bounded array. |
+| `ticks`, `tick_labels`, `tick_count` | Use explicit positions, custom names, or a set of labels indexed from zero. `w95_plot_ticks(axis, range, target, out, capacity)` returns the number of positions written to a caller-owned double array. Both 2D and 3D axes use this generator. |
+| [Numeric labels](docs/ticks.md) | `w95_plot_tick_label(&axis, range, value, out, capacity)` formats one data value in a caller-owned byte buffer. Returns false on invalid arguments, invalid scale input or built-in truncation. Use `W95_AXIS_DECIMAL` for fixed decimal places (including zero), `W95_AXIS_SCIENTIFIC` or `W95_AXIS_ENGINEERING` for exponent formats, or provide `format` for units. |
 | `precision`, `format`, `user` | Configure numeric digits or select `W95_AXIS_SCIENTIFIC` or `W95_AXIS_ENGINEERING` for exponential notation. Engineering exponents are multiples of three. A custom formatter that writes to the supplied buffer takes precedence. |
 | Axis presentation | Use `W95_AXIS_OPPOSITE` for top/right placement, `W95_AXIS_INVERT` to reverse, or independently hide grid, ticks, and labels. `W95_PLOT_EQUAL` preserves equal primary-axis scale in transformed coordinates. |
 | `link` | Pass the same writable `s_w95_range` to share a viewport. An already valid linked range supplies the initial limits. Changes reach plots drawn earlier in submission order on their next frame. |
@@ -514,13 +515,19 @@ The optional `w95_select3_fn` callback `select(user, hit)` receives the new sele
 
 #### Camera, axes and measurements
 
+[Axes and interaction](https://unix-based-system.github.io/W95/?axes) demonstrates both the camera and [numerical axis settings](docs/camera.md#axes). Recompile callers after updating the header because `s_w95_view3` and `s_w95_scene3` gained fields. Continue to initialize views with `w95_view3_default()`.
+
+- Drag left to orbit, Shift-left to pan, middle-drag or wheel to zoom, double-left-click to reset. Configure the `rotate_button`, `pan_button`, `zoom_button`, corresponding `_mod` and `_sensitivity` fields and `wheel_mod`. [Binding rules and input flags](docs/camera.md#mouse-controls) include per-action locks and an ImPlot3D-style mapping.
+- Numerical labels are on by default. Each `axes[i]` uses the ordinary 2D specification. The view adds `tick_density[i]`, transformed `tick_step[i]`, `minor_ticks[i]`, visibility masks, rear planes, grid styles, individual box edges and origin highlighting. Set `scene.hide_axes` for geometry without the box, ticks, grids and orientation buttons.
+
 The [camera reference](docs/camera.md) includes a viewport example, projection conventions, axis configuration and indexed solid generation.
 
 | Calls | Use |
 | --- | --- |
 | `w95_view3_default()`, `w95_view3_fit(&view, points, count)` | Start with an equal-unit isometric orthographic view. Set `perspective` for a perspective lens. Fit scans the borrowed points, respects locked axes and returns false if no usable fit exists. |
 | `w95_view3_preset`, `w95_view3_orbit`, `w95_view3_turn`, `w95_view3_reset` | Choose a standard orientation, set azimuth and elevation in radians, interpolate toward a quaternion or restore home orientation, pan and zoom. |
-| `w95_view3_input(&view, ctx, viewport)` | Routes trackball rotation, Shift-drag panning, wheel zoom and double-click reset in a custom viewport. Returns true on handled input. Scene widgets handle this internally. |
+| `w95_scene3_fit(&scene, objects, count)` | Fit eligible object bounds immediately using descriptor visibility. Returns false on invalid descriptors, empty eligible data or an unusable transform. Use `scene.fit = true` for a one-shot fit at plot end using live legend visibility. Neither method changes the rotation. |
+| `w95_view3_viewport(ctx, label, &view)`, `w95_view3_input(&view, ctx, viewport)` | Acquire a layout slot and mouse capture for the configured buttons, then apply the result during the same frame. Input returns true on handled gestures. Scene widgets call the shared input path internally. |
 | `w95_view3_prepare(&projection, &view, area)`, `w95_view3_axes(ctx, &projection)` | Prepare a transform and draw axis decorations. Use the projection only after success. It borrows the unchanged view, including axis strings and ticks. Prepare again after a resize or camera change. |
 | `w95_view3_project`, `w95_view3_unproject` | Convert between XYZ and pixel XY plus depth. Larger depth is closer. Check the boolean result for clipping or invalid input. Keep the depth for the inverse operation. |
 | `w95_distance3(a, b, &delta)`, `w95_angle3(u, v)` | Return Euclidean length with optional signed components and the unsigned angle between directions in radians. A zero direction yields NaN. |
