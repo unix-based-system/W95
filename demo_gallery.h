@@ -43,6 +43,7 @@ typedef struct{
     bool transparent;
     bool section;
     bool lighting;
+    int group;
     int orientation;
     int palette;
     float cut;
@@ -1141,6 +1142,11 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
 
         g->plot_ms = (glfwGetTime() - start) * 1000;
         w95_tabs_end(ctx);
+    }
+
+    if(w95_window_client(ctx).h < 270){
+        w95_end_window(ctx);
+        return;
     }
 
     char line[192];

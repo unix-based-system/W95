@@ -111,6 +111,7 @@ smoke: $(BUILD)/demo
 
 gallery-smoke: $(BUILD)/demo
 	$(BUILD)/demo --gallery-smoke
+	$(BUILD)/demo --smoke --scene --dark --scale 2
 
 widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke

@@ -25,52 +25,88 @@ static void gallery_measure(void *user, s_w95_hit3 hit){
 
 /*========================================================================*/
 
-static void gallery_camera_controls(s_w95 *ctx, s_gallery_camera *state){
+static void gallery_section(s_w95 *ctx, s_gallery_camera *state, bool compact){
+    w95_checkbox(ctx, "Slice X", &state->section);
+
+    if(w95_slider(ctx, "##Cut position", &state->cut, -1, 1)){
+        state->section = true;
+    }
+
+    char label[144];
+
+    if(state->current.valid && state->previous.valid){
+        s_w95_point3 delta;
+        double distance = w95_distance3(state->previous.point, state->current.point, &delta);
+
+        if(compact){
+            snprintf(label, sizeof(label), "%.4g m", distance);
+        }else{
+            snprintf(label, sizeof(label), "Distance %.4g m   dX %.4g   dY %.4g   dZ %.4g", distance, delta.x, delta.y, delta.z);
+        }
+    }else{
+        snprintf(label, sizeof(label), "%s", compact ? "Pick two points" : "Drag to rotate, Shift+drag to pan, wheel to zoom. Pick two points to measure.");
+    }
+
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
+    w95_label(ctx, label);
+}
+
+/*========================================================================*/
+
+static void gallery_camera_controls(s_w95 *ctx, s_gallery_camera *state, bool compact){
     static const char *const views[] = {"Isometric", "Front", "Rear", "Left", "Right", "Top", "Bottom"};
     static const char *const colors[] = {"Viridis", "Plasma", "Inferno", "Cividis", "Turbo", "Diverging", "Custom"};
+    static const char *const groups[] = {"View", "Surface", "Section"};
     s_w95_view3 *view = &state->view;
 
     if(demo_row_begin(ctx, "camera")){
-        if(w95_combo(ctx, "##Camera preset", views, 7, &state->orientation)){
+        if(compact){
+            w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 82, .maximum = 82}});
+            w95_combo(ctx, "##Controls", groups, 3, &state->group);
+        }
+
+        bool camera = !compact || state->group == 0;
+        bool surface = !compact || state->group == 1;
+
+        if(camera && w95_combo(ctx, "##Camera preset", views, 7, &state->orientation)){
             w95_view3_preset(view, (e_w95_view3_preset)state->orientation);
         }
 
-        w95_combo(ctx, "##Palette", colors, 7, &state->palette);
-        w95_checkbox(ctx, "Perspective", &view->perspective);
-        w95_checkbox(ctx, "Equal XYZ", &view->equal);
-        w95_checkbox(ctx, "Lighting", &state->lighting);
-        w95_checkbox(ctx, "Wire", &state->wire);
-        w95_checkbox(ctx, "Edges", &state->edges);
+        if(surface){
+            w95_combo(ctx, "##Palette", colors, 7, &state->palette);
+        }
 
-        if(w95_button(ctx, "Reset")){
+        if(camera){
+            w95_checkbox(ctx, "Perspective", &view->perspective);
+            w95_checkbox(ctx, "Equal XYZ", &view->equal);
+        }
+
+        if(surface){
+            w95_checkbox(ctx, "Lighting", &state->lighting);
+            w95_checkbox(ctx, "Wire", &state->wire);
+            w95_checkbox(ctx, "Edges", &state->edges);
+
+            if(compact){
+                w95_checkbox(ctx, "Stipple", &state->transparent);
+            }
+        }
+
+        if(camera && w95_button(ctx, "Reset")){
             w95_view3_reset(view);
             state->orientation = 0;
             state->view.zoom = 1.04;
         }
 
+        if(compact && state->group == 2){
+            gallery_section(ctx, state, true);
+        }
+
         w95_end_container(ctx);
     }
 
-    if(demo_row_begin(ctx, "section")){
+    if(!compact && demo_row_begin(ctx, "section")){
         w95_checkbox(ctx, "Stipple", &state->transparent);
-        w95_checkbox(ctx, "Slice X", &state->section);
-
-        if(w95_slider(ctx, "##Cut position", &state->cut, -1, 1)){
-            state->section = true;
-        }
-
-        char label[144];
-
-        if(state->current.valid && state->previous.valid){
-            s_w95_point3 delta;
-            double distance = w95_distance3(state->previous.point, state->current.point, &delta);
-            snprintf(label, sizeof(label), "Distance %.4g m   dX %.4g   dY %.4g   dZ %.4g", distance, delta.x, delta.y, delta.z);
-        }else{
-            snprintf(label, sizeof(label), "Drag to rotate, Shift+drag to pan, wheel to zoom. Pick two points to measure.");
-        }
-
-        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
-        w95_label(ctx, label);
+        gallery_section(ctx, state, false);
         w95_end_container(ctx);
     }
 }
@@ -118,7 +154,9 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
         state->initialized = true;
     }
 
-    gallery_camera_controls(ctx, state);
+    s_w95_rect client = w95_window_client(ctx);
+    bool compact = client.w < 700 || client.h < 280;
+    gallery_camera_controls(ctx, state, compact);
     s_w95_color_scale scale = {.range = {-0.62, 0.62}};
     scale.map = state->palette == 6 ? (s_w95_colormap){custom, 5, false} : w95_colormap(maps[state->palette]);
     s_w95_point3 terrain[CAPACITY], path[PATH], probes[6];
@@ -252,12 +290,16 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
             continue;
         }
 
-        if(w95_plot_begin(ctx, i ? "Shared view / wireframe" : titles[example], linked ? W95_PLOT_NO_LEGEND : 0)){
+        unsigned flags = (linked ? W95_PLOT_NO_LEGEND : 0) | (compact ? W95_PLOT_NO_TITLE : 0);
+
+        if(w95_plot_begin(ctx, i ? "Shared view / wireframe" : titles[example], flags)){
             s_w95_scene3 *scene = &state->scenes[i];
             g->target[i].camera = state;
             g->target[i].scene = scene;
             scene->revision = example == 4 ? 1u : 0u;
             scene->view = &state->view;
+            scene->hide_text = client.h < 240;
+            scene->hide_axes = client.h < 220;
             scene->planes = &cut;
             scene->plane_count = state->section ? 1 : 0;
             scene->upload = gallery_upload;

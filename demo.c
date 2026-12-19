@@ -1239,7 +1239,9 @@ static bool demo_step(s_demo_loop *loop){
 
     loop->last_frame = start;
 
-    if(loop->gallery_smoke && !gallery_smoke_rendered(&app->gallery)){
+    bool check_gallery = loop->gallery_smoke || (loop->smoke && app->gallery.open && !loop->widgets_smoke && loop->frames == 2);
+
+    if(check_gallery && !gallery_smoke_rendered(&app->gallery)){
         fprintf(stderr, "Empty plot in %s / %s at scale %d.\n", gallery_titles[app->gallery.page],
                 gallery_examples[app->gallery.page].names[app->gallery.example[app->gallery.page]], app->scale);
         loop->result = EXIT_FAILURE;
