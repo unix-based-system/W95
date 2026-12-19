@@ -6,6 +6,26 @@
 int main(void){
     s_w95 *ctx = w95_create(nullptr);
     assert(ctx);
+    assert(w95_theme_apply(ctx, W95_THEME_DARK));
+
+#ifndef W95_NO_SCENE3
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {};
+    scene.view = &view;
+    const s_w95_point3 position = {};
+    s_w95_object3 point = {};
+    point.data.kind = W95_3D_SCATTER;
+    point.data.points = &position;
+    point.data.count = 1;
+    uint8_t rgba[9 * 9 * 4];
+    double depth[9 * 9];
+    uint32_t ids[9 * 9];
+    s_w95_raster3 raster = {9, 9, rgba, depth, ids};
+    s_w95_hit3 hit = {};
+    assert(w95_scene3_render(ctx, &scene, &point, 1, &raster, 0));
+    assert(w95_scene3_pick(&scene, &point, 1, &raster, 4, 4, &hit));
+    assert(hit.valid && hit.object == 0 && hit.element == 0);
+#endif
 
 #ifndef W95_NO_NODES
     s_w95_nodes *nodes = w95_nodes_create(nullptr);
