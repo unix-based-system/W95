@@ -1981,6 +1981,22 @@ typedef struct{
     double scale;
 } s_w95_projection3;
 
+typedef enum{
+    W95_SOLID_SPHERE,
+    W95_SOLID_FRUSTUM,
+    W95_SOLID_DISC
+} e_w95_solid3;
+
+typedef struct{
+    e_w95_solid3 kind;
+    s_w95_point3 a;
+    s_w95_point3 b;
+    double radius;
+    double top_radius;
+    size_t slices;
+    size_t stacks;
+} s_w95_solid3;
+
 s_w95_view3 w95_view3_default(void);
 void w95_view3_preset(s_w95_view3 *view, e_w95_view3_preset preset);
 void w95_view3_orbit(s_w95_view3 *view, double azimuth, double elevation);
@@ -1995,6 +2011,8 @@ bool w95_view3_unproject(const s_w95_projection3 *p, s_w95_point3 pixel, s_w95_p
 void w95_view3_axes(s_w95 *ctx, const s_w95_projection3 *p);
 double w95_distance3(s_w95_point3 a, s_w95_point3 b, s_w95_point3 *delta);
 double w95_angle3(s_w95_point3 a, s_w95_point3 b);
+//<----- pass null points, normals and indices to query sizes. each triangle requires three indices.
+bool w95_revolve3(s_w95_solid3 solid, s_w95_point3 *points, s_w95_point3 *normals, size_t capacity, uint32_t *indices, size_t triangle_capacity, size_t *vertices, size_t *triangles);
 #endif
 
 typedef struct{
@@ -28797,6 +28815,175 @@ static bool w95_view3_unit(s_w95_point3 *p){
     return true;
 }
 
+typedef struct{
+    s_w95_point3 *points;
+    s_w95_point3 *normals;
+    uint32_t *indices;
+} s_w95_revolution;
+
+/*========================================================================*/
+
+static s_w95_point3 w95_revolve3_add(s_w95_point3 a, double factor, s_w95_point3 b){
+    return (s_w95_point3){a.x + factor * b.x, a.y + factor * b.y, a.z + factor * b.z};
+}
+
+/*========================================================================*/
+
+static bool w95_revolve3_vertex(s_w95_revolution *mesh, size_t i, s_w95_point3 point, s_w95_point3 normal){
+    if(!w95_spatial_finite(point)){
+        return false;
+    }
+
+    mesh->points[i] = point;
+
+    if(mesh->normals){
+        mesh->normals[i] = normal;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_revolve3_face(s_w95_revolution *mesh, size_t a, size_t b, size_t c){
+    *mesh->indices++ = (uint32_t)a;
+    *mesh->indices++ = (uint32_t)b;
+    *mesh->indices++ = (uint32_t)c;
+}
+
+/*========================================================================*/
+
+bool w95_revolve3(s_w95_solid3 solid, s_w95_point3 *points, s_w95_point3 *normals, size_t capacity, uint32_t *indices, size_t triangle_capacity, size_t *vertices, size_t *triangles){
+    const size_t n = solid.slices;
+    bool sphere = solid.kind == W95_SOLID_SPHERE;
+    bool disc = solid.kind == W95_SOLID_DISC;
+    bool cone = solid.kind == W95_SOLID_FRUSTUM && !solid.top_radius;
+
+    if(!vertices || !triangles || vertices == triangles || n < 3 || !w95_spatial_finite(solid.a) || !(solid.radius > 0) || !isfinite(solid.radius)){
+        return false;
+    }
+    if(!sphere && !disc && (solid.kind != W95_SOLID_FRUSTUM || solid.top_radius < 0 || !isfinite(solid.top_radius))){
+        return false;
+    }
+    if(sphere && solid.stacks < 2){
+        return false;
+    }
+
+    size_t rings = sphere ? solid.stacks - 1 : disc ? 1u : cone ? 3u : 4u;
+    size_t ends = disc || cone ? 1u : 2u;
+
+    if(n > (UINT32_MAX - ends) / rings || n > (SIZE_MAX / sizeof(*points) - ends) / rings){
+        return false;
+    }
+
+    size_t required = n * rings + ends;
+    size_t faces = sphere ? 2 * n * rings : disc ? n : (cone ? 2 : 4) * n;
+
+    if(faces > SIZE_MAX / 3 / sizeof(*indices)){
+        return false;
+    }
+
+    s_w95_point3 axis = {0, 0, 1};
+    double height = 0.0;
+
+    if(!sphere){
+        height = w95_distance3(solid.a, solid.b, &axis);
+
+        if(!isfinite(height) || !w95_view3_unit(&axis)){
+            return false;
+        }
+    }
+
+    *vertices = required;
+    *triangles = faces;
+
+    if(!points && !normals && !indices){
+        return true;
+    }
+    if(!points || points == normals || !indices || capacity < required || triangle_capacity < faces){
+        return false;
+    }
+
+    //<----- choose a well-conditioned transverse basis. u cross v points along the axis.
+    s_w95_point3 u = fabs(axis.z) < 0.75 ? (s_w95_point3){-axis.y, axis.x, 0} : (s_w95_point3){axis.z, 0, -axis.x};
+    w95_view3_unit(&u);
+    s_w95_point3 v = {axis.y * u.z - axis.z * u.y, axis.z * u.x - axis.x * u.z, axis.x * u.y - axis.y * u.x};
+    s_w95_revolution mesh = {points, normals, indices};
+    const double pi = 3.141592653589793;
+    size_t lower = n * rings, upper = lower + 1;
+    s_w95_point3 outward = disc ? axis : w95_revolve3_add((s_w95_point3){0}, -1, axis);
+    s_w95_point3 bottom = sphere ? w95_revolve3_add(solid.a, -solid.radius, axis) : solid.a;
+    s_w95_point3 top = sphere ? w95_revolve3_add(solid.a, solid.radius, axis) : solid.b;
+
+    if(!w95_revolve3_vertex(&mesh, lower, bottom, outward) || (ends == 2 && !w95_revolve3_vertex(&mesh, upper, top, axis))){
+        return false;
+    }
+
+    for(size_t row = 0; row < rings; ++row){
+        bool cap = !sphere && (disc || row >= 2);
+        double radius = solid.radius;
+        s_w95_point3 center = solid.a;
+        s_w95_point3 slope = {0};
+
+        if(sphere){
+            double angle = pi * (((double)row + 1) / solid.stacks - 0.5);
+            slope = (s_w95_point3){cos(angle), sin(angle), 0};
+            radius *= slope.x;
+            center = w95_revolve3_add(solid.a, solid.radius * slope.y, axis);
+        }else if(!disc){
+            slope = (s_w95_point3){height, solid.radius - solid.top_radius, 0};
+            w95_view3_unit(&slope);
+
+            if(row & 1){
+                radius = solid.top_radius;
+                center = solid.b;
+            }
+        }
+
+        for(size_t col = 0; col < n; ++col){
+            size_t here = row * n + col, next = row * n + (col + 1) % n;
+            double theta = 2 * pi * (col + (cone && row == 1 ? 0.5 : 0)) / n;
+            s_w95_point3 radial = w95_revolve3_add((s_w95_point3){0}, cos(theta), u);
+            radial = w95_revolve3_add(radial, sin(theta), v);
+            s_w95_point3 normal = row & 1 ? axis : outward;
+
+            if(!cap && normals){
+                normal = w95_revolve3_add((s_w95_point3){0}, slope.x, radial);
+                normal = w95_revolve3_add(normal, slope.y, axis);
+            }
+
+            if(!w95_revolve3_vertex(&mesh, here, w95_revolve3_add(center, radius, radial), normal)){
+                return false;
+            }
+
+            //<----- caps duplicate the rim for sharp normals. poles and tips use fans without collapsed quads.
+            if(cap){
+                if(disc || (row & 1)){
+                    w95_revolve3_face(&mesh, disc ? lower : upper, here, next);
+                }else{
+                    w95_revolve3_face(&mesh, lower, next, here);
+                }
+            }else if(row){
+                w95_revolve3_face(&mesh, here - n, next - n, here);
+
+                if(!cone){
+                    w95_revolve3_face(&mesh, next - n, next, here);
+                }
+            }
+
+            if(sphere && !row){
+                w95_revolve3_face(&mesh, lower, next, here);
+            }
+
+            if(sphere && row + 1 == rings){
+                w95_revolve3_face(&mesh, upper, here, next);
+            }
+        }
+    }
+
+    return true;
+}
+
 /*========================================================================*/
 
 double w95_angle3(s_w95_point3 a, s_w95_point3 b){
@@ -30720,6 +30907,12 @@ static size_t w95_scene3_elements(const s_w95_spatial_layer *d){
 
 /*========================================================================*/
 
+static bool w95_scene3_values(s_w95_values values, size_t count){
+    return w95_field_view(values, count) && (values.get || (unsigned)values.type <= W95_U64);
+}
+
+/*========================================================================*/
+
 static bool w95_scene3_valid(const s_w95_scene3 *scene, const s_w95_object3 *objects, size_t count){
     if(!scene || !scene->view || (count && !objects) || count > SIZE_MAX / sizeof(*objects) || scene->plane_count > W95_SCENE3_PLANES || (scene->plane_count && !scene->planes)){
         return false;
@@ -30741,8 +30934,8 @@ static bool w95_scene3_valid(const s_w95_scene3 *scene, const s_w95_object3 *obj
         bool grid = d->kind == W95_3D_SURFACE || d->kind == W95_3D_WIREFRAME;
 
         if((unsigned)d->kind > W95_3D_TEXT || d->kind == W95_3D_CONTOUR || d->kind == W95_3D_BANDS ||
-           d->count > SIZE_MAX / sizeof(s_w95_point3) || (!d->points && (o->x.count < d->count || o->y.count < d->count || o->z.count < d->count)) ||
-           (o->scalar.count && o->scalar.count < d->count) || !w95_spatial_finite(o->light)){
+           d->count > SIZE_MAX / sizeof(s_w95_point3) || (d->count && !d->points && (!w95_scene3_values(o->x, d->count) || !w95_scene3_values(o->y, d->count) || !w95_scene3_values(o->z, d->count))) ||
+           (o->scalar.count && !w95_scene3_values(o->scalar, d->count)) || !w95_spatial_finite(o->light)){
             return false;
         }
 
@@ -31180,7 +31373,7 @@ static void w95_scene3_triangle(s_w95_scene_draw3 *draw, const s_w95_object3 *o,
     if(wire || o->edges){
         for(int k = 0; k < 3; ++k){
             if(mask & (1u << k)){
-                w95_scene3_stroke(draw, original[k], original[(k + 1) % 3], o->edges ? o->edges : ink, id, s, true, false);
+                w95_scene3_stroke(draw, original[k], original[(k + 1) % 3], w95_spatial_opacity(o->edges ? o->edges : ink, s->opacity), id, s, true, false);
             }
         }
     }
@@ -31326,7 +31519,7 @@ bool w95_scene3_render(s_w95 *ctx, const s_w95_scene3 *scene, const s_w95_object
 
 //<----- use the depth at the pixel center, then recover the scalar in the same transformed triangle.
 static double w95_scene3_scalar(const s_w95_projection3 *p, const s_w95_object3 *o, size_t element, s_w95_point3 point){
-    if(!o->scalar.count){
+    if(!o->scalar.count && p->view->axes[2].scale == W95_SCALE_LINEAR){
         return point.z;
     }
 
@@ -31354,7 +31547,13 @@ static double w95_scene3_scalar(const s_w95_projection3 *p, const s_w95_object3 
     double u = w95_scene3_dot(normal, w95_scene3_cross(d, b)) / norm;
     double v2 = w95_scene3_dot(normal, w95_scene3_cross(a, d)) / norm;
 
-    return (1 - u - v2) * w95_value_at(o->scalar, idx[0]) + u * w95_value_at(o->scalar, idx[1]) + v2 * w95_value_at(o->scalar, idx[2]);
+    double scalar[3];
+
+    for(int k = 0; k < 3; ++k){
+        scalar[k] = o->scalar.count ? w95_value_at(o->scalar, idx[k]) : w95_scene3_point(o, idx[k]).z;
+    }
+
+    return (1 - u - v2) * scalar[0] + u * scalar[1] + v2 * scalar[2];
 }
 
 /*========================================================================*/
@@ -31390,7 +31589,18 @@ bool w95_scene3_pick(const s_w95_scene3 *scene, const s_w95_object3 *objects, si
             s_w95_projection3 p;
             s_w95_point3 pixel = {x + 0.5, y + 0.5, raster->depth[(size_t)y * raster->width + x]};
 
-            if(!w95_view3_prepare(&p, scene->view, (s_w95_rect){0, 0, raster->width, raster->height}) || !w95_view3_unproject(&p, pixel, &point)){
+            //<----- fragment interpolation and the edge offset can move depth just outside a clip boundary.
+            const s_w95_view3 *view = scene->view;
+
+            if(!isfinite(pixel.z) || !w95_view3_prepare(&p, view, (s_w95_rect){0, 0, raster->width, raster->height})){
+                return false;
+            }
+
+            double near_z = view->perspective ? 1.0 / view->near_clip : -view->near_clip;
+            double far_z = view->perspective ? 1.0 / view->far_clip : -view->far_clip;
+            pixel.z = fmax(far_z, fmin(near_z, pixel.z));
+
+            if(!w95_view3_unproject(&p, pixel, &point)){
                 return false;
             }
 
@@ -31675,7 +31885,21 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
             ctx->input.wheel_y = 0;
         }
 
+        bool indicator = scene->view->indicator;
+        scene->view->indicator = indicator && !scene->hide_axes;
+
+        if(scene->view->indicator){
+            for(int i = 0; i < 3; ++i){
+                if(w95_contains(w95_view3_button(area, i), mx, my)){
+                    viewport.action.clicked = false;
+                    viewport.action.hovered = false;
+                    break;
+                }
+            }
+        }
+
         w95_view3_input(scene->view, ctx, viewport);
+        scene->view->indicator = indicator;
     }
 
     size_t pixels = (size_t)area.w * area.h;

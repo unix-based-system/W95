@@ -76,6 +76,8 @@ The `type` member of `s_w95_sheet_value` selects which member to use. `W95_SHEET
 
 ## Formatting and permissions
 
+The active [theme](themes.md) supplies the header, field, alternate row and selection colors. Pair a fixed background with a fixed foreground for legibility in both built-ins. The [side-by-side order sheets](widgets/sheet-themes.png) use the same custom yellow reorder highlight and indigo heading.
+
 Call `w95_sheet_set_style(sheet, range, &style)` to assign a complete `s_w95_sheet_style`. The latest matching style wins, and `w95_sheet_style` retrieves it for a cell. Passing NULL removes the assignment for that exact rectangle. A zero style restores defaults on a subrange without changing any values. The view then calls its optional `style` callback with a temporary copy. Selection and disabled colors take priority over the resulting colors.
 
 | Style members | Meaning |
