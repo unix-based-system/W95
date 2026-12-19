@@ -146,7 +146,9 @@ Set `scene.hide_axes = true` to skip all camera decorations including preset but
 
 ### Placement and fitting
 
-The scene draws rear gridlines and the outline before the data. Axis lines, tick marks, horizontal glyphs, bold titles and preset buttons follow the raster. Each axis uses a visible outside edge of the projected box. The previous edge receives a small preference in near ties. Label placement measures the text in logical pixels and avoids earlier labels, the legend and preset buttons. If the axis points into the screen, leaves the plot or lacks space for its title, a compact range key can appear in the corner. With custom positions the key shows just the title. Very small panels can omit annotations. Zooming never reinterprets screen coordinates as data values.
+The scene draws rear gridlines and the outline before the data. Axis lines, tick marks, horizontal glyphs, bold titles and preset buttons follow the raster. During rotation each axis stays on its current outside edge while that edge remains visible and has room for a scale. When a face turns away, W95 prefers a replacement edge on the same side of the projected box. Reset restores the initial layout.
+
+Tick marks stay at their projected data positions. If a number would overlap another label, the legend or a preset button, W95 tries moving the text a few pixels along the axis or farther out. It reuses the offset while it still fits. If the axis points into the screen, leaves the plot or lacks room for its title or any automatic numbers, a compact range key can appear in the corner. With custom positions the key shows just the title. Very small panels can omit annotations. Zooming never reinterprets screen coordinates as data values.
 
 `w95_view3_axes` draws both passes together for custom drawing. Use distinct `w95_push_id` scopes for independent standalone views, matching each push with `w95_pop_id`. Scene plots already scope the [cached ticks and edge preference](scene-cache.md#axis-layout) by plot ID.
 

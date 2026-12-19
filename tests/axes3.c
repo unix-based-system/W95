@@ -182,6 +182,99 @@ static void test_label_layout(void){
 
 /*========================================================================*/
 
+//<----- rolling about the line of sight preserves the silhouette and all tick spacing.
+static void test_column_roll(s_w95 *ctx, s_w95_view3 view, double angle, double elevation, double zoom){
+    view.zoom = zoom;
+    w95_view3_orbit(&view, angle, elevation);
+    s_w95_quat3 q = view.rotation;
+    s_w95_view3_frame initial = test_axis_frame(ctx, &view, 607, 473);
+    int targets[3];
+
+    for(int i = 0; i < 3; ++i){
+        targets[i] = initial.ticks[i].target;
+    }
+
+    for(int k = 1; k <= 1440; ++k){
+        double half = k * 3.141592653589793 / 1440;
+        double a = cos(half), b = sin(half);
+        view.rotation = (s_w95_quat3){a * q.x - b * q.y, a * q.y + b * q.x, a * q.z + b * q.w, a * q.w - b * q.z};
+        s_w95_view3_frame frame = test_axis_frame(ctx, &view, 607, 473);
+        size_t expected = 3;
+
+        for(int i = 0; i < 3; ++i){
+            assert(frame.edges[i].start == initial.edges[i].start);
+            assert(frame.ticks[i].target == targets[i]);
+            expected += frame.ticks[i].count;
+        }
+
+        assert(frame.count == expected);
+    }
+}
+
+/*========================================================================*/
+
+static void test_rotating_columns(void){
+    const s_w95_point3 points[] = {{-1, -1, 0.8}, {1, 1, -0.5}};
+    s_w95_object3 columns = {.data = {.kind = W95_3D_BARS, .points = points, .count = 2, .size = {0.15, 0.15, 0.15}, .baseline = -0.85}};
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view};
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx && w95_scene3_fit(&scene, &columns, 1));
+    view.axes[0].label = "X (m)";
+    view.axes[1].label = "Y (m)";
+    view.axes[2].label = "Z (m)";
+
+    //<----- at zero azimuth the projected y and z directions coincide.
+    w95_view3_orbit(&view, 0, 0.9);
+    view.zoom = 1.13;
+    s_w95_view3_frame face = test_axis_frame(ctx, &view, 607, 473);
+    assert(face.count == 3 + face.ticks[0].count + face.ticks[1].count + face.ticks[2].count);
+
+    w95_view3_reset(&view);
+    s_w95_view3_frame home = test_axis_frame(ctx, &view, 607, 473);
+    test_column_roll(ctx, view, 0.28, 1.0, 1.18);
+    test_column_roll(ctx, view, -0.61, 0.9, 1.13);
+
+    //<----- cross the face boundary in both directions. the corner can change
+    //<----- while the outward normal should stay on the same side of the plot.
+    for(int lens = 0; lens < 2; ++lens){
+        view.perspective = lens != 0;
+        view.zoom = 1;
+        s_w95_view3_frame prior = {0};
+
+        for(int k = 0; k <= 720; ++k){
+            double angle = (180 - abs(360 - k)) * 3.141592653589793 / 180;
+            w95_view3_orbit(&view, angle, 0.5);
+            s_w95_view3_frame frame = test_axis_frame(ctx, &view, 607, 473);
+
+            for(int i = 0; i < 3; ++i){
+                s_w95_point n = frame.edges[i].normal, last = prior.edges[i].normal;
+                assert(frame.edges[i].start >= 0);
+                assert(!k || n.x * last.x + n.y * last.y > 0.5);
+            }
+
+            prior = frame;
+        }
+    }
+
+    view.perspective = false;
+    w95_view3_reset(&view);
+    s_w95_view3_frame reset = test_axis_frame(ctx, &view, 607, 473);
+    assert(reset.count == home.count);
+
+    for(int i = 0; i < 3; ++i){
+        assert(reset.edges[i].start == home.edges[i].start);
+    }
+
+    for(size_t i = 0; i < reset.count; ++i){
+        assert(reset.used[i].x == home.used[i].x && reset.used[i].y == home.used[i].y);
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 static bool test_ink(const s_w95 *ctx, s_w95_color color){
     s_w95_draw_data draw = w95_draw_data(ctx);
 
@@ -312,6 +405,7 @@ int main(int argc, char **argv){
 #ifndef W95_NO_SCENE3
     test_scene_fit();
     test_label_layout();
+    test_rotating_columns();
     test_axis_style();
     test_axis_sources();
 

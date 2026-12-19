@@ -29898,6 +29898,7 @@ typedef struct{
     double values[64];
     char labels[64][64];
     int widths[64];
+    uint8_t placements[64];
     int widest;
     char title[64];
     int title_width;
@@ -29906,12 +29907,14 @@ typedef struct{
     size_t count;
     s_w95_range range;
     double step;
+    s_w95_point normal;
     e_w95_scale scale;
     unsigned flags;
     int precision;
     int target;
     int previous;
     bool valid;
+    bool at_home;
 } s_w95_view3_ticks;
 
 typedef struct{
@@ -29925,12 +29928,14 @@ typedef struct{
 
 /*========================================================================*/
 
-//<----- prefer a supporting line of the projected box. a small bonus retains the current
-//<----- edge through near ties, but never keeps it on the inside of a rotating box.
+//<----- keep an axis on its visible edge during a roll. when a face turns away,
+//<----- prefer the new silhouette edge on the same side of the projected box.
 static s_w95_view3_edge w95_view3_axis_edge(const s_w95_view3_frame *frame, int axis, s_w95_point center, s_w95_rect clip){
     s_w95_view3_edge best = {.start = -1};
     double score = -DBL_MAX;
     int bit = 1 << axis;
+    const s_w95_view3_ticks *ticks = &frame->ticks[axis];
+    bool same_side = false;
 
     for(int k = 0; k < 8; ++k){
         if((k & bit) || !(frame->valid & (1u << k)) || !(frame->valid & (1u << (k | bit)))){
@@ -29957,7 +29962,7 @@ static s_w95_view3_edge w95_view3_axis_edge(const s_w95_view3_frame *frame, int 
         for(int j = 0; j < 8; ++j){
             s_w95_point c = frame->corners[j];
 
-            if((frame->valid & (1u << j)) && n.x * (c.x - a.x) + n.y * (c.y - a.y) > 0.75){
+            if((frame->valid & (1u << j)) && n.x * (c.x - a.x) + n.y * (c.y - a.y) > 1e-6){
                 outside = false;
                 break;
             }
@@ -29973,12 +29978,35 @@ static s_w95_view3_edge w95_view3_axis_edge(const s_w95_view3_frame *frame, int 
         double space = fmin(1.0, fmin(margin / (1 + 42 * fabs(n.x)), vertical / (1 + 30 * fabs(n.y))));
         double priority = visible + 24 * space + 16 * (axis == 2 ? -n.x : n.y);
 
-        if(frame->ticks[axis].previous == k + 1){
-            priority += 8;
+        //<----- a clipped endpoint can still leave most of the scale readable.
+        double x = 0.5 * (a.x + b.x) + n.x * W95_FONT_LINE;
+        double y = 0.5 * (a.y + b.y) + n.y * W95_FONT_LINE;
+        bool usable = visible >= fmin(0.5 * length, 3 * W95_FONT_LINE) && x >= clip.x && x < (double)clip.x + clip.w && y >= clip.y && y < (double)clip.y + clip.h;
+        bool aligned = usable && n.x * ticks->normal.x + n.y * ticks->normal.y > 0.5;
+
+        if(usable && ticks->previous == k + 1){
+            return (s_w95_view3_edge){k, n, a, b, length};
         }
 
-        if(priority > score){
+        //<----- at a face boundary, two scales can project onto the same segment.
+        //<----- compare twice the midpoint distance with the sum of the visible lengths
+        //<----- to favor adjacent segments over overlapping ones.
+        for(int i = 0; i < axis; ++i){
+            s_w95_view3_edge other = frame->edges[i];
+
+            if(n.x * other.normal.x + n.y * other.normal.y > 0.999){
+                double separation = hypot(a.x + b.x - other.a.x - other.b.x, a.y + b.y - other.a.y - other.b.y);
+                double extent = hypot(other.a.x - other.b.x, other.a.y - other.b.y);
+
+                if(separation + 1 < visible + extent){
+                    priority -= visible;
+                }
+            }
+        }
+
+        if((aligned && !same_side) || (aligned == same_side && priority > score)){
             best = (s_w95_view3_edge){k, n, a, b, length};
+            same_side = aligned;
             score = priority;
         }
     }
@@ -30025,15 +30053,22 @@ static void w95_view3_intervals(s_w95 *ctx, const s_w95_projection3 *p, s_w95_vi
     s_w95_view3_edge edge = frame->edges[i];
     double density = view->tick_density[i];
     double step = view->tick_step[i];
-    double spacing = W95_FONT_LINE * (1.25 + 0.15 * fabs(edge.normal.y));
+    //<----- a roll changes the screen direction but leaves the projected spacing intact.
+    double spacing = W95_FONT_LINE * 1.4;
     double intervals = edge.length * (density > 0 && isfinite(density) ? density : 1.0) / spacing;
     int target = step > 0 && isfinite(step) ? 0 : (int)fmax(2, fmin(32, floor(intervals + 0.5)));
 
-    if(target && ticks->target >= 2 && fabs(intervals - ticks->target) < 0.7){
+    if(target && ticks->previous && ticks->target >= 2 && fabs(intervals - ticks->target) < 0.7){
         target = ticks->target;
     }
 
-    ticks->previous = edge.start + 1;
+    bool new_edge = ticks->previous != edge.start + 1;
+
+    if(edge.start >= 0){
+        ticks->normal = edge.normal;
+        ticks->previous = edge.start + 1;
+    }
+
     const char *title = a->label ? a->label : "";
 
     if(strcmp(title, ticks->title) || (!*title && ticks->title_width)){
@@ -30055,9 +30090,14 @@ static void w95_view3_intervals(s_w95 *ctx, const s_w95_projection3 *p, s_w95_vi
     }
     if(ticks->valid && !a->format && ticks->target == target && ticks->step == step && ticks->scale == a->scale && ticks->flags == a->flags &&
         ticks->precision == a->precision && ticks->range.min == a->range.min && ticks->range.max == a->range.max){
+        if(new_edge){
+            memset(ticks->placements, 0, sizeof(ticks->placements));
+        }
+
         return;
     }
 
+    memset(ticks->placements, 0, sizeof(ticks->placements));
     ticks->widest = 0;
     ticks->key_width = 0;
     ticks->target = target;
@@ -30140,7 +30180,7 @@ static bool w95_view3_place(s_w95 *ctx, s_w95_view3_frame *frame, s_w95_point po
     }
 
     s_w95_rect box = {(int)lround(left), (int)lround(top), width, W95_FONT_LINE};
-    s_w95_rect padded = w95_inset(box, -2);
+    s_w95_rect padded = w95_inset(box, title ? -2 : -1);
 
     for(size_t i = 0; i < frame->count; ++i){
         if(w95_overlaps(padded, frame->used[i])){
@@ -30165,10 +30205,45 @@ static bool w95_view3_place(s_w95 *ctx, s_w95_view3_frame *frame, s_w95_point po
 
 /*========================================================================*/
 
+//<----- only move the text. try the previous offset first to avoid oscillation when
+//<----- neighboring glyphs round to different logical pixels during a drag.
+static void w95_view3_number(s_w95 *ctx, s_w95_view3_frame *frame, s_w95_point start, s_w95_point n, int gap, const char *label, int width, uint8_t *placement){
+    s_w95_rect clip = ctx->clip;
+
+    if(width <= 0 || width >= clip.w - 2 || clip.h <= W95_FONT_LINE + 2 || frame->count == sizeof(frame->used) / sizeof(frame->used[0])){
+        return;
+    }
+    if(start.x < clip.x || start.x > (double)clip.x + clip.w || start.y < clip.y || start.y > (double)clip.y + clip.h){
+        return;
+    }
+
+    //<----- test nearby positions along the tangent before moving a row outward.
+    static const int offsets[] = {0, -2, 2, -4, 4, -6, 6};
+    const int count = sizeof(offsets) / sizeof(offsets[0]);
+    const int rows = 7;
+    int prior = placement ? *placement : 0;
+
+    for(int k = 0; k < count * rows; ++k){
+        int choice = k == 0 ? prior : k == prior ? 0 : k;
+        double shift = offsets[choice % count];
+        s_w95_point pt = {start.x + shift * n.y, start.y - shift * n.x};
+
+        if(w95_view3_place(ctx, frame, pt, n, gap + 4 * (choice / count), label, width, false)){
+            if(placement){
+                *placement = (uint8_t)choice;
+            }
+
+            return;
+        }
+    }
+}
+
+/*========================================================================*/
+
 static void w95_view3_axis_ticks(s_w95 *ctx, const s_w95_projection3 *p, s_w95_view3_frame *frame, int i, bool grid){
     const s_w95_view3 *view = p->view;
     const s_w95_axis *a = &view->axes[i];
-    const s_w95_view3_ticks *ticks = &frame->ticks[i];
+    s_w95_view3_ticks *ticks = &frame->ticks[i];
     s_w95_view3_edge edge = frame->edges[i];
     unsigned bit = 1u << i;
     bool marks = !(a->flags & W95_AXIS_NO_TICKS);
@@ -30237,11 +30312,16 @@ static void w95_view3_axis_ticks(s_w95 *ctx, const s_w95_projection3 *p, s_w95_v
                 }
 
                 int width = ticks->valid ? ticks->widths[j] : w95_text_width(ctx, label);
-                double gap = major ? tick + 3 : 3;
+                int gap = major ? tick + 3 : 3;
 
-                if(!w95_view3_place(ctx, frame, start, edge.normal, gap, label, width, false) && (value == a->range.min || value == a->range.max)){
-                    w95_view3_place(ctx, frame, start, edge.normal, gap + 10, label, width, false);
+                //<----- use a common column for oblique axes so short numbers do not
+                //<----- displace their longer neighbors along the edge.
+                if(ticks->valid){
+                    double shift = fmax(-1.0, fmin(1.0, 1.8 * edge.normal.x));
+                    start.x += (ticks->widest - width) * shift * (1 - fabs(edge.normal.x)) * 0.5;
                 }
+
+                w95_view3_number(ctx, frame, start, edge.normal, gap, label, width, ticks->valid ? &ticks->placements[j] : NULL);
             }
         }
 
@@ -30268,6 +30348,10 @@ static void w95_view3_background(s_w95 *ctx, const s_w95_projection3 *p, s_w95_v
     s_w95_point center = {0};
     int count = 0;
 
+    //<----- a reset must reproduce the initial edge and tick layout regardless of the previous drag.
+    s_w95_quat3 rotation = view->rotation, home = view->home;
+    bool at_home = rotation.x == home.x && rotation.y == home.y && rotation.z == home.z && rotation.w == home.w && view->zoom == 1 && !view->pan.x && !view->pan.y;
+
     for(int i = 0; i < 8; ++i){
         s_w95_point3 pixel;
 
@@ -30280,6 +30364,15 @@ static void w95_view3_background(s_w95 *ctx, const s_w95_projection3 *p, s_w95_v
     }
 
     for(int i = 0; i < 3; ++i){
+        s_w95_view3_ticks *ticks = &frame->ticks[i];
+
+        if(at_home && !ticks->at_home){
+            ticks->previous = 0;
+            ticks->normal = (s_w95_point){0};
+        }
+
+        ticks->at_home = at_home;
+
         if(!(view->hidden_axes & (1u << i))){
             frame->edges[i] = w95_view3_axis_edge(frame, i, center, ctx->clip);
             w95_view3_intervals(ctx, p, frame, i);
@@ -30311,7 +30404,7 @@ static void w95_view3_background(s_w95 *ctx, const s_w95_projection3 *p, s_w95_v
 
 //<----- use a range key for end-on axes and edges beyond the viewport. never position
 //<----- tick marks at substitute coordinates on the border of the widget.
-static void w95_view3_range_key(s_w95 *ctx, s_w95_view3_frame *frame, const s_w95_axis *a, int axis){
+static void w95_view3_range_key(s_w95 *ctx, s_w95_view3_frame *frame, const s_w95_axis *a, int axis, bool title_drawn){
     const char *title = a->label ? a->label : "";
     s_w95_view3_ticks *ticks = &frame->ticks[axis];
     int width = ticks->title_width;
@@ -30328,6 +30421,8 @@ static void w95_view3_range_key(s_w95 *ctx, s_w95_view3_frame *frame, const s_w9
         if(ticks->key_width && ticks->key_width < ctx->clip.w - 8){
             title = ticks->key;
             width = ticks->key_width;
+        }else if(title_drawn){
+            return;
         }
     }
 
@@ -30360,6 +30455,8 @@ static void w95_view3_foreground(s_w95 *ctx, const s_w95_projection3 *p, s_w95_v
         }
     }
 
+    unsigned keyed = 0;
+
     for(int i = 0; i < 3; ++i){
         if(view->hidden_axes & (1u << i)){
             continue;
@@ -30369,7 +30466,8 @@ static void w95_view3_foreground(s_w95 *ctx, const s_w95_projection3 *p, s_w95_v
         s_w95_view3_edge edge = frame->edges[i];
 
         if(edge.start < 0 || edge.length < W95_FONT_LINE){
-            w95_view3_range_key(ctx, frame, a, i);
+            w95_view3_range_key(ctx, frame, a, i, false);
+            keyed |= 1u << i;
             continue;
         }
 
@@ -30382,7 +30480,8 @@ static void w95_view3_foreground(s_w95 *ctx, const s_w95_projection3 *p, s_w95_v
             const s_w95_view3_ticks *ticks = &frame->ticks[i];
             int width = ticks->title_width;
             double clearance = fabs(edge.normal.x) * (ticks->valid ? ticks->widest : 24) + fabs(edge.normal.y) * W95_FONT_LINE;
-            double gap = a->flags & W95_AXIS_NO_LABELS ? 8 : 16 + clearance;
+            double reserve = fmin(12, fmax(0, (edge.length - 100) * 0.2));
+            double gap = a->flags & W95_AXIS_NO_LABELS ? 8 : 16 + clearance + reserve;
             bool placed = false;
 
             for(size_t k = 0; k < sizeof(positions) / sizeof(positions[0]); ++k){
@@ -30396,14 +30495,21 @@ static void w95_view3_foreground(s_w95 *ctx, const s_w95_projection3 *p, s_w95_v
             }
 
             if(!placed){
-                w95_view3_range_key(ctx, frame, a, i);
+                w95_view3_range_key(ctx, frame, a, i, false);
+                keyed |= 1u << i;
             }
         }
     }
 
     for(int i = 0; i < 3; ++i){
         if(!(view->hidden_axes & (1u << i))){
+            const s_w95_axis *a = &view->axes[i];
+            size_t before = frame->count;
             w95_view3_axis_ticks(ctx, p, frame, i, false);
+
+            if(frame->count == before && !(keyed & (1u << i)) && !(a->flags & W95_AXIS_NO_LABELS) && frame->ticks[i].valid){
+                w95_view3_range_key(ctx, frame, a, i, true);
+            }
         }
     }
 

@@ -519,6 +519,7 @@ The optional `w95_select3_fn` callback `select(user, hit)` receives the new sele
 
 - Drag left to orbit, Shift-left to pan, middle-drag or wheel to zoom, double-left-click to reset. Configure the `rotate_button`, `pan_button`, `zoom_button`, corresponding `_mod` and `_sensitivity` fields and `wheel_mod`. [Binding rules and input flags](docs/camera.md#mouse-controls) include per-action locks and an ImPlot3D-style mapping.
 - Numerical labels are on by default. Each `axes[i]` uses the ordinary 2D specification. The view adds `tick_density[i]`, transformed `tick_step[i]`, `minor_ticks[i]`, visibility masks, rear planes, grid styles, individual box edges and origin highlighting. Set `scene.hide_axes` for geometry without the box, ticks, grids and orientation buttons.
+- Each plot ID retains its axis edges and numeric label offsets across frames. Give independent standalone calls to `w95_view3_axes` distinct `w95_push_id` scopes and balance them with `w95_pop_id`. Scene widgets use the plot ID automatically.
 
 The [camera reference](docs/camera.md) includes a viewport example, projection conventions, axis configuration and indexed solid generation.
 
