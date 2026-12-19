@@ -2,6 +2,8 @@
 
 The public declarations appear at the beginning of the header. GUI functions take an explicit `s_w95 *ctx`. Spreadsheet model functions operate directly on an `s_w95_sheet`. Coordinates are integer logical pixels with the origin at the desktop’s upper left. A rectangle includes its left and top edges and ends just before `x + w` and `y + h`. [Public declarations](w95.h)
 
+[Build options](#build-options) · [Themes](#themes-and-style-scopes) · [Controls](#controls) · [Tables](#tables) · [Nodes](#node-editor) · [Plotting](#plotting) · [Scalar colors and legends](#scalar-colors-markers-and-legends) · [3D scenes](#interactive-3d-scenes) · [Export](#plot-and-geometry-export) · [Adapters](#platform-and-rendering-adapters)
+
 ## Extended widget architecture
 
 | Subsystem | Ownership and integration |
@@ -28,7 +30,31 @@ The public declarations appear at the beginning of the header. GUI functions tak
 
 The application owns widget values, edit buffers, menu descriptions and image handles. The context owns focus, interaction capture, window state, layout stacks and reusable draw buffers. Finish using backend adapters before destroying their context.
 
-Define implementation settings before including the header with `W95_IMPLEMENTATION`. `W95_DEPTH` defaults to 64 for scoped stacks, `W95_MAX_WINDOWS` to 48 for child window slots, and `W95_MENU_DEPTH` to 8 for nested menu panels. `W95_ASSERT(condition)` defaults to the standard C assertion.
+## Build options
+
+Define `W95_IMPLEMENTATION` in one C99 translation unit. Set optional subsystem macros before the first include and use the same configuration in every C or C++ translation unit. All four subsystems below are included by default. See [optional configurations and C++ linking tests](docs/optional.md).
+
+| Define | Effect |
+| --- | --- |
+| `W95_NO_NODES` | Omits the retained graph editor, its layout operations and diagram exports. Trees and hierarchy controls remain available. |
+| `W95_NO_RESAMPLE` | Omits the CPU sampling API and cache. Image widgets and codecs remain independent. |
+| `W95_NO_SCENE3` | Omits interactive 3D views, scene rendering, indexed solid generation and geometry export. The orthographic `w95_plot_spatial`, `w95_project3` and low-level raster functions remain available. |
+| `W95_NO_IMAGES` | Omits bitmap codecs, plot encoding, bitmap upload and framebuffer capture helpers. Raw texture upload and the resampler remain independent. |
+
+For finer [codec control](docs/images.md), use `W95_NO_IMAGE_FILES`, `W95_NO_PNG_DECODE`, `W95_NO_PNG_ENCODE`, `W95_NO_JPEG_DECODE` or `W95_NO_JPEG_ENCODE`. The implementation defaults to 48 child window slots (`W95_MAX_WINDOWS`) and eight nested menu panels (`W95_MENU_DEPTH`). `W95_ASSERT(condition)` defaults to the standard C assertion. Recompile all translation units when upgrading because public descriptors have gained fields.
+
+## Themes and style scopes
+
+New contexts start with `W95_THEME_CLASSIC`. Call `w95_theme_apply(ctx, W95_THEME_DARK)` before frame submission for a consistent switch across all windows. Theme changes retain control metrics, window options, selections, camera state and application data. See [theme registration, scoped previews and color roles](docs/themes.md) and [UI memory measurements](docs/ui-performance.md).
+
+| Call | Contract |
+| --- | --- |
+| `w95_theme_get(ctx, id, &style)` | Copies a built-in or registered palette into the caller’s `s_w95_style`, keeping the current metrics and window options. Invalid IDs or null arguments return false and leave the output untouched. |
+| `w95_theme_register(ctx, &style)` | Copies the palette and returns an ID local to this context, starting at `W95_THEME_CUSTOM`. Returns −1 on failure. Entries live until context destruction. Modify a retrieved copy to define another preset. |
+| `w95_theme_apply(ctx, id)` | Applies the palette without allocating. Returns false for a null context or invalid ID. Existing draw commands retain their colors. |
+| `w95_style_push(ctx, &style)`, `w95_style_pop(ctx)` | Push saves the active GUI and plot styles and installs a complete style copy, including metrics. Pop restores the saved pair. Both return false on invalid arguments. Push can fail on allocation and pop can fail on an empty stack. Balance each successful push, even across frames. |
+
+Scope a whole container or plot through its end call. Individual plot colors that still equal their previous defaults follow the theme. To pin an identical color, assign it after applying the palette. Keep custom colormap arrays alive while any active or saved plot style refers to them.
 
 ## Identities and input
 
@@ -133,9 +159,9 @@ See the [example](demo_resample.c) and [accuracy and performance checks](docs/re
 
 Call `w95_workspace(ctx, rect)` each frame before submitting child windows. Reserve space for application menus and status bars when choosing this rectangle. Hit testing starts with the preceding frame’s window geometry. Submit an externally opened modal before interactive siblings on the frame when it first appears so it can take ownership of that input sample. Use a unique full title for each window. A hidden suffix lets two windows share a caption.
 
-Active title bars fade horizontally from `w95_style(ctx)->title` to `title_end`. The default colors are navy (`#0A246A`) and light blue (`#A6CAF0`). Set `title_end` to zero for a solid active title bar. Inactive title bars use `inactive_title`.
+Active title bars fade horizontally from `w95_style(ctx)->title` to `title_end`. The classic colors are navy (`#0A246A`) and light blue (`#A6CAF0`). Set `title_end` to zero for a solid active title bar. Inactive title bars use `inactive_title`.
 
-The default desktop color is Marine Blue (`#365880`). Window shadows are off by default. Set `w95_style(ctx)->window_shadows = true;` before submitting windows to draw a translucent shadow three logical pixels down and to the right, clipped to the workspace. Clicks pass through the shadow.
+The classic desktop color is Marine Blue (`#365880`). Window shadows are off by default. Set `w95_style(ctx)->window_shadows = true;` before submitting windows to draw a translucent `window_shadow` three logical pixels down and to the right, clipped to the workspace. Clicks pass through the shadow.
 
 By default, the workspace contains each window. Set `w95_style(ctx)->window_overflow = true;` before submitting windows to let ordinary, restored children move or resize across any workspace edge. Configured size limits and the workspace width and height still bound their size. The workspace clips the window frame, contents and shadow. Only the visible part accepts new pointer interactions. A drag already in progress keeps its capture. Modal dialogs, maximized windows, minimized title bars, and the cascade and tile commands use the workspace bounds.
 
@@ -200,7 +226,7 @@ The provider callback takes a directory ID and fills an `s_w95_file_listing` wit
 
 Users can browse icons or details, enter folders, go up, or type a filename. Open accepts an existing file. Save accepts a new name and asks for confirmation before returning an existing file. Name matching is case-sensitive and names are single components. The host performs the actual read or write. The Widget Gallery's **Open and save files** page demonstrates the full flow with in-memory documents.
 
-The supplementary palette provides packed RGBA constants usable wherever an `s_w95_color` is accepted: `W95_COLOR_GREEN`, `W95_COLOR_BLUE`, `W95_COLOR_RED`, `W95_COLOR_ORANGE`, `W95_COLOR_YELLOW`, `W95_COLOR_INDIGO` and `W95_COLOR_VIOLET`. The built-in status lights and level meter use these colors. The system colors in `s_w95_style` can still be themed independently.
+The supplementary palette provides packed RGBA constants for `s_w95_color` values, including `W95_COLOR_GREEN`, `W95_COLOR_BLUE`, `W95_COLOR_RED`, `W95_COLOR_ORANGE`, `W95_COLOR_YELLOW`, `W95_COLOR_INDIGO` and `W95_COLOR_VIOLET`. The built-in status lights and level meter use these colors. The system colors in `s_w95_style` can still be themed independently.
 
 ### Tables
 
@@ -305,7 +331,8 @@ For embedded controls supply `content_height`, `content` and `user` on a node. W
 ### Presentation, layout and traversal
 
 - `w95_nodes_state(editor, id)` returns per-node state. Set `x` and `y` to move a node in graph units. Read measured `w` and `h` after layout or drawing. Use `selected`, `collapsed` and `hidden` for selection, folding and application-defined filtering. `w95_nodes_collapse` changes the folded state of all nodes. Check link selection with `w95_nodes_link_selected` and clear all selections with `w95_nodes_clear_selection`.
-- `w95_nodes_view(editor)` returns the instance's presentation settings. Change `background`, `minor_color`, `major_color`, grid spacing `grid`, major interval `major`, `snap`, `minimap`, `labels` and `overview`. Supply finite pan offsets and a positive `zoom` between `min_zoom` and `max_zoom`.
+- `w95_nodes_view(editor)` returns the instance's presentation settings. Change `background`, `minor_color`, `major_color`, grid spacing `grid`, major interval `major`, `snap`, `minimap`, `labels` and `overview`. Supply finite pan offsets and a positive `zoom` between `min_zoom` and `max_zoom`. Zero canvas and grid colors follow the context theme.
+- Port and link `color` values remain fixed. A nonzero `dark_color` overrides the corresponding color when the active style has `dark_palette` set. Standalone diagram export uses the regular colors.
 - `w95_nodes_screen` maps graph points to absolute W95 coordinates. The transformation adds the canvas origin and the pan in logical pixels to the graph coordinates multiplied by zoom. `w95_nodes_graph` inverts this transformation. Both use the last submitted canvas rectangle. `w95_nodes_zoom` takes a positive factor around the center. `w95_nodes_reset` restores zero pan and unit zoom within limits. `w95_nodes_fit(editor, selected)` frames the visible graph or the selection and can be requested before the first frame.
 - Request `w95_nodes_layout(editor, vertical, gap_x, gap_y)` explicitly with nonnegative spacing. False places ranks left to right and true places them top to bottom. Nested groups and disconnected components are laid out separately. The ranking pass breaks cycles for placement only and uses neighboring ranks to reduce crossings. `w95_nodes_align(editor, vertical)` aligns the selected nodes' left edges when true and top edges otherwise.
 - `w95_nodes_search(editor, query)` sets `matched` from the title, subtitle, body or tooltip and returns the count. Pass an empty query to clear matches. `w95_nodes_next_match(editor, backward)` skips hidden results, expands group ancestors, selects the match and fits it. It returns zero if no match is available. Repeat the search after updating the text.
@@ -333,7 +360,12 @@ Start a plot with `w95_plot_begin(ctx, label, flags)`. It consumes one layout sl
 `w95_xy(x, y, n)` borrows double arrays. Pass NULL for X to use indices. Set `x_start` and `x_step` to change origin and spacing (zero step selects 1). For other layouts construct `s_w95_values` directly. The following views read two fields from a wrapped array without an intermediate copy.
 
 ```c
-typedef struct { double seconds; float volts; } s_reading;
+typedef struct{
+    double seconds;
+    float volts;
+} s_reading;
+
+/*========================================================================*/
 
 static s_w95_xy reading_view(const s_reading *ring, size_t count, size_t capacity, size_t oldest){
     if(!count){
@@ -362,11 +394,29 @@ static s_w95_xy reading_view(const s_reading *ring, size_t count, size_t capacit
 | `range`, `flags` | Auto-fit follows finite, visible-series data until navigation freezes the viewport. `W95_AXIS_MANUAL` supplies an initial or changed range. Add `W95_AXIS_LOCK` to prevent interactive movement. `W95_AXIS_LOCK_MIN` and `W95_AXIS_LOCK_MAX` fix individual ends. `W95_AXIS_RANGE_FIT` restricts point-based fitting to the visible span of the perpendicular axis when that axis has fixed limits. Equal endpoints are expanded where representable. |
 | `limits`, `min_span`, `max_span` | Bound the viewport extent and zoom. Zero-initialized constraints leave the range unconstrained. |
 | `ticks`, `tick_labels`, `tick_count` | Use explicit positions, custom names, or a set of labels indexed from zero. `w95_plot_ticks` generates tick locations into a caller-owned bounded array. |
-| `precision`, `format`, `user` | Configure numeric digits, set `W95_AXIS_SCIENTIFIC`, or provide a formatter that writes to the supplied buffer. |
+| `precision`, `format`, `user` | Configure numeric digits or select `W95_AXIS_SCIENTIFIC` or `W95_AXIS_ENGINEERING` for exponential notation. Engineering exponents are multiples of three. A custom formatter that writes to the supplied buffer takes precedence. |
 | Axis presentation | Use `W95_AXIS_OPPOSITE` for top/right placement, `W95_AXIS_INVERT` to reverse, or independently hide grid, ticks, and labels. `W95_PLOT_EQUAL` preserves equal primary-axis scale in transformed coordinates. |
 | `link` | Pass the same writable `s_w95_range` to share a viewport. An already valid linked range supplies the initial limits. Changes reach plots drawn earlier in submission order on their next frame. |
 
 An `s_w95_series` controls the legend name/ID, stroke and fill color, opacity, line pattern, thickness, marker and size, axes, drawing order and flags. Zero-initialization selects defaults. Colors use the library’s packed RGBA format. Supply a fill with a zero alpha channel and nonzero RGB for a transparent fill. Lower `order` values draw first and equal values retain submission order. `W95_SERIES_HIDDEN` sets initial visibility. After submitting an item, use `w95_plot_set_visible` or `w95_plot_is_visible` with its key (the full label by default) to write or read the retained state. `W95_SERIES_NO_FIT` and `W95_SERIES_NO_LEGEND` independently exclude an item from fitting or legend display.
+
+### Scalar colors, markers and legends
+
+The [colormap and legend guide](docs/colormaps.md) shows a custom logarithmic ramp, a heatmap with a shared adjustable scale and an outside legend. The scalar map is separate from the categorical series palette.
+
+| Call | Contract |
+| --- | --- |
+| `w95_colormap(kind)` | Returns a descriptor borrowing static stops for one of 16 built-ins, from `W95_MAP_CATEGORICAL` through `W95_MAP_QUALITATIVE`. Iterate up to `W95_MAP_COUNT`, exclusive. Unknown values fall back to categorical. |
+| `w95_color_value(&scale, value)` | Maps one measurement through an `s_w95_color_scale` to packed RGBA. Defaults to linear interpolation and clamping. Use `logarithmic`, `reversed`, `invalid`, `under`, `over` and `discard_outside` to customize it. A null scale returns zero. |
+| `w95_color_range(&scale, values)` | Scans a borrowed numeric view and fits the range to finite samples, excluding nonpositive log values. Returns false without changing the range if the scale is missing or no sample qualifies. |
+| `w95_colorbar(ctx, label, &scale, units)` | Places a live scale in one slot. Hover for values, use the wheel to zoom or activate to reverse. Returns true on a user change. Keep the mutable scale between frames. The optional units string is borrowed for this call. |
+| `w95_plot_legend_hovered(ctx, key)` | Tests the borrowed series key during drawing or after plot end until the next successful plot begin. Unknown or null keys return false. |
+
+Set `s_w95_series.scale` to share a scale between supported scalar plots. A supplied scale takes precedence over positional ranges. Keep it and its stops valid through plot end. A null pointer keeps the item’s usual color mapping. For custom maps, `s_w95_colormap.discrete` selects equal-width color bins.
+
+Set `marker` to `W95_MARKER_AUTO` to cycle symbols by series, or select a specific shape such as `W95_MARKER_ASTERISK`, `W95_MARKER_VERTICAL` or `W95_MARKER_HORIZONTAL`. Zero `marker_fill` inherits the normal ink. Nonzero `marker_outline` adds a one-pixel border or colors an open symbol’s stroke.
+
+Local legends default to a vertical list at the upper right. Set `legend_position` to a corner or edge midpoint. Combine `W95_LEGEND_HORIZONTAL` and `W95_LEGEND_OUTSIDE` in `legend_flags` for a separate row. Nonzero `legend_text`, `legend_background` and `legend_border` override theme colors. Click to toggle, Ctrl-click to isolate, right-click for visibility controls and scroll to reach overflow entries. Use `W95_LEGEND_NO_BUTTONS` or `W95_LEGEND_NO_HIGHLIGHT` to disable those controls or hover emphasis.
 
 ### Built-in items
 
@@ -446,6 +496,36 @@ w95_plot_contour(ctx, (s_w95_series){.label = "Temperature"}, grid, w95_values(s
 
 Streamlines integrate the normalized bilinearly interpolated velocity with a midpoint step limited by grid boundaries. Each direction takes at most 4,096 steps. Missing vectors, stagnation and domain boundaries terminate a trace. Fitting uses the grid domain. All field plots participate in ordinary series visibility, axis selection, nearest-point picking and plot metrics.
 
+### Interactive 3D scenes
+
+Use [depth-tested scenes](docs/plots3d.md) for individually named objects sharing a depth buffer, interactive camera, independent XYZ axes and picking. The [orthographic spatial item](#spatial-plots) groups layers under one legend entry and emits ordinary draw-list geometry. It remains available with `W95_NO_SCENE3`.
+
+Initialize `s_w95_view3 camera = w95_view3_default();` once. Retain the camera and a zero-initialized `s_w95_scene3` with `scene.view = &camera`. Distinct scenes can share a camera. Give each `s_w95_object3` a non-null `series.label`, an optional stable `series.key`, a layer kind in `data.kind`, a position count in `data.count` and either `data.points` or compatible numeric views in `x`, `y`, `z`. Keep the scene, camera, objects, strings, sources and callback state alive through plot end.
+
+| Call | Contract |
+| --- | --- |
+| `w95_plot_scene3(ctx, &scene, objects, count)` | Submit once as the first item after a successful plot begin. Returns false outside submission, after another item, on invalid descriptors or on registration failure. Always end a successfully opened plot. Rendering and input run at plot end. Read `scene.area`, `hovered`, `selected` and `cache_hit` afterward. |
+| `w95_scene3_render(ctx, &scene, objects, count, &raster, background)` | Clears and renders geometry at the supplied raster resolution. Returns false for invalid input or projection. Borrows all arguments during the call. Uses series visibility flags and omits interactive decorations and text. Supply an ID buffer for picking. |
+| `w95_scene3_pick(&scene, objects, count, &raster, x, y, &hit)` | Queries a local integer pixel with the same view, object order and data used for rendering. Returns false on invalid input or a miss. A valid `s_w95_hit3` contains zero-based object and element indices, a data-space point and a scalar. Quads and grid cells each have two triangle IDs. |
+
+All [spatial layer kinds](#spatial-plots) are available in scenes. Scenes also accept independent point triples (`W95_3D_TRIANGLES`), ordered groups of four corners (`W95_3D_QUADS`), textured quads with packed RGBA8 pixels, width and height (`W95_3D_IMAGE`) and screen-facing labels anchored at XYZ positions (`W95_3D_TEXT`). Supply a `scalar` view for measurements independent of Z. Mesh options include `normals`, `light`, `faces`, `edges`, `wire` and `cull`. Set `clip_box` for axis limits or supply up to six additional planes, keeping points where `dot(normal, point) + offset >= 0`.
+
+The optional `w95_select3_fn` callback `select(user, hit)` receives the new selection, including an invalid hit for empty space. The optional `w95_upload3_fn` callback `upload(user, raster)` borrows the read-only raster for one call. Return a host texture valid through draw-list consumption, or zero to draw software spans. The host owns the texture. A nonzero `revision` enables per-plot raster reuse. Advance it whenever any borrowed dataset or getter output changes. See [invalidation, texture reuse and cache costs](docs/scene-cache.md).
+
+#### Camera, axes and measurements
+
+The [camera reference](docs/camera.md) includes a viewport example, projection conventions, axis configuration and indexed solid generation.
+
+| Calls | Use |
+| --- | --- |
+| `w95_view3_default()`, `w95_view3_fit(&view, points, count)` | Start with an equal-unit isometric orthographic view. Set `perspective` for a perspective lens. Fit scans the borrowed points, respects locked axes and returns false if no usable fit exists. |
+| `w95_view3_preset`, `w95_view3_orbit`, `w95_view3_turn`, `w95_view3_reset` | Choose a standard orientation, set azimuth and elevation in radians, interpolate toward a quaternion or restore home orientation, pan and zoom. |
+| `w95_view3_input(&view, ctx, viewport)` | Routes trackball rotation, Shift-drag panning, wheel zoom and double-click reset in a custom viewport. Returns true on handled input. Scene widgets handle this internally. |
+| `w95_view3_prepare(&projection, &view, area)`, `w95_view3_axes(ctx, &projection)` | Prepare a transform and draw axis decorations. Use the projection only after success. It borrows the unchanged view, including axis strings and ticks. Prepare again after a resize or camera change. |
+| `w95_view3_project`, `w95_view3_unproject` | Convert between XYZ and pixel XY plus depth. Larger depth is closer. Check the boolean result for clipping or invalid input. Keep the depth for the inverse operation. |
+| `w95_distance3(a, b, &delta)`, `w95_angle3(u, v)` | Return Euclidean length with optional signed components and the unsigned angle between directions in radians. A zero direction yields NaN. |
+| `w95_revolve3` | Query output counts, then fill caller-owned positions, optional normals and triangle indices for spheres, frustums, cones, cylinders or discs. Reserve three indices per triangle. |
+
 ### Spatial plots
 
 Call `w95_plot_spatial(ctx, series, camera, layers, count)` inside an ordinary plot. A scene shares the series legend entry, visibility, axes, stroke, marker, fill, and opacity. Put overlapping layers in the same submission so their primitives share the depth sort. Layer descriptors are copied. The XYZ points, triangle indices, vectors, colors, and contour levels must remain valid through `w95_plot_end`.
@@ -492,6 +572,16 @@ if(w95_raster3_clear(&buffer, W95_RGBA(0, 0, 0, 255))){
 }
 ```
 
+### Plot and geometry export
+
+| Call | Contract |
+| --- | --- |
+| `w95_plot_bounds(ctx)` | Read immediately after ending the desired plot. Returns its full logical rectangle including decorations. `w95_plot_area(ctx)` gives the inner data rectangle. Save either rectangle before beginning another plot. |
+| `w95_plot_encode(&frame, bounds, scale, format, &out, options, &error)` | Borrows a captured top-down RGBA8 bitmap and encodes the fully contained rectangle as PNG or JPEG with positive integer framebuffer scale. Returns false on invalid input or encoding error. Pass a fresh output buffer and release successful output with `w95_image_buffer_free(&out)`. See [capture and image encoding](docs/images.md). |
+| `w95_geometry_export(&object, format, write, user)` | Streams one original dataset as `W95_GEOMETRY_CSV` or a triangle mesh as `W95_GEOMETRY_OBJ`. The `w95_geometry_write_fn` callback borrows each line during the call. Invalid geometry, formatting failure or a rejected line returns false and may leave partial output. See [geometry formats, ownership and a C99 writer](docs/geometry-export.md). |
+
+Framebuffer crops include visible overlays and overlapping windows. Use `w95_scene3_render` with a caller-sized raster for independent geometry resolution. Geometry export uses source units regardless of the current view.
+
 ### Distributions and binned observations
 
 All four functions submit a standard legend series. Data views and explicit edges must remain valid through `w95_plot_end`. The library computes the distribution once for each visible series per submission and shares its result between fitting and drawing.
@@ -525,6 +615,8 @@ For segmented estimates, `hop` counts samples between segment starts and default
 
 ### Interaction and layout
 
+For 2D plots, `W95_PLOT_NO_NAVIGATION` suppresses pointer navigation and its context menu while keeping legend interaction available. Scene submission sets this flag automatically. Use `W95_PLOT_NO_INPUT` to disable plot input.
+
 Default gestures are left-drag to pan, wheel to zoom at the pointer, Shift-drag to select and zoom, Ctrl for X only, and Alt for Y only. The axis strip targets that axis. Double-click the plot or press F with the plot focused to fit. Right-click for fitting, crosshair and tooltip controls. Edit the context’s `s_w95_plot_bindings` to change pan/menu buttons, selection and axis modifiers, or the fit and cancel keys. Escape cancels an active box selection.
 
 Use `W95_PLOT_CROSSHAIR`, `W95_PLOT_COORDS` and `W95_PLOT_TOOLTIPS` to enable pointer feedback. To query the nearest sample without drawing a tooltip, enable `W95_PLOT_NEAREST`. After plot end, `w95_plot_pick` returns the point and its series label within twelve logical pixels. The label is valid until the next plot begins. Turn input, title or legend off with the corresponding `W95_PLOT_NO_*` flags. Use `w95_plot_drag` with `W95_DRAG_POINT`, `W95_DRAG_X`, `W95_DRAG_Y` or `W95_DRAG_RECT`. Supply two writable corners for a rectangle and one point for the other tools. Updated values are available after plot end. The drag helper’s return reports a change from the previous submission. `w95_plot_annotation` and `w95_plot_tag` add plot text and axis labels. Read the selection, visible ranges, mouse data position, logical pixel area and metrics immediately after ending the plot of interest. Each completed plot replaces the context’s current results.
@@ -539,12 +631,17 @@ For ascending finite X values, set `W95_DATA_SORTED` to allow binary searches du
 
 `w95_plot_metrics` gives item-processing and visible-sample counters and plot vertex, index and draw-command deltas. A fit visit and a drawing visit can both count a sample. The gallery reports plot construction time and the CPU time spent submitting the whole frame to the renderer. Measure GPU completion separately when profiling a backend. GUI allocator bytes are available from `w95_memory_used`. The Performance tab also accounts for its sample buffer.
 
-`w95_plot_style(ctx)` controls frame padding, background, axis/grid ink, marker size, line thickness, stroke antialiasing, tick length, selection color, legend corner, categorical palette and scalar colormap. Line antialiasing is on by default for all plot series, including sparklines and 3D strokes. The core emits the edge coverage as vertex alpha, so it works with any renderer that blends the draw buffer. Set `w95_plot_style(ctx)->antialias = false` for hard edges. Use a built-in categorical, sequential or diverging ramp, or borrow an array of RGBA colors through `s_w95_colormap`. Set `discrete` for steps between stops. Retain the color array while the style references it. Sample with `w95_plot_color`, select series ink with `w95_plot_palette`, and display a labeled scale with `w95_color_scale`. To scope changes, copy the style and restore it after ending the plot.
+`w95_plot_style(ctx)` controls frame padding, background, axis/grid ink, marker size, line thickness, stroke antialiasing, tick length, selection color, legend layout, categorical palette and scalar colormap. Draw-list strokes use antialiasing by default, including sparklines and projected spatial lines. The core emits the edge coverage as vertex alpha, so it works with any renderer that blends the draw buffer. Set `w95_plot_style(ctx)->antialias = false` for hard edges. Use a [built-in map](docs/colormaps.md) or borrow an array of RGBA colors through `s_w95_colormap`. Set `discrete` for steps between stops. Retain the color array while the style references it. Sample with `w95_plot_color`, select series ink with `w95_plot_palette`, and display a labeled scale with `w95_color_scale`. To scope changes, copy the style and restore it after ending the plot.
 
 A custom item has one callback. The engine selects the series’ axes before invoking it. Report finite extents on a fit pass. On a draw pass the data area is already clipped, and the shared primitives transform coordinates and batch their geometry. This example registers a horizontal interval with a marker at its endpoint.
 
 ```c
-typedef struct { s_w95_point start, end; } s_interval;
+typedef struct{
+    s_w95_point start;
+    s_w95_point end;
+} s_interval;
+
+/*========================================================================*/
 
 static void draw_interval(s_w95 *ctx, const s_w95_series *series, const void *payload, bool fit){
     const s_interval *span = payload;
@@ -560,6 +657,8 @@ static void draw_interval(s_w95 *ctx, const s_w95_series *series, const void *pa
     w95_plot_nearest(ctx, span->end);
 }
 
+/*========================================================================*/
+
 static void submit_interval(s_w95 *ctx){
     s_interval span = {{0.2, 0.7}, {0.8, 0.7}};
     w95_plot_register(ctx, (s_w95_series){.label = "Exposure"}, draw_interval, &span, sizeof(span));
@@ -574,6 +673,8 @@ A color swatch can reuse the same capture, keyboard navigation, disabled state a
 
 ```c
 #include "w95.h"
+
+/*========================================================================*/
 
 static bool palette_swatch(s_w95 *ctx, const char *key, s_w95_color color){
     const s_w95_style *style = w95_style(ctx);

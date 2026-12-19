@@ -150,6 +150,36 @@ glfwSwapBuffers(window);
 
 Standalone OpenGL callers pass physical dimensions to `w95_gl_capture(renderer, width, height, &frame, NULL, &error)`. Capture returns top-down RGBA8 including the framebuffer's alpha bytes. The browser demo turns encoded bytes into a download using a Blob. W95's current clipboard callbacks carry text only.
 
+## Save an individual plot
+
+In the [live Plot Gallery](https://unix-based-system.github.io/W95/?scene), click **Save PNG** or **Save JPEG**. The browser offers a download and the desktop demo creates `w95-plot.png` or `w95-plot.jpg` in the working directory. Move an existing file before saving again on desktop. For pages with multiple plots the buttons capture the last submitted plot. Single-example pages omit the save row in workspaces shorter than 420 logical pixels.
+
+Call `w95_plot_bounds(ctx)` just after the target `w95_plot_end(ctx)`. This returns a copy of the full widget rectangle in logical pixels, including its title and local legend. A null context returns a zero rectangle. Read the bounds before a subsequent plot replaces them. For the inner drawing rectangle use `w95_plot_area(ctx)`. Save the rectangle by value through the frame.
+
+After drawing the frame and before swapping, pass that rectangle to `w95_plot_encode(frame, bounds, scale, format, out, options, error)`. A capture from any backend works. This example assumes the same positive integer pixel scale on both axes.
+
+```c
+s_w95_bitmap frame = {0};
+s_w95_image_buffer encoded = {0};
+const char *error = NULL;
+
+if(w95_glfw_capture(backend, &frame, NULL, &error) &&
+   w95_plot_encode(&frame, bounds, scale, W95_IMAGE_PNG, &encoded, NULL, &error)){
+    save_bytes(encoded.data, encoded.size);
+}
+
+w95_image_buffer_free(&encoded);
+w95_bitmap_free(&frame);
+```
+
+Here `save_bytes` is an application function that consumes the bytes during the call. The [desktop and web demo](../demo.c) uses the image gallery's file and download adapters.
+
+- `frame` borrows a top-down RGBA8 bitmap with valid byte stride and size. The complete nonempty `bounds` rectangle multiplied by `scale` must fit in the frame. The scale converts units. It does no resampling.
+- `format` selects `W95_IMAGE_PNG` or `W95_IMAGE_JPEG`. The encoder reads the original rows directly. Supply optional codec settings in `options` or pass null for defaults. PNG retains captured alpha. JPEG composites against the configured background.
+- Success returns true and gives the caller an owned buffer in the required fresh `out` destination. Free it with `w95_image_buffer_free`. Invalid arguments, disabled codecs and encoding failures return false, clear a supplied output and provide a static diagnostic if `error` is supplied. The caller owns the source and may release it on return. `W95_NO_IMAGES` omits this encoder, while the bounds query remains available.
+
+A crop contains exactly the pixels drawn, including any overlapping windows, menus and highlights. Use a dedicated unobscured frame for clean output. Scope a style around submission, set `W95_PLOT_NO_LEGEND` and choose the scene's `hide_axes`, `hide_text` and `hide_tooltip` flags as needed. For a transparent or higher-resolution **geometry-only** image, use [direct scene rendering](plots3d.md#direct-rendering-and-presentation) into arrays of the requested size with background zero. Wrap the RGBA array as a borrowed bitmap and pass it to `w95_image_encode`. Rendering at another aspect ratio changes the framing. See [source data and mesh export](geometry-export.md) for CSV and OBJ.
+
 ## Pixels and ownership
 
 - `s_w95_image_info` reports `format`, `width`, `height`, file `depth` in bits per sample, `source_channels` in the file and `channels` after palette, transparency or CMYK expansion. A palette index counts as one source channel. The probe describes default decoding before any forced channel count.
