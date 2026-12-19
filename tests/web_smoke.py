@@ -101,6 +101,57 @@ def check_demo(browser, url):
                 picker.send_keys(str(invalid))
                 assert preview_color(browser, color), "Invalid JPEG discarded the previous image"
 
+    browser.set_window_size(1100, 860)
+    browser.get(url + "?scene")
+    wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+    wait.until(lambda driver: preview_color(driver, [192, 192, 192]))
+
+    def click(x, y):
+        actions = ActionChains(browser)
+        actions.w3c_actions.pointer_action.move_to_location(x, y)
+        actions.click().perform()
+
+    def surface():
+        # Include only the center of the data area, excluding controls and metrics.
+        return browser.execute_async_script("""
+            const done = arguments[0];
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                const gl = document.querySelector("canvas").getContext("webgl2");
+                const pixels = new Uint8Array(190 * 140 * 4);
+                gl.readPixels(350, gl.drawingBufferHeight - 445, 190, 140,
+                              gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                const colors = new Set(new Uint32Array(pixels.buffer));
+                done([colors.size, gl.getError()]);
+            }));
+        """)
+
+    baseline, error = surface()
+    assert baseline > 100 and not error, f"Missing surface: {baseline}, {error}"
+    click(54, 10)
+    ActionChains(browser).send_keys("k").perform()
+    wait.until(lambda driver: preview_color(driver, [60, 65, 73]), "Theme did not change")
+    before, error = surface()
+    assert before > 100 and not error
+    click(474, 168)
+    wait.until(lambda _: abs(surface()[0] - before) > 30, "Camera projection did not change")
+
+    # Observe the actual encoded download without writing a file on the build host.
+    browser.execute_script("""
+        HTMLAnchorElement.prototype.click = async function() {
+            const response = await fetch(this.href);
+            const image = await createImageBitmap(await response.blob());
+            window.plotExport = [this.download, image.width, image.height];
+            image.close();
+        };
+    """)
+    for x, name in [(315, "w95-plot.png"), (393, "w95-plot.jpg")]:
+        click(x, 140)
+        wait.until(lambda driver: driver.execute_script("""
+            const result = window.plotExport;
+            return !!result && result[0] === arguments[0] &&
+                   result[1] > 300 && result[1] < innerWidth && result[2] > 100;
+        """, name), f"Missing plot download: {name}")
+
 
 def preview_color(browser, color):
     left, right, error = browser.execute_async_script("""
@@ -145,7 +196,7 @@ def main(directory):
                 check_demo(browser, f"http://127.0.0.1:{server.server_port}/{directory.name}/")
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, restart, and local PNG/JPEG previews passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, theme switching, camera and plot exports passed.")
 
 
 if __name__ == "__main__":
