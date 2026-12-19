@@ -11264,6 +11264,12 @@ typedef struct{
     bool pressed;
 } s_w95_tab_track;
 
+typedef struct{
+    int first;
+    int active;
+    int width;
+} s_w95_tab_scroll;
+
 /*========================================================================*/
 
 static bool w95_tabs_page(s_w95 *ctx, const char *label, const s_w95_tab *tabs, int count, int *selected, const char *const *keys, s_w95_tab_track *tracks){
@@ -11271,10 +11277,10 @@ static bool w95_tabs_page(s_w95 *ctx, const char *label, const s_w95_tab *tabs, 
         return false;
     }
 
-    int *first = w95_state(ctx, w95_id(ctx, "overflow"), sizeof(*first));
+    s_w95_tab_scroll *scroll = w95_state(ctx, w95_id(ctx, "overflow"), sizeof(*scroll));
     s_w95_rect r = w95_place_view_ex(ctx, 0, 180, true);
 
-    if(!first || !w95_push_clip(ctx, r)){
+    if(!scroll || !w95_push_clip(ctx, r)){
         w95_pop_id(ctx);
         return false;
     }
@@ -11294,12 +11300,34 @@ static bool w95_tabs_page(s_w95 *ctx, const char *label, const s_w95_tab *tabs, 
         }
     }
 
+    int *first = &scroll->first;
+    bool reveal = scroll->active != *selected || scroll->width != r.w;
+    scroll->active = *selected;
+    scroll->width = r.w;
     *first = w95_clamp(*first, 0, count - 1);
     int limit = r.x + r.w - 2;
 
     if(total + 4 > r.w){
         int arrow = ctx->style.scrollbar;
         limit -= 2 * arrow;
+
+        //<----- reveal a programmatically selected page once, then allow manual scrolling away.
+        if(reveal && *selected >= 0){
+            int64_t space = (int64_t)limit - r.x - 2;
+            *first = w95_min(*first, *selected);
+
+            for(int i = *selected; i >= *first; --i){
+                if(w95_widget_tab_open(&tabs[i])){
+                    space -= w95_widget_tab_width(ctx, &tabs[i]);
+
+                    if(space < 0){
+                        *first = i == *selected ? i : i + 1;
+                        break;
+                    }
+                }
+            }
+        }
+
         s_w95_rect left = {limit, r.y + h - arrow, arrow, arrow};
         s_w95_rect right = {limit + arrow, left.y, arrow, arrow};
 
@@ -29745,10 +29773,14 @@ typedef struct{
     e_w95_spatial_primitive kind;
 } s_w95_spatial_primitive;
 
+typedef void (*w95_spatial_output_fn)(void *user, e_w95_spatial_primitive kind, const s_w95_point3 *v, s_w95_color color);
+
 typedef struct{
     s_w95 *ctx;
     const s_w95_series *series;
     s_w95_spatial_basis basis;
+    w95_spatial_output_fn output;
+    void *user;
     uint64_t *edges;
     s_w95_spatial_primitive *items;
     size_t count;
@@ -30000,6 +30032,11 @@ static bool w95_spatial_append(s_w95_spatial_draw *draw, s_w95_spatial_primitive
 /*========================================================================*/
 
 static void w95_spatial_emit(s_w95_spatial_draw *draw, e_w95_spatial_primitive kind, const s_w95_point3 *v, s_w95_color color){
+    if(draw->output){
+        draw->output(draw->user, kind, v, color);
+        return;
+    }
+
     int n = w95_spatial_vertices(kind);
     s_w95_spatial_primitive item = {.kind = kind, .color = color, .sequence = draw->count, .plane = draw->plane};
     s_w95_point xy[3];
@@ -30720,6 +30757,22 @@ static void w95_spatial_item(s_w95 *ctx, const s_w95_series *series, const void 
 
 /*========================================================================*/
 
+static bool w95_spatial_levels(const s_w95_spatial_layer *layer){
+    if(!layer->levels || !layer->level_count || layer->level_count > SIZE_MAX / sizeof(*layer->levels)){
+        return false;
+    }
+
+    for(size_t k = 0; k < layer->level_count; ++k){
+        if(!isfinite(layer->levels[k]) || (k && layer->levels[k] <= layer->levels[k - 1])){
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
 bool w95_plot_spatial(s_w95 *ctx, s_w95_series series, s_w95_camera3 camera, const s_w95_spatial_layer *layers, size_t count){
     if(!ctx || !ctx->plot.active || ctx->plot.replay || !layers || !count || count > SIZE_MAX / sizeof(*layers) || !isfinite(camera.azimuth) || !isfinite(camera.elevation) || !w95_spatial_finite(camera.target)){
         return false;
@@ -30761,16 +30814,8 @@ bool w95_plot_spatial(s_w95 *ctx, s_w95_series series, s_w95_camera3 camera, con
         }else if(grid && (l->rows < 2 || l->cols < 2 || l->rows > SIZE_MAX / l->cols || l->rows * l->cols != l->count)){
             return false;
         }
-        if(contours && (!l->levels || !l->level_count || l->level_count > SIZE_MAX / sizeof(*l->levels))){
+        if(contours && !w95_spatial_levels(l)){
             return false;
-        }
-
-        if(contours){
-            for(size_t k = 0; k < l->level_count; ++k){
-                if(!isfinite(l->levels[k]) || (k && l->levels[k] <= l->levels[k - 1])){
-                    return false;
-                }
-            }
         }
     }
 
@@ -30864,6 +30909,8 @@ static size_t w95_scene3_elements(const s_w95_spatial_layer *d){
         case W95_3D_QUADS:
         case W95_3D_IMAGE: return d->count / 2;
         case W95_3D_WIREFRAME:
+        case W95_3D_CONTOUR:
+        case W95_3D_BANDS:
         case W95_3D_SURFACE: return d->indices ? d->triangles : d->count ? 2 * (d->rows - 1) * (d->cols - 1) : 0;
         default: return d->count;
     }
@@ -30895,9 +30942,9 @@ static bool w95_scene3_valid(const s_w95_scene3 *scene, const s_w95_object3 *obj
     for(size_t i = 0; i < count; ++i){
         const s_w95_object3 *o = &objects[i];
         const s_w95_spatial_layer *d = &o->data;
-        bool grid = d->kind == W95_3D_SURFACE || d->kind == W95_3D_WIREFRAME;
+        bool grid = d->kind >= W95_3D_WIREFRAME && d->kind <= W95_3D_BANDS;
 
-        if((unsigned)d->kind > W95_3D_TEXT || d->kind == W95_3D_CONTOUR || d->kind == W95_3D_BANDS ||
+        if((unsigned)d->kind > W95_3D_TEXT || ((d->kind == W95_3D_CONTOUR || d->kind == W95_3D_BANDS) && !w95_spatial_levels(d)) ||
            d->count > SIZE_MAX / sizeof(s_w95_point3) || (d->count && !d->points && (!w95_scene3_values(o->x, d->count) || !w95_scene3_values(o->y, d->count) || !w95_scene3_values(o->z, d->count))) ||
            (o->scalar.count && !w95_scene3_values(o->scalar, d->count)) || !w95_spatial_finite(o->light)){
             return false;
@@ -31121,7 +31168,7 @@ static bool w95_scene3_indices(const s_w95_spatial_layer *d, size_t element, siz
         }
     }else{
         size_t cell = element / 2;
-        bool grid = d->kind == W95_3D_SURFACE || d->kind == W95_3D_WIREFRAME;
+        bool grid = d->kind >= W95_3D_WIREFRAME && d->kind <= W95_3D_BANDS;
         size_t a = grid ? cell + cell / (d->cols - 1) : 4 * cell;
         size_t c = a + (grid ? d->cols + 1 : 2);
         idx[0] = a;
@@ -31346,7 +31393,7 @@ static void w95_scene3_triangle(s_w95_scene_draw3 *draw, const s_w95_object3 *o,
 /*========================================================================*/
 
 static bool w95_scene3_surface(e_w95_spatial_kind kind){
-    return kind == W95_3D_SURFACE || kind == W95_3D_WIREFRAME || kind == W95_3D_TRIANGLES || kind == W95_3D_QUADS || kind == W95_3D_IMAGE;
+    return (kind >= W95_3D_WIREFRAME && kind <= W95_3D_BANDS) || kind == W95_3D_TRIANGLES || kind == W95_3D_QUADS || kind == W95_3D_IMAGE;
 }
 
 /*========================================================================*/
@@ -31368,7 +31415,29 @@ static void w95_scene3_box(s_w95_scene_draw3 *draw, const s_w95_object3 *o, s_w9
 
 /*========================================================================*/
 
-static void w95_scene3_object(s_w95_scene_draw3 *draw, const s_w95_object3 *o, uint32_t base){
+typedef struct{
+    s_w95_scene_draw3 *draw;
+    const s_w95_series *series;
+    uint32_t id;
+} s_w95_section3;
+
+/*========================================================================*/
+
+//<----- use the same level crossings and band triangulation as the orthographic plot.
+static void w95_scene3_section(void *user, e_w95_spatial_primitive kind, const s_w95_point3 *v, s_w95_color color){
+    s_w95_section3 *section = user;
+
+    if(kind == W95_SPATIAL_EDGE){
+        w95_scene3_stroke(section->draw, (s_w95_corner3){.p = v[0]}, (s_w95_corner3){.p = v[1]}, color, section->id, section->series, true, false);
+    }else{
+        s_w95_object3 piece = {.series = {.fill = color}, .data = {.kind = W95_3D_TRIANGLES, .points = v, .count = 3}};
+        w95_scene3_triangle(section->draw, &piece, (size_t[]){0, 1, 2}, 0, section->id, 0);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_scene3_object(s_w95 *ctx, s_w95_scene_draw3 *draw, const s_w95_object3 *o, uint32_t base){
     const s_w95_spatial_layer *d = &o->data;
     const s_w95_series *s = &o->series;
     size_t count = w95_scene3_elements(d);
@@ -31381,8 +31450,15 @@ static void w95_scene3_object(s_w95_scene_draw3 *draw, const s_w95_object3 *o, u
             size_t idx[3];
 
             if(w95_scene3_indices(d, i, idx)){
-                bool quad = !d->indices && d->kind != W95_3D_TRIANGLES;
-                w95_scene3_triangle(draw, o, idx, quad ? i / 2 : i, id, quad ? (i % 2 ? 6u : 3u) : 7u);
+                if(d->kind == W95_3D_CONTOUR || d->kind == W95_3D_BANDS){
+                    s_w95_section3 section = {draw, s, id};
+                    s_w95_spatial_draw contour = {.ctx = ctx, .series = s, .output = w95_scene3_section, .user = &section};
+                    s_w95_point3 tri[] = {w95_scene3_point(o, idx[0]), w95_scene3_point(o, idx[1]), w95_scene3_point(o, idx[2])};
+                    w95_spatial_triangle(&contour, d, idx[0], tri);
+                }else{
+                    bool quad = !d->indices && d->kind != W95_3D_TRIANGLES;
+                    w95_scene3_triangle(draw, o, idx, quad ? i / 2 : i, id, quad ? (i % 2 ? 6u : 3u) : 7u);
+                }
             }
 
             continue;
@@ -31457,7 +31533,7 @@ static void w95_scene3_paint(s_w95 *ctx, s_w95_scene_draw3 *draw, const s_w95_ob
                 s->thickness = s->thickness > 0 ? s->thickness : w95_plot_style(ctx)->thickness;
             }
 
-            w95_scene3_object(draw, &o, base);
+            w95_scene3_object(ctx, draw, &o, base);
         }
 
         base += (uint32_t)w95_scene3_elements(&o.data);
@@ -31697,7 +31773,7 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
         bool indicator = scene->view->indicator;
         scene->view->indicator = indicator && !scene->hide_axes;
 
-        if(scene->view->indicator){
+        if(scene->view->indicator && !(scene->view->flags & W95_VIEW3_NO_ROTATE)){
             for(int i = 0; i < 3; ++i){
                 if(w95_contains(w95_view3_button(area, i), mx, my)){
                     viewport.action.clicked = false;
