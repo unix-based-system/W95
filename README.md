@@ -4,7 +4,7 @@ A single-header, immediate-mode GUI library written in C99. Each frame, the appl
 
 > Classic desktop controls, interactive spreadsheets, native PNG and JPEG, scientific plotting, and 3D scenes in one C99 header.
 
-[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
 
@@ -53,6 +53,23 @@ w95_resampler_free(&cache);
 ```
 
 Keep the cache between frames and change the nonzero revision whenever source values change. Use revision zero for mutable sources without a change counter. Apply display windowing, gamma and palettes to the output. Read measurements from the original values. See the [resampling API](API.md#cpu-image-resampling) and [numerical checks and performance measurements](docs/resampling.md).
+
+## Node Editor
+
+Run `make demo-nodes` to open two independent diagrams. The upper canvas models a studio patch. The lower canvas shows a read-only file conversion chain. Each canvas has its own zoom, selection, layout and search state. This is a wiring example with no audio playback.
+
+![Editable signal routing with grouped source devices, a mixer, a clock and two outputs above a read-only file delivery graph](docs/widgets/node-editor.png)
+
+1. Select the cable entering **Studio monitors** and press Delete. Drag from the mixer's **Aux** port to the monitors' **Input**. Round blue ports carry audio. Diamond ports accept clock signals.
+2. Change the oscillator waveform or move the mixer slider. Right-click a blank spot to insert a gain stage. Ctrl+D duplicates selected devices and their settings with the ports disconnected.
+3. Switch to **Layout only**, turn on **Snap** and move a title bar. Click the fold button on **Source rack** to collapse both sources. Their cables still reach the mixer.
+4. Select **Studio monitors**, choose **All inputs** and turn on **Map** to inspect the upstream path. Switch to **Read only** to lock positions. Try searching for `440 Hz` and pressing **Find next** to reveal the oscillator inside the folded rack.
+
+![Layout-only view with the source rack folded, input dependencies highlighted and minimap enabled](docs/widgets/node-trace.png)
+
+Drag empty space to pan and turn the wheel to zoom around the pointer. Shift-drag selects a rectangle. **Fit all** frames the graph and **100%** restores the starting viewport. **Arrange** recomputes the layout on demand, with **Vertical** choosing top-to-bottom placement.
+
+[Node Editor API](API.md#node-editor) · [Standalone example](demo_nodes.c) · [Model and interaction tests](tests/nodes.c)
 
 ## Hierarchical layouts
 
@@ -1019,6 +1036,8 @@ The following names match the gallery's selectors.
 | Target | What it exercises |
 | --- | --- |
 | `make test` | Backend-independent image, GUI and plotting tests. Covers transforms, projection seams, 3D depth ordering, contour boundaries, spectral normalization, fitting, tick generation, clipping, histogram boundaries, strides, ring offsets, peak-preserving downsampling, subplot layout, input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
+| `make test-nodes` | Graph mutations, layout, cycles, nested groups, dependency traversal, input restrictions, independent canvases, export and culling in a 10,000-node chain. Included in `make test`. |
+| `make nodes-smoke` | Render both studio diagrams in a hidden GLFW window. Run `build/demo-nodes --capture editor.png trace.png` to save both views. |
 | `make test-images` | Native PNG and JPEG tests, including malformed inputs, allocation failures, padded rows, transparency and file handling. |
 | `make test-resample` | Fractional coverage, reconstruction kernels, zoom and pan, format conversion, missing data, allocation recovery and residual aliasing. Included in `make test`. |
 | `make bench-resample` | Single-threaded viewport measurements from a 4300 × 4300 double image. |

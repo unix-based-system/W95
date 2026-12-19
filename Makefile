@@ -11,7 +11,7 @@ WEB_DIR = $(BUILD)/web
 WEB_FILES = $(addprefix $(WEB_DIR)/,index.html index.js index.wasm LICENSE.txt font-license.md)
 WEB_FLAGS = -sUSE_GLFW=3 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB -sENVIRONMENT=web
 
-.PHONY: all run web test test-images test-image-config test-image-interop test-resample bench-resample bench-resample-large demo-resample test-gl smoke gallery-smoke widgets-smoke clean
+.PHONY: all run web test test-images test-image-config test-image-interop test-resample demo-nodes test-nodes nodes-smoke bench-resample bench-resample-large demo-resample test-gl smoke gallery-smoke widgets-smoke clean
 all: $(BUILD)/demo
 
 $(BUILD):
@@ -22,6 +22,15 @@ $(BUILD)/demo: $(DEMO_SOURCES) | $(BUILD)
 
 run: $(BUILD)/demo
 	$(BUILD)/demo
+
+$(BUILD)/demo-nodes: demo_nodes.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(GLFW_CFLAGS) $< $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
+
+demo-nodes: $(BUILD)/demo-nodes
+	$<
+
+nodes-smoke: $(BUILD)/demo-nodes
+	$< --smoke
 
 web: $(WEB_FILES)
 
@@ -45,8 +54,16 @@ TEST_SOURCES = tests/layout.c tests/core.c tests/windows.c tests/widgets.c tests
 $(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-test: $(BUILD)/test-core test-images test-resample
+test: $(BUILD)/test-core test-images test-resample test-nodes
 	$(BUILD)/test-core
+
+$(BUILD)/test-nodes: tests/nodes.c tests/layout_fixture.h w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+test-nodes: $(BUILD)/test-nodes
+	@file=$$(mktemp) || exit 1; \
+	trap 'rm -f "$$file"' EXIT; \
+	$(BUILD)/test-nodes "$$file"
 
 $(BUILD)/test-resample: tests/resample.c w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
@@ -99,5 +116,6 @@ widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
 
 clean:
+	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)
