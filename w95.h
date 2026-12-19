@@ -3606,6 +3606,8 @@ typedef struct{
     uint8_t *arena;
     s_w95_id id;
     s_w95_id legend_hover;
+    int legend_entries;
+    int legend_width;
     const char *title;
     s_w95_plot_axis axes[6];
     s_w95_plot_metrics metrics;
@@ -3646,6 +3648,9 @@ typedef struct{
     s_w95_color color;
     s_w95_id id;
     bool interactive;
+    int marker;
+    s_w95_color fill;
+    s_w95_color outline;
 } s_w95_grid_entry;
 
 typedef struct{
@@ -22299,7 +22304,7 @@ s_w95_plot_style *w95_plot_style(s_w95 *ctx){
 /*========================================================================*/
 
 static s_w95_color w95_map_sample(s_w95_colormap map, double t){
-    if(!map.colors || !map.count || !isfinite(t)){
+    if(!map.colors || !map.count || map.count > SIZE_MAX / sizeof(*map.colors) || !isfinite(t)){
         return 0;
     }
     if(t <= 0 || map.count == 1){
@@ -23300,18 +23305,74 @@ static bool w95_subplot_crosshair(s_w95 *ctx, bool hovered, s_w95_point *data){
 
 /*========================================================================*/
 
+static void w95_legend_label(s_w95 *ctx, s_w95_rect hit, const char *label, s_w95_color color, int marker, s_w95_color fill, s_w95_color outline, bool hidden, bool hovered){
+    s_w95_plot_style *style = w95_plot_style(ctx);
+    s_w95_color ink = hidden ? ctx->style.disabled : color;
+    s_w95_color text = style->legend_text ? style->legend_text : ctx->style.text;
+    int y = hit.y + hit.h / 2;
+
+    if(hovered){
+        w95_fill(ctx, hit, ctx->style.selection);
+        text = ctx->style.selection_text;
+    }else if(hidden){
+        text = ctx->style.disabled;
+    }
+
+    if(marker){
+        w95_screen_marker_ex(ctx, (s_w95_point){hit.x + 7, y}, hidden || !fill ? ink : fill, 4, marker, hidden ? 0 : outline);
+    }else{
+        w95_fill(ctx, (s_w95_rect){hit.x + 2, y - 2, 10, 4}, ink);
+    }
+
+    w95_text_n(ctx, hit.x + 15, y - W95_FONT_LINE / 2, label, w95_visible(label), text);
+}
+
+/*========================================================================*/
+
+enum{
+    W95_LEGEND_TOGGLE = 1,
+    W95_LEGEND_ISOLATE,
+    W95_LEGEND_SHOW_ALL
+};
+
+/*========================================================================*/
+
+static int w95_legend_action(s_w95 *ctx, s_w95_id id, s_w95_rect hit, bool hidden, s_w95_action *action){
+    if(w95_plot_style(ctx)->legend_flags & W95_LEGEND_NO_BUTTONS){
+        action->hovered = !ctx->disabled && !ctx->active && w95_wm_hit(ctx) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my) && w95_contains(hit, ctx->input.mx, ctx->input.my);
+        return 0;
+    }
+
+    *action = w95_interact(ctx, id, hit, true);
+
+    if(action->clicked){
+        return ctx->input.ctrl ? W95_LEGEND_ISOLATE : W95_LEGEND_TOGGLE;
+    }
+    if(!ctx->wm.context_menu && !ctx->input.pressed[W95_MOUSE_RIGHT]){
+        return 0;
+    }
+
+    const s_w95_menu entries[] = {
+        {.label = hidden ? "&Show series" : "&Hide series", .command = W95_LEGEND_TOGGLE},
+        {.label = "Show &only this series", .command = W95_LEGEND_ISOLATE},
+        {.label = "Show &all series", .command = W95_LEGEND_SHOW_ALL}
+    };
+    char key[40];
+    snprintf(key, sizeof(key), "##legend %llu", (unsigned long long)id);
+
+    return w95_context_menu(ctx, key, hit, entries, (int)(sizeof(entries) / sizeof(entries[0])));
+}
+
+/*========================================================================*/
+
 static int w95_grid_legend_width(s_w95 *ctx, const s_w95_grid_entry *entry){
     return 19 + w95_text_width(ctx, ctx->grid.names + entry->name);
 }
 
 /*========================================================================*/
 
-static bool w95_subplot_legend(s_w95 *ctx){
+static void w95_subplot_legend(s_w95 *ctx){
     s_w95_grid *g = &ctx->grid;
-
-    if(!g->view || !(g->flags & W95_SUBPLOT_LEGEND)){
-        return false;
-    }
 
     for(size_t i = 0; i < ctx->plot.count; ++i){
         s_w95_plot_item *item = &ctx->plot.items[i];
@@ -23347,7 +23408,8 @@ static bool w95_subplot_legend(s_w95 *ctx){
             break;
         }
 
-        g->entries[g->count++] = (s_w95_grid_entry){g->used, item->view, item->series.color, item->id, interactive};
+        g->entries[g->count++] = (s_w95_grid_entry){g->used, item->view, item->series.color, item->id, interactive,
+            item->series.marker, item->series.marker_fill, item->series.marker_outline};
         memcpy(g->names + g->used, label, n);
         g->names[g->used + n] = 0;
         g->used += n + 1;
@@ -23374,8 +23436,6 @@ static bool w95_subplot_legend(s_w95 *ctx){
             x += w + 4;
         }
     }
-
-    return true;
 }
 
 /*========================================================================*/
@@ -23394,7 +23454,13 @@ void w95_subplots_end(s_w95 *ctx){
 
     if((g->flags & W95_SUBPLOT_LEGEND) && w95_push_clip(ctx, g->legend)){
         s_w95_rect bar = g->legend;
-        w95_fill(ctx, bar, ctx->style.face);
+        s_w95_plot_style *style = w95_plot_style(ctx);
+        w95_fill(ctx, bar, style->legend_background ? style->legend_background : ctx->style.face);
+
+        if(style->legend_border){
+            w95_outline(ctx, bar, style->legend_border);
+        }
+
         int max_first = g->count > INT_MAX ? INT_MAX : w95_max(0, (int)g->count - 1);
         int first = w95_clamp(g->view->legend_first, 0, max_first);
 
@@ -23419,16 +23485,20 @@ void w95_subplots_end(s_w95 *ctx){
             s_w95_action a = {0};
 
             if(entry->interactive){
-                a = w95_interact(ctx, w95_mix(entry->id ^ g->id), button, true);
+                int command = w95_legend_action(ctx, w95_mix(entry->id ^ g->id), button, entry->view->hidden, &a);
+
+                if(command == W95_LEGEND_TOGGLE){
+                    entry->view->hidden = !entry->view->hidden;
+                }else if(command){
+                    for(size_t k = 0; k < g->count; ++k){
+                        if(g->entries[k].interactive){
+                            g->entries[k].view->hidden = command == W95_LEGEND_ISOLATE && k != i;
+                        }
+                    }
+                }
             }
 
-            if(a.clicked){
-                entry->view->hidden = !entry->view->hidden;
-            }
-
-            s_w95_color ink = entry->view->hidden ? ctx->style.disabled : entry->color;
-            w95_fill(ctx, (s_w95_rect){x + 2, bar.y + (bar.h - 8) / 2, 8, 8}, ink);
-            w95_text(ctx, x + 14, bar.y + (bar.h - W95_FONT_LINE) / 2, label, ctx->style.text);
+            w95_legend_label(ctx, button, label, entry->color, entry->marker, entry->fill, entry->outline, entry->view->hidden, a.hovered);
 
             if(a.focused){
                 w95_focus_ring(ctx, button);
@@ -23476,7 +23546,6 @@ static void w95_subplot_after_plot(s_w95 *ctx);
 static void w95_subplot_align(s_w95 *ctx, int margins[4]);
 static void w95_subplot_setup(s_w95 *ctx);
 static s_w95_id w95_subplot_visibility(s_w95 *ctx, const char *label, s_w95_id fallback);
-static bool w95_subplot_legend(s_w95 *ctx);
 static bool w95_subplot_crosshair(s_w95 *ctx, bool hovered, s_w95_point *data);
 
 /*========================================================================*/
@@ -23700,6 +23769,26 @@ bool w95_plot_is_visible(const s_w95 *ctx, const char *label){
 
 /*========================================================================*/
 
+bool w95_plot_legend_hovered(const s_w95 *ctx, const char *key){
+    if(!ctx || !key || !ctx->plot.legend_hover){
+        return false;
+    }
+
+    const s_w95_plot_engine *p = &ctx->plot;
+
+    for(size_t n = 0; n < p->count; ++n){
+        const s_w95_plot_item *item = &p->items[n];
+
+        if(item->id == p->legend_hover && !strcmp((const char *)p->arena + item->key, key)){
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
 bool w95_plot_pick(const s_w95 *ctx, s_w95_point *point, const char **label){
     if(!ctx->plot.nearest_name){
         return false;
@@ -23902,7 +23991,13 @@ static bool w95_color_strip(s_w95 *ctx, const char *label, s_w95_color_scale *sc
     bool changed = false;
     char caption[128];
     size_t visible = label ? w95_visible(label) : 0;
-    snprintf(caption, sizeof(caption), "%.*s%s%s%s", (int)(visible > 90 ? 90 : visible), label ? label : "", units && *units ? " (" : "", units ? units : "", units && *units ? ")" : "");
+    int length = (int)(visible > 90 ? 90 : visible);
+
+    if(units && *units){
+        snprintf(caption, sizeof(caption), "%.*s (%s)", length, label ? label : "", units);
+    }else{
+        snprintf(caption, sizeof(caption), "%.*s", length, label ? label : "");
+    }
 
     if(interactive){
         s_w95_action action = w95_interact(ctx, w95_id(ctx, label), r, true);
@@ -24414,6 +24509,18 @@ static void w95_plot_layout(s_w95 *ctx){
         edges[2] += W95_FONT_LINE + 2;
     }
 
+    if(p->legend_entries && (style->legend_flags & W95_LEGEND_OUTSIDE)){
+        int pos = style->legend_position;
+
+        if(style->legend_flags & W95_LEGEND_HORIZONTAL){
+            bool bottom = pos == W95_LEGEND_BOTTOM || pos == W95_LEGEND_BOTTOM_LEFT || pos == W95_LEGEND_BOTTOM_RIGHT;
+            edges[bottom ? 3 : 2] += W95_FONT_LINE + 8;
+        }else{
+            bool left = pos == W95_LEGEND_LEFT || pos == W95_LEGEND_TOP_LEFT || pos == W95_LEGEND_BOTTOM_LEFT;
+            edges[left ? 0 : 1] += p->legend_width + 3;
+        }
+    }
+
     for(int i = 0; i < 6; ++i){
         s_w95_plot_axis *a = &p->axes[i];
 
@@ -24689,7 +24796,15 @@ static void w95_plot_visit(s_w95 *ctx, s_w95_plot_item *item, bool fit){
     s_w95_plot_engine *p = &ctx->plot;
     w95_plot_axes(ctx, item->series.x_axis, item->series.y_axis);
     p->item_name = item->series.label;
-    item->callback(ctx, &item->series, p->arena + item->payload, fit);
+
+    if(!fit && item->id == p->legend_hover && !(w95_plot_style(ctx)->legend_flags & W95_LEGEND_NO_HIGHLIGHT)){
+        s_w95_series highlight = item->series;
+        highlight.thickness *= 1.5f;
+        highlight.marker_size *= 1.4f;
+        item->callback(ctx, &highlight, p->arena + item->payload, fit);
+    }else{
+        item->callback(ctx, &item->series, p->arena + item->payload, fit);
+    }
 }
 
 /*========================================================================*/
@@ -24704,40 +24819,54 @@ static bool w95_plot_over(s_w95 *ctx, s_w95_rect r){
 static void w95_plot_legend(s_w95 *ctx, bool paint){
     s_w95_plot_engine *p = &ctx->plot;
     s_w95_plot_style *style = w95_plot_style(ctx);
-    int entries = 0, width = 0;
+    bool across = (style->legend_flags & W95_LEGEND_HORIZONTAL) != 0;
+    bool outside = (style->legend_flags & W95_LEGEND_OUTSIDE) != 0;
+    int position = style->legend_position;
+    bool left = position == W95_LEGEND_TOP_LEFT || position == W95_LEGEND_BOTTOM_LEFT || position == W95_LEGEND_LEFT;
+    bool bottom = position == W95_LEGEND_BOTTOM_LEFT || position == W95_LEGEND_BOTTOM_RIGHT || position == W95_LEGEND_BOTTOM;
     int row = W95_FONT_LINE + 1;
+    int width = w95_min(p->legend_width, p->area.w - 6);
+    int available = across ? p->area.w - 6 : p->area.h - 8;
 
-    for(size_t n = 0; n < p->count; ++n){
-        const s_w95_series *s = &p->items[n].series;
-
-        if(!(s->flags & W95_SERIES_NO_LEGEND)){
-            ++entries;
-            width = w95_max(width, w95_text_width_n(ctx, s->label, w95_visible(s->label)));
-        }
-    }
-
-    int rows = w95_min(entries, (p->area.h - 8) / row);
-
-    if(rows <= 0){
+    if(!p->legend_entries || width < 6 || available < (across ? width : row)){
         return;
     }
 
-    int w = w95_min(width + 22, p->area.w - 6), h = row * rows + 4;
-    int position = style->legend_position;
-    int x = (position == W95_LEGEND_TOP_LEFT || position == W95_LEGEND_BOTTOM_LEFT) ? p->area.x + 3 : p->area.x + p->area.w - w - 3;
-    int y = position >= W95_LEGEND_BOTTOM_RIGHT ? p->area.y + p->area.h - h - 3 : p->area.y + 3;
+    int visible = w95_min(p->legend_entries, available / (across ? width : row));
+    int w = width * (across ? visible : 1);
+    int h = row * (across ? 1 : visible) + 4;
+    int x = left ? p->area.x + 3 : p->area.x + p->area.w - w - 3;
+    int y = bottom ? p->area.y + p->area.h - h - 3 : p->area.y + 3;
+
+    if(position == W95_LEGEND_TOP || position == W95_LEGEND_BOTTOM){
+        x = p->area.x + (p->area.w - w) / 2;
+    }
+
+    if(position == W95_LEGEND_LEFT || position == W95_LEGEND_RIGHT){
+        y = p->area.y + (p->area.h - h) / 2;
+    }
+
+    if(outside){
+        if(across){
+            int title = !(p->flags & W95_PLOT_NO_TITLE) && w95_visible(p->title) ? W95_FONT_LINE + 2 : 0;
+            y = bottom ? p->outer.y + p->outer.h - h - 3 : p->outer.y + title + 3;
+        }else{
+            x = left ? p->outer.x + 3 : p->outer.x + p->outer.w - w - 3;
+        }
+    }
+
     p->legend = (s_w95_rect){x, y, w, h};
     int *first = &p->view->legend_scroll;
-    *first = w95_clamp(*first, 0, entries - rows);
+    *first = w95_clamp(*first, 0, p->legend_entries - visible);
 
-    if(!paint && rows < entries && w95_plot_over(ctx, p->legend)){
-        *first = w95_clamp(w95_coord((int64_t)*first - ctx->input.wheel_y), 0, entries - rows);
+    if(!paint && visible < p->legend_entries && w95_plot_over(ctx, p->legend)){
+        *first = w95_clamp(w95_coord((int64_t)*first - ctx->input.wheel_y), 0, p->legend_entries - visible);
         ctx->input.wheel_y = 0;
     }
 
     if(paint){
-        w95_fill(ctx, p->legend, ctx->style.face);
-        w95_outline(ctx, p->legend, ctx->style.shadow);
+        w95_fill(ctx, p->legend, style->legend_background ? style->legend_background : ctx->style.face);
+        w95_outline(ctx, p->legend, style->legend_border ? style->legend_border : ctx->style.shadow);
     }
 
     if(!w95_push_clip(ctx, p->legend)){
@@ -24746,10 +24875,11 @@ static void w95_plot_legend(s_w95 *ctx, bool paint){
 
     int index = 0;
 
-    for(size_t n = 0; n < p->count && index < *first + rows; ++n){
+    for(size_t n = 0; n < p->count && index < *first + visible; ++n){
         s_w95_plot_item *item = &p->items[n];
+        const s_w95_series *series = &item->series;
 
-        if(item->series.flags & W95_SERIES_NO_LEGEND){
+        if(series->flags & W95_SERIES_NO_LEGEND){
             continue;
         }
 
@@ -24759,21 +24889,33 @@ static void w95_plot_legend(s_w95 *ctx, bool paint){
             continue;
         }
 
-        s_w95_rect hit = {x + 2, y + 2 + r * row, w - 4, row};
+        s_w95_rect hit = {x + 2 + (across ? r * width : 0), y + 2 + (across ? 0 : r * row), width - 4, row};
+        s_w95_id id = w95_mix(item->id ^ 719u);
 
         if(paint){
-            s_w95_color ink = item->view->hidden ? ctx->style.disabled : item->series.color;
-            w95_fill(ctx, (s_w95_rect){hit.x + 2, hit.y + row / 2 - 2, 10, 4}, ink);
-            w95_text_n(ctx, hit.x + 15, hit.y, item->series.label, w95_visible(item->series.label), item->view->hidden ? ctx->style.disabled : ctx->style.text);
+            w95_legend_label(ctx, hit, series->label, series->color, series->marker, series->marker_fill, series->marker_outline, item->view->hidden, p->legend_hover == item->id);
+
+            if(ctx->focus == id){
+                w95_focus_ring(ctx, hit);
+            }
         }else if(!(p->flags & W95_PLOT_NO_INPUT)){
-            s_w95_action action = w95_interact(ctx, w95_mix(item->id ^ 719u), hit, true);
+            s_w95_action action = {0};
+            int command = w95_legend_action(ctx, id, hit, item->view->hidden, &action);
 
             if(action.hovered){
                 p->legend_hover = item->id;
             }
 
-            if(action.clicked){
+            if(command == W95_LEGEND_TOGGLE){
                 item->view->hidden = !item->view->hidden;
+            }else if(command){
+                for(size_t i = 0; i < p->count; ++i){
+                    s_w95_plot_item *other = &p->items[i];
+
+                    if(!(other->series.flags & W95_SERIES_NO_LEGEND)){
+                        other->view->hidden = command == W95_LEGEND_ISOLATE && other->view != item->view;
+                    }
+                }
             }
         }
     }
@@ -24878,7 +25020,7 @@ static bool w95_plot_menu(s_w95 *ctx){
         return false;
     }
 
-    if((unsigned)button < W95_MOUSE_COUNT && ctx->input.pressed[button] && !ctx->active && w95_plot_over(ctx, p->area)){
+    if((unsigned)button < W95_MOUSE_COUNT && ctx->input.pressed[button] && !ctx->active && w95_plot_over(ctx, p->area) && !w95_contains(p->legend, ctx->input.mx, ctx->input.my)){
         v->menu_x = ctx->input.mx;
         v->menu_y = ctx->input.my;
         w95_popup_open(ctx, id);
@@ -25315,7 +25457,35 @@ void w95_plot_end(s_w95 *ctx){
     size_t nv = ctx->vertex_count, ni = ctx->index_count, nc = ctx->command_count;
     p->replay = true;
     w95_subplot_setup(ctx);
+    s_w95_plot_style *style = w95_plot_style(ctx);
+    bool shared = ctx->grid.view && (ctx->grid.flags & W95_SUBPLOT_LEGEND);
+    bool local_legend = !shared && !(p->flags & W95_PLOT_NO_LEGEND);
+    p->legend_entries = p->legend_width = 0;
+
+    for(size_t n = 0; n < p->count; ++n){
+        s_w95_series *series = &p->items[n].series;
+        series->label = (const char *)p->arena + p->items[n].name;
+        series->key = (const char *)p->arena + p->items[n].key;
+
+        if(local_legend && !(series->flags & W95_SERIES_NO_LEGEND)){
+            int width = w95_text_width_n(ctx, series->label, w95_visible(series->label));
+            p->legend_width = w95_max(p->legend_width, w95_coord((int64_t)width + 22));
+            ++p->legend_entries;
+        }
+    }
+
+    if((style->legend_flags & W95_LEGEND_OUTSIDE) && !(style->legend_flags & W95_LEGEND_HORIZONTAL)){
+        p->legend_width = w95_min(p->legend_width, p->outer.w / 3);
+    }
+
     w95_plot_layout(ctx);
+
+    if(shared){
+        w95_subplot_legend(ctx);
+    }else if(local_legend){
+        w95_plot_legend(ctx, false);
+    }
+
     s_w95_plot_bindings *bindings = w95_plot_bindings(ctx);
     bool force = !(p->flags & W95_PLOT_NO_NAVIGATION) && w95_plot_menu(ctx);
     p->flags ^= p->view->toggles;
@@ -25323,17 +25493,6 @@ void w95_plot_end(s_w95 *ctx){
 
     if(!(p->flags & W95_PLOT_NO_INPUT) && !ctx->disabled && (unsigned)bindings->fit_key < W95_KEY_COUNT && ctx->focus == nav && w95_wm_keys(ctx) && ctx->input.key[bindings->fit_key]){
         force = true;
-    }
-
-    for(size_t n = 0; n < p->count; ++n){
-        p->items[n].series.label = (const char *)p->arena + p->items[n].name;
-        p->items[n].series.key = (const char *)p->arena + p->items[n].key;
-    }
-
-    bool local_legend = !w95_subplot_legend(ctx) && !(p->flags & W95_PLOT_NO_LEGEND);
-
-    if(local_legend){
-        w95_plot_legend(ctx, false);
     }
 
     p->hovered = w95_plot_over(ctx, p->area) && !w95_contains(p->legend, ctx->input.mx, ctx->input.my);
@@ -25396,7 +25555,6 @@ void w95_plot_end(s_w95 *ctx){
         }
     }
 
-    s_w95_plot_style *style = w95_plot_style(ctx);
     w95_fill(ctx, p->outer, ctx->style.face);
     w95_bevel(ctx, p->outer, true);
     w95_fill(ctx, p->area, style->background);
@@ -27015,7 +27173,7 @@ static void w95_data_slice(s_w95 *ctx, const s_w95_series *s, const void *payloa
 
     double angle = (item->from + item->to) * 0.5;
 
-    if((item->flags & W95_PIE_EXPLODE) && ctx->plot.legend_hover == item->id){
+    if((item->flags & W95_PIE_EXPLODE) && ctx->plot.legend_hover == item->id && !(w95_plot_style(ctx)->legend_flags & W95_LEGEND_NO_HIGHLIGHT)){
         p.x += r * 0.1 * cos(angle);
         p.y += r * 0.1 * sin(angle);
     }

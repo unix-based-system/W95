@@ -51,6 +51,9 @@ typedef struct{
     bool outliers;
     bool value_labels;
     bool tinted_sheet;
+    bool legend_across;
+    bool legend_outside;
+    bool marker_border;
     int bin_rule;
     int page;
     int example[GALLERY_PAGES];
@@ -121,7 +124,7 @@ static const s_gallery_examples gallery_examples[GALLERY_PAGES] = {
     {1, {"Trace appearance"}},
     {9, {"Stacked areas", "Streamgraph", "Event raster", "Broken horizontal bars", "Confidence ellipse", "Polar bars", "Nested donut", "Packed bubbles", "Sankey flows"}},
     {8, {"Equirectangular", "Aitoff", "Hammer", "Mollweide", "Lambert azimuthal", "Mercator", "Skew-T / log-P", "Curvilinear grid"}},
-    {11, {"Contour lines", "Filled contour bands", "Triangular contours", "Triangular contour bands", "Variable-width quadmesh", "Curvilinear quadmesh", "Triangular mesh outlines", "Triangular mesh colors", "Quiver", "Wind barbs", "Streamlines"}},
+    {12, {"Contour lines", "Filled contour bands", "Triangular contours", "Triangular contour bands", "Variable-width quadmesh", "Curvilinear quadmesh", "Triangular mesh outlines", "Triangular mesh colors", "Quiver", "Wind barbs", "Streamlines", "Scalar color scales"}},
     {11, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain"}},
     {13, {"Violin density", "Hexagonal binning", "Empirical distribution", "Weighted histogram", "Spectrogram", "Magnitude spectrum", "Angle spectrum", "Unwrapped phase spectrum", "Power spectral density", "Cross spectral density", "Magnitude-squared coherence", "Autocorrelation", "Cross-correlation"}}
 };
@@ -229,6 +232,7 @@ static bool gallery_smoke_frame(s_demo_gallery *g, GLFWwindow *window, int frame
     g->map = second ? 3 : W95_MAP_SEQUENTIAL;
     g->marker = second ? W95_MARKER_SQUARE : W95_MARKER_NONE;
     g->pattern = second ? W95_PATTERN_DASH : W95_PATTERN_SOLID;
+    g->legend_across = g->legend_outside = g->marker_border = second;
     g->legend = second ? W95_LEGEND_BOTTOM_LEFT : W95_LEGEND_TOP_RIGHT;
     int rem = visit % cases;
 
@@ -464,8 +468,8 @@ static void gallery_statistical(s_w95 *ctx, s_demo_gallery *g, int example){
         s_w95_value_labels labels = {.format = gallery_value_label, .user = "%", .color = 0xffffffffu};
         w95_plot_pie_ex(ctx, actual, w95_values(production, 3), (s_w95_point){-1.25, 0}, 1, 0, 0, W95_PIE_BORDER | W95_PIE_EXPLODE, labels);
         w95_plot_pie_ex(ctx, plan, w95_values(forecast, 3), (s_w95_point){1.25, 0}, 1, 0.53, 0, W95_PIE_BORDER, labels);
-        w95_plot_annotation(ctx, "Actual", (s_w95_point){-1.25, -1.08}, 0x101010ffu);
-        w95_plot_annotation(ctx, "Plan", (s_w95_point){1.25, -1.08}, 0x101010ffu);
+        w95_plot_annotation(ctx, "Actual", (s_w95_point){-1.25, -1.08}, w95_plot_style(ctx)->axis);
+        w95_plot_annotation(ctx, "Plan", (s_w95_point){1.25, -1.08}, w95_plot_style(ctx)->axis);
         gallery_end(ctx, g);
     }else if(example == 6 && gallery_begin(ctx, "Batch distributions", NULL, "Diameter (mm)", 0)){
         static const double median[] = {25.1, 24.9, 25.6, 25.2, 24.8};
@@ -532,7 +536,7 @@ static void gallery_polar_grid(s_w95 *ctx, bool radar){
     s_w95_axis axis = {.flags = W95_AXIS_NO_GRID | W95_AXIS_NO_LABELS | W95_AXIS_NO_TICKS};
     w95_plot_axis(ctx, false, 0, axis);
     w95_plot_axis(ctx, true, 0, axis);
-    w95_plot_register(ctx, (s_w95_series){.label = "##radial grid", .color = 0xc7c7c7ffu, .order = -5, .flags = W95_SERIES_NO_LEGEND}, gallery_radial_guides, &guides, sizeof(guides));
+    w95_plot_register(ctx, (s_w95_series){.label = "##radial grid", .color = w95_plot_style(ctx)->grid, .order = -5, .flags = W95_SERIES_NO_LEGEND}, gallery_radial_guides, &guides, sizeof(guides));
 }
 
 /*========================================================================*/
@@ -787,12 +791,12 @@ static void gallery_interactive(s_w95 *ctx, s_demo_gallery *g, int example){
         w95_plot_series(ctx, W95_LINE, gallery_series("Sensor A"), series, (s_w95_plot_options){.flags = W95_DATA_SORTED});
 
         if(example == 0){
-            w95_plot_drag(ctx, "Sample point", W95_DRAG_POINT, &g->probe, NULL, 0xb03c20ffu);
-            w95_plot_drag(ctx, "Trigger time", W95_DRAG_X, &g->cursor_x, NULL, 0x176550ffu);
-            w95_plot_drag(ctx, "Alarm threshold", W95_DRAG_Y, &g->cursor_y, NULL, 0x991f3bffu);
-            w95_plot_drag(ctx, "Inspection interval", W95_DRAG_RECT, &g->corner_a, &g->corner_b, 0x2860a0ffu);
-            w95_plot_annotation(ctx, "Probe", g->probe, 0x74241affu);
-            w95_plot_tag(ctx, true, g->cursor_y.y, "Alarm", 0x991f3bffu);
+            w95_plot_drag(ctx, "Sample point", W95_DRAG_POINT, &g->probe, NULL, w95_plot_palette(ctx, 1));
+            w95_plot_drag(ctx, "Trigger time", W95_DRAG_X, &g->cursor_x, NULL, w95_plot_palette(ctx, 2));
+            w95_plot_drag(ctx, "Alarm threshold", W95_DRAG_Y, &g->cursor_y, NULL, w95_plot_palette(ctx, 6));
+            w95_plot_drag(ctx, "Inspection interval", W95_DRAG_RECT, &g->corner_a, &g->corner_b, w95_plot_palette(ctx, 5));
+            w95_plot_annotation(ctx, "Probe", g->probe, w95_plot_style(ctx)->axis);
+            w95_plot_tag(ctx, true, g->cursor_y.y, "Alarm", w95_plot_palette(ctx, 6));
         }
 
         gallery_end(ctx, g);
@@ -890,8 +894,8 @@ static void gallery_performance(s_w95 *ctx, s_demo_gallery *g, size_t count){
 static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
     static const char *const maps[] = {"Categorical", "Sequential", "Diverging", "Custom"};
     static const char *const patterns[] = {"Solid", "Dashed", "Dotted"};
-    static const char *const marks[] = {"None", "Circle", "Square", "Diamond", "Up", "Down", "Left", "Right", "Cross", "Plus", "Asterisk"};
-    static const char *const positions[] = {"Top right", "Top left", "Bottom right", "Bottom left"};
+    static const char *const marks[] = {"None", "Circle", "Square", "Diamond", "Up", "Down", "Left", "Right", "Cross", "Plus", "Asterisk", "Vertical", "Horizontal", "Auto"};
+    static const char *const positions[] = {"Top right", "Top left", "Bottom right", "Bottom left", "Top", "Bottom", "Left", "Right"};
     static const s_w95_color custom[] = {0x163b5bffu, 0x237e78ffu, 0xe4d99effu, 0xb65b32ffu};
     s_w95_plot_style *style = w95_plot_style(ctx);
     s_w95_plot_style saved = *style;
@@ -908,9 +912,9 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
         w95_tooltip(ctx, "Colormap");
         w95_combo(ctx, "##pattern", patterns, 3, &g->pattern);
         w95_tooltip(ctx, "Line pattern");
-        w95_combo(ctx, "##markers", marks, 11, &g->marker);
+        w95_combo(ctx, "##markers", marks, (int)(sizeof(marks) / sizeof(marks[0])), &g->marker);
         w95_tooltip(ctx, "Marker");
-        w95_combo(ctx, "##legend", positions, 4, &g->legend);
+        w95_combo(ctx, "##legend", positions, (int)(sizeof(positions) / sizeof(positions[0])), &g->legend);
         w95_tooltip(ctx, "Legend position");
         w95_label(ctx, "Line thickness");
         w95_label(ctx, "Marker size");
@@ -929,11 +933,19 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
     }
 
     saved.antialias = style->antialias;
-    w95_checkbox(ctx, "Tinted paper", &g->tinted_sheet);
+
+    if(demo_row_begin(ctx, "appearance")){
+        w95_checkbox(ctx, "Tinted paper", &g->tinted_sheet);
+        w95_checkbox(ctx, "Outlines", &g->marker_border);
+        w95_checkbox(ctx, "Horizontal", &g->legend_across);
+        w95_checkbox(ctx, "Outside", &g->legend_outside);
+        w95_end_container(ctx);
+    }
 
     style->colormap = g->map == 3 ? (s_w95_colormap){custom, 4, false} : w95_colormap(g->map);
     style->palette = style->colormap;
     style->legend_position = g->legend;
+    style->legend_flags = (g->legend_across ? W95_LEGEND_HORIZONTAL : 0u) | (g->legend_outside ? W95_LEGEND_OUTSIDE : 0u);
 
     if(g->tinted_sheet){
         style->background = 0xfff9ddffu;
@@ -950,7 +962,14 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
                         (s_w95_plot_options){.a = w95_values(g->low, GALLERY_SAMPLES)});
         s_w95_xy readings = w95_xy(g->x, g->wave, GALLERY_SAMPLES / 3);
         readings.x.stride = readings.y.stride = 3 * sizeof(double);
-        w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Sensor", .thickness = g->weight, .pattern = g->pattern, .marker = g->marker, .marker_size = g->marker_size}, readings, (s_w95_plot_options){0});
+        s_w95_series sensor = {.label = "Sensor", .thickness = g->weight, .pattern = g->pattern, .marker = g->marker, .marker_size = g->marker_size};
+
+        if(g->marker_border){
+            sensor.marker_fill = style->background;
+            sensor.marker_outline = style->axis;
+        }
+
+        w95_plot_series(ctx, W95_LINE, sensor, readings, (s_w95_plot_options){0});
         gallery_end(ctx, g);
     }
 
