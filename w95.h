@@ -2083,6 +2083,7 @@ typedef struct{
     int content_height;
     w95_node_content_fn content;
     void *user;
+    const char *compact_title;
 } s_w95_node;
 
 typedef struct{
@@ -34688,6 +34689,7 @@ typedef struct{
     bool moving;
     bool enclosed;
     int body_h;
+    double expanded_h;
     double start_x;
     double start_y;
     char *strings;
@@ -34744,6 +34746,9 @@ struct s_w95_nodes{
     s_w95_nodes_event menu;
     bool dirty;
     bool retrace;
+    int hover_node;
+    int hover_port;
+    int hover_link;
 };
 
 /*========================================================================*/
@@ -35033,8 +35038,8 @@ bool w95_nodes_set_node(s_w95_nodes *e, s_w95_node node){
         return false;
     }
 
-    const char **fields[] = {&node.title, &node.subtitle, &node.body, &node.tooltip};
-    char *strings = w95_nodes_strings(e, fields, 4);
+    const char **fields[] = {&node.title, &node.subtitle, &node.body, &node.tooltip, &node.compact_title};
+    char *strings = w95_nodes_strings(e, fields, 5);
 
     if(!strings){
         return false;
@@ -35373,7 +35378,8 @@ static void w95_nodes_measure(s_w95_nodes *e){
         int rows = w95_max(n->inputs, n->outputs);
         int width = w95_max(n->natural_w, n->in_width + n->out_width + 32);
         s->w = n->node.width ? n->node.width : width;
-        s->h = s->collapsed ? 24 : n->node.height && !e->view.overview ? n->node.height : n->port_y + rows * 16.0 + 5;
+        n->expanded_h = n->node.height ? n->node.height : n->body_y + n->body_h + n->node.content_height + rows * 16.0 + 7;
+        s->h = s->collapsed ? 24 : e->view.overview ? n->port_y + rows * 16.0 + 5 : n->expanded_h;
     }
 
     //<----- fold bounds from leaves toward roots so nested groups need no recursive walk.
@@ -35730,9 +35736,29 @@ typedef struct{
 
 /*========================================================================*/
 
+static s_w95_rect w95_nodes_caption(const s_w95_node_item *n, s_w95_rect r){
+    int width = w95_text_width(NULL, n->node.compact_title) + 10;
+
+    return (s_w95_rect){r.x + (r.w - width) / 2, r.y - W95_FONT_LINE, width, W95_FONT_LINE + 1};
+}
+
+/*========================================================================*/
+
 static s_w95_nodes_hit w95_nodes_pick(const s_w95_nodes *e, int x, int y){
     s_w95_nodes_hit hit = {-1, -1, -1, false, false, false};
     double z = e->view.zoom;
+
+    if(z < 0.52){
+        for(int i = e->count - 1; i >= 0; --i){
+            const s_w95_node_item *n = &e->nodes[i];
+
+            if(n->visible == i && *n->node.compact_title && w95_contains(w95_nodes_caption(n, w95_nodes_rect(e, n)), x, y)){
+                hit.node = i;
+                hit.header = true;
+                return hit;
+            }
+        }
+    }
 
     for(int pass = 0; pass < 2; ++pass){
         for(int i = e->count - 1; i >= 0; --i){
@@ -35765,7 +35791,7 @@ static s_w95_nodes_hit w95_nodes_pick(const s_w95_nodes *e, int x, int y){
 
                 if(!pass || hit.header){
                     hit.node = i;
-                    hit.fold = hit.header && x >= r.x + r.w - w95_max(8, w95_nodes_int(22 * z));
+                    hit.fold = z >= 0.52 && hit.header && x >= r.x + r.w - w95_max(8, w95_nodes_int(22 * z));
                     hit.content = !e->view.overview && !n->state.collapsed && n->node.content && z >= 1 && w95_contains(w95_nodes_content_rect(r, n, z), x, y);
                     return hit;
                 }
@@ -35868,13 +35894,11 @@ static void w95_nodes_begin_move(s_w95_nodes *e, const s_w95_node_item *anchor){
         s_w95_node_item *n = &e->nodes[i];
         n->start_x = n->state.x;
         n->start_y = n->state.y;
-        n->moving = n->state.selected && n->visible == i;
+        n->moving = n->state.selected && n->visible == i && !(n->node.flags & W95_NODE_DISABLED);
 
         for(int j = n->parent; j >= 0; j = e->nodes[j].parent){
             n->moving |= e->nodes[j].state.selected;
         }
-
-        n->moving &= !(n->node.flags & W95_NODE_DISABLED);
     }
 }
 
@@ -36170,7 +36194,7 @@ static void w95_nodes_draw_link(s_w95 *ctx, const s_w95_nodes *e, int index, boo
 
 static void w95_nodes_text(s_w95 *ctx, int x, int y, const char *text, s_w95_color color, double zoom){
     if(*text && zoom >= 0.52){
-        if(zoom >= 0.86 && zoom < 1 && x + w95_text_width(ctx, text) < ctx->clip.x + ctx->clip.w){
+        if(zoom >= 0.86 && zoom < 1 && !strchr(text, '\n') && x + w95_text_width(ctx, text) < ctx->clip.x + ctx->clip.w){
             zoom = 1;
         }
 
@@ -36280,6 +36304,7 @@ static void w95_nodes_draw_node(s_w95 *ctx, s_w95_nodes *e, int index, s_w95_nod
             w95_nodes_text(ctx, x, r.y + w95_nodes_int(4 * z), node->title, ctx->style.title_text, z);
             w95_pop_clip(ctx);
         }
+
         w95_tree_disclosure(ctx, bar, bar.w - w95_max(11, w95_nodes_int(16 * z)), !s->collapsed);
 
         if(!s->collapsed && !group){
@@ -36366,6 +36391,19 @@ static void w95_nodes_draw(s_w95 *ctx, s_w95_nodes *e, s_w95_nodes_hit hit){
         }
     }
 
+    if(e->view.zoom < 0.52){
+        for(int i = 0; i < e->count; ++i){
+            const s_w95_node_item *n = &e->nodes[i];
+
+            if(n->visible == i && *n->node.compact_title){
+                s_w95_rect caption = w95_nodes_caption(n, w95_nodes_rect(e, n));
+                s_w95_color color = n->node.color ? n->node.color : ctx->style.title;
+                w95_fill(ctx, caption, n->state.selected ? ctx->style.selection : color);
+                w95_text(ctx, caption.x + 5, caption.y, n->node.compact_title, ctx->style.title_text);
+            }
+        }
+    }
+
     if(e->drag == W95_NODES_BOX){
         s_w95_rect box = w95_nodes_box(e, &ctx->input);
         w95_fill(ctx, box, (ctx->style.selection & ~255u) | 40u);
@@ -36430,6 +36468,13 @@ void w95_node_editor(s_w95 *ctx, const char *label, s_w95_nodes *e){
 
     if(a.focused && !a.disabled){
         w95_nodes_keys(e, in, &event);
+    }
+
+    if(a.hovered && (e->hover_node != hit.node || e->hover_port != hit.port || e->hover_link != hit.link)){
+        e->hover_node = hit.node;
+        e->hover_port = hit.port;
+        e->hover_link = hit.link;
+        ctx->hover_since = in->time;
     }
 
     if(a.hovered && (hit.node >= 0 || hit.link >= 0)){
@@ -36755,7 +36800,8 @@ static bool w95_nodes_work_make(const s_w95_nodes *editor, s_w95_nodes_work *wor
         items[parent].child = i;
         items[i].id = node->node.id;
         items[i].size[0] = node->state.w;
-        items[i].size[1] = node->state.h;
+        //<----- preserve room for a later expansion without moving the neighbours.
+        items[i].size[1] = node->expanded_h;
     }
 
     int count = 1;
