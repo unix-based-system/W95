@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 
-def check(config):
+def check(config, consumer="tests/images_cpp.cpp"):
     flags = ["-Wall", "-Wextra", "-Wpedantic", "-Werror"]
     flags.extend("-DW95_NO_" + name for name in config)
     cc = shlex.split(os.environ.get("CC", "cc"))
@@ -19,7 +19,7 @@ def check(config):
         exe = Path(work) / "images"
         subprocess.run([*cc, "-std=c99", *flags, "-DW95_IMPLEMENTATION",
                         "-x", "c", "-c", "w95.h", "-o", obj], check=True)
-        subprocess.run([*cxx, "-std=c++11", *flags, "tests/images_cpp.cpp",
+        subprocess.run([*cxx, "-std=c++11", *flags, consumer,
                         obj, "-lm", "-o", exe], check=True)
         subprocess.run([exe], check=True)
 

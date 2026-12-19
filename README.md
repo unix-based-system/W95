@@ -2,11 +2,37 @@
 
 A single-header, immediate-mode GUI library written in C99. Each frame, the application submits windows and widgets to an explicit context. The core handles layout, input, focus, and window ordering, then emits clipped, textured triangles. The bundled GLFW input adapter and OpenGL renderer can be enabled independently. The renderer supports desktop OpenGL 3.3 and WebGL 2 through Emscripten.
 
-> Classic desktop controls, interactive spreadsheets, native PNG and JPEG, scientific plotting, and 3D scenes in one C99 header.
+> Classic and dark Windows 95 controls, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
 
-[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Themes](#runtime-themes) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
+
+## Runtime themes
+
+Use **Display Properties → Appearance** to preview Windows Standard, Windows Dark and the demo's custom Spruce palette. Choose **Apply**, or toggle **View → Dark mode** while working. The bevels, inset fields, focus rings, bitmap typography and window geometry stay in place. The code editor, spreadsheet, plot decorations and node canvas use the same context style.
+
+[Open the dark desktop](https://unix-based-system.github.io/W95/?dark) · [Compare editors](docs/themes.md#color-roles-and-data) · [Try a dark 3D scene](https://unix-based-system.github.io/W95/?dark&scene)
+
+![Desktop Explorer in the default classic and dark themes](docs/widgets/themes.png)
+
+Every new context starts with `W95_THEME_CLASSIC`. To switch at a frame boundary, call `w95_theme_apply(ctx, W95_THEME_DARK)`. To make a preset, modify a copy and register it once per context.
+
+```c
+s_w95_style forest;
+
+if(w95_theme_get(ctx, W95_THEME_DARK, &forest)){
+    forest.title = forest.selection = 0x12574affu;
+    forest.title_end = 0x418572ffu;
+    int id = w95_theme_register(ctx, &forest);
+
+    if(id >= 0){
+        w95_theme_apply(ctx, id);
+    }
+}
+```
+
+Registration copies the palette. Keep the ID to apply it later. Wrap a widget or complete plot in a successful `w95_style_push` and matching `w95_style_pop` for a temporary override. A theme switch retains layout metrics, window options, user data and camera state. Explicit data colors and scientific ramps remain under application control. Plot fields equal to the old theme defaults follow the new defaults. See the [color roles, ownership and examples](docs/themes.md).
 
 ## Native PNG and JPEG
 
@@ -56,7 +82,7 @@ Keep the cache between frames and change the nonzero revision whenever source va
 
 ## Node Editor
 
-Run `make demo-nodes` to open two independent diagrams. The upper canvas models a studio patch. The lower canvas shows a read-only file conversion chain. Each canvas has its own zoom, selection, layout and search state. This is a wiring example with no audio playback.
+Run `make demo-nodes` to open two independent diagrams. The upper canvas models a studio patch. The lower canvas shows a read-only file conversion chain. Each canvas has its own zoom, selection, layout and search state. The standalone demo runs on desktop and models wiring without playing audio. Use the **Dark** checkbox or run `build/demo-nodes --dark`. [Compare the two themes](docs/widgets/node-themes.png)
 
 ![Editable signal routing with grouped source devices, a mixer, a clock and two outputs above a read-only file delivery graph](docs/widgets/node-editor.png)
 
@@ -88,6 +114,10 @@ Run `build/demo --workspace` to open a project tree beside the C source editor. 
 The Widget Gallery includes a 500,000-row virtual list, editable market selectors with 4,096 symbols, and a standalone calendar with marked and disabled dates. Try `EUR` in **Search and completion** to match `BTC-EUR`, `ETH-EUR` and `PEPE-EUR`. **Toolbox and commands** includes dials, shortcut capture and a keyboard-accessible link. **Standard dialogs** demonstrates text, numeric and item input, progress, cancellation and directory selection. Open **Source editor** for find and replace.
 
 [Docking and splitters](docs/arrangement.md) · [Hierarchy views and lists](docs/hierarchy.md) · [Code editor](docs/code-editor.md) · [Extended controls](docs/extended-controls.md) · [Changelog](CHANGELOG.md)
+
+## Callback tables
+
+For existing data models, the [callback table](API.md#tables) takes a row count and column descriptors, then calls the application for visible cells. It supports scrolling, fixed headings, resizing, sort requests and custom cell contents. It requires no spreadsheet allocation. The [order sheet](https://unix-based-system.github.io/W95/?sheet) illustrates the alternative of letting W95 manage a sparse, editable cell model.
 
 ## Spreadsheet widget
 
@@ -121,9 +151,17 @@ make run
 
 Run `build/demo --scale 2` for two physical pixels per logical pixel. The initial window is 960 × 652. The demo starts with a Marine Blue desktop and window shadows off. Its MDI workspace follows the client area as the application is resized. You can drag or resize a restored child across any workspace edge. Select its button on the task strip above the status bar to restore it or bring an off-screen title bar back into reach.
 
+### Configure the library
+
+Copy `w95.h` into the project. Compile the implementation once as C99 and link the standard math library where required. C++11 clients can include the declarations and link that C object. Rebuild all translation units when upgrading. Several public structs have new fields. Prefer zero initialization and designated initializers in C.
+
+Define `W95_NO_SCENE3`, `W95_NO_NODES`, `W95_NO_RESAMPLE` or `W95_NO_IMAGES` consistently before inclusion to omit independent subsystems. The smaller orthographic plot and low-level raster APIs remain available without interactive scenes. The [configuration guide](docs/optional.md) describes the combinations and narrower codec switches. Build the full gallery with the defaults.
+
+A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W95_FONT_HEIGHT` atlas and a consumer for the clipped indexed triangles. Depth-tested scenes use CPU buffers. Supply a texture callback for large views or use the ordinary filled-span fallback. Neither path requires a new graphics API. [Backend contract](API.md#platform-and-rendering-adapters)
+
 ## Run the demo in a browser
 
-The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
+The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?gallery`, `?scene`, `?widgets`, `?images` or `?sheet` to open a gallery directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
 
 To build locally, activate the Emscripten SDK (the Pages build uses 4.0.22), then run the following commands. [Emscripten installation guide](https://emscripten.org/docs/getting_started/downloads.html)
 
@@ -138,9 +176,9 @@ Open [localhost:8000](http://localhost:8000/) to try the build. The Pages workfl
 
 - **My Computer** uses the [PNG icon sheet](assets/demo-icons.png) shared by the toolbar, file dialogs and drive views. W95 decodes it once at startup and selects 16, 24 or 32 pixel icons for the display scale. Double-click an icon to open it, or right-click for Open and Properties.
 - **Local Disk (C:)** contains 4,096 generated records. Select a folder in the tree to filter the table and drag the divider to resize the panes. Click a heading to sort or drag its edge to resize the column. Switch to **Large Icons** to browse the same files in a grid.
-- **Display Properties** has a desktop preview, a scrollable pattern list, and a scheme selector. On the Appearance tab, toggle **Show window shadows** and choose **Apply** to change the setting for all windows. The other tabs demonstrate numeric fields, a slider and progress bar, checkboxes, radio buttons, a toggle, disabled controls, and single-line and multiline editors.
+- **Display Properties** has a desktop preview, a scrollable pattern list, and a theme selector with six color swatches. On the Appearance tab, toggle **Show window shadows** and choose **Apply** to change the setting for all windows. The other tabs demonstrate numeric fields, a slider and progress bar, checkboxes, radio buttons, a toggle, disabled controls, and single-line and multiline editors.
 - **Widget Gallery** opens from the toolbar, the Window menu, or `build/demo --widgets`. Pick a family to edit its live examples. Under Lists, enable Multiple selection to try Ctrl-click and Shift-click. Menus and dialogs includes a Yes/No/Cancel prompt. Trees and splitters lets you switch between side-by-side and stacked panes. Other pages demonstrate scroll panels, icon views, editable combos, split buttons, date pickers, range sliders and level meters. Under **Open and save files**, edit a document and use **Save As** and **Open** to try the file dialogs. Demo documents and settings last for the session.
-- **Window → Plot Gallery** includes scalar and vector fields, statistical and spectral analysis, map projections, and 3D scenes with camera controls. The Layouts tab includes streamgraphs, event rasters, packed bubbles and Sankey diagrams. Start directly in the gallery with `build/demo --gallery`. **Plot style → Smooth lines** controls antialiasing throughout the application and starts enabled. The Performance tab lets you compare 1,000 through 1,000,000 samples, switch downsampling on and off, and zoom into a slice.
+- **Window → Plot Gallery** includes scalar and vector fields, statistical and spectral analysis, map projections, and 3D scenes with camera controls. The Layouts tab includes streamgraphs, event rasters, packed bubbles and Sankey diagrams. Start directly in the gallery with `build/demo --gallery`. **Plot style → Smooth lines** controls stroke antialiasing and starts enabled. The depth raster samples at pixel centers. The Performance tab lets you compare 1,000 through 1,000,000 samples, switch downsampling on and off, and zoom into a slice.
 - **View → Diagnostics** shows frame rate, CPU time for GUI construction and render submission, draw batches, vertices, indices, and allocator-tracked GUI memory. The file catalog and settings live in memory for the session.
 
 The Widget Gallery's **Properties and time** page lets you edit the sample window, reset individual properties, and enter a time or duration. **Toolbars and paths** demonstrates command buttons and breadcrumb navigation. In **Reordering and logs**, drag rows or move them with Ctrl+Up/Down, then try severity filters, text search, and follow mode in the log viewer.
@@ -154,7 +192,7 @@ build/demo --widgets
 build/demo --widgets --scale 2
 ```
 
-The gallery contains **24 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
+The gallery contains **26 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
 
 ### Widget screenshots
 
@@ -167,107 +205,163 @@ Captured from the current renderer with the embedded antialiased font and gradie
 | ![Expandable tree and split panes](docs/widgets/widget-08.png) | ![Property inspector and time fields](docs/widgets/widget-13.png) |
 
 <details>
-<summary>Browse all 25 widget screenshots</summary>
+<summary>Browse all 26 widget families in classic and dark</summary>
 
 #### Display
 
-![Display in the Widget Gallery window](docs/widgets/widget-00.png)
+| Classic | Dark |
+| --- | --- |
+| ![Display in classic](docs/widgets/widget-00.png) | ![Display in dark](docs/widgets/widget-00-dark.png) |
 
 #### Buttons and choices
 
-![Buttons and choices in the Widget Gallery window](docs/widgets/widget-01.png)
+| Classic | Dark |
+| --- | --- |
+| ![Buttons and choices in classic](docs/widgets/widget-01.png) | ![Buttons and choices in dark](docs/widgets/widget-01-dark.png) |
 
 #### Layout
 
-![Layout in the Widget Gallery window](docs/widgets/widget-02.png)
+| Classic | Dark |
+| --- | --- |
+| ![Layout in classic](docs/widgets/widget-02.png) | ![Layout in dark](docs/widgets/widget-02-dark.png) |
 
 #### Inputs and ranges
 
-![Inputs and ranges in the Widget Gallery window](docs/widgets/widget-03.png)
+| Classic | Dark |
+| --- | --- |
+| ![Inputs and ranges in classic](docs/widgets/widget-03.png) | ![Inputs and ranges in dark](docs/widgets/widget-03-dark.png) |
 
 #### Lists
 
-![Lists in the Widget Gallery window](docs/widgets/widget-04.png)
+| Classic | Dark |
+| --- | --- |
+| ![Lists in classic](docs/widgets/widget-04.png) | ![Lists in dark](docs/widgets/widget-04-dark.png) |
 
 #### Tables
 
-![Tables in the Widget Gallery window](docs/widgets/widget-05.png)
+| Classic | Dark |
+| --- | --- |
+| ![Tables in classic](docs/widgets/widget-05.png) | ![Tables in dark](docs/widgets/widget-05-dark.png) |
 
 #### Menus and dialogs
 
-![Menus and dialogs in the Widget Gallery window](docs/widgets/widget-06.png)
+| Classic | Dark |
+| --- | --- |
+| ![Menus and dialogs in classic](docs/widgets/widget-06.png) | ![Menus and dialogs in dark](docs/widgets/widget-06-dark.png) |
 
 #### Windows
 
-![Windows in the Widget Gallery window](docs/widgets/widget-07.png)
+| Classic | Dark |
+| --- | --- |
+| ![Windows in classic](docs/widgets/widget-07.png) | ![Windows in dark](docs/widgets/widget-07-dark.png) |
 
 #### Trees and splitters
 
-![Trees and splitters in the Widget Gallery window](docs/widgets/widget-08.png)
+| Classic | Dark |
+| --- | --- |
+| ![Trees and splitters in classic](docs/widgets/widget-08.png) | ![Trees and splitters in dark](docs/widgets/widget-08-dark.png) |
 
 #### Combos, commands and dates
 
-![Combos, commands and dates in the Widget Gallery window](docs/widgets/widget-09.png)
+| Classic | Dark |
+| --- | --- |
+| ![Combos, commands and dates in classic](docs/widgets/widget-09.png) | ![Combos, commands and dates in dark](docs/widgets/widget-09-dark.png) |
 
 #### Range and level meters
 
-![Range and level meters in the Widget Gallery window](docs/widgets/widget-10.png)
+| Classic | Dark |
+| --- | --- |
+| ![Range and level meters in classic](docs/widgets/widget-10.png) | ![Range and level meters in dark](docs/widgets/widget-10-dark.png) |
 
 #### Scroll panels and icons
 
-![Scroll panels and icons in the Widget Gallery window](docs/widgets/widget-11.png)
+| Classic | Dark |
+| --- | --- |
+| ![Scroll panels and icons in classic](docs/widgets/widget-11.png) | ![Scroll panels and icons in dark](docs/widgets/widget-11-dark.png) |
 
 #### Open and save files
 
-![Open and save files in the Widget Gallery window](docs/widgets/widget-12.png)
+| Classic | Dark |
+| --- | --- |
+| ![Open and save files in classic](docs/widgets/widget-12.png) | ![Open and save files in dark](docs/widgets/widget-12-dark.png) |
 
 #### Properties and time
 
-![Properties and time in the Widget Gallery window](docs/widgets/widget-13.png)
+| Classic | Dark |
+| --- | --- |
+| ![Properties and time in classic](docs/widgets/widget-13.png) | ![Properties and time in dark](docs/widgets/widget-13-dark.png) |
 
 #### Toolbars and paths
 
-![Toolbars and paths in the Widget Gallery window](docs/widgets/widget-14.png)
+| Classic | Dark |
+| --- | --- |
+| ![Toolbars and paths in classic](docs/widgets/widget-14.png) | ![Toolbars and paths in dark](docs/widgets/widget-14-dark.png) |
 
 #### Reordering and logs
 
-![Reordering and logs in the Widget Gallery window](docs/widgets/widget-15.png)
-
-#### Value label
-
-![Value label in the Widget Gallery window](docs/widgets/widget-16.png)
-
-#### Image label
-
-![Image label in the Widget Gallery window](docs/widgets/widget-17.png)
-
-#### Status light
-
-![Status light in the Widget Gallery window](docs/widgets/widget-18.png)
-
-#### Tabbed layout
-
-![Tabbed layout in the Widget Gallery window](docs/widgets/widget-19.png)
-
-#### Standalone scrollbar
-
-![Standalone scrollbar in the Widget Gallery window](docs/widgets/widget-20.png)
-
-#### Icon view
-
-![Icon view in the Widget Gallery window](docs/widgets/widget-21.png)
-
-#### Event log
-
-![Event log in the Widget Gallery window](docs/widgets/widget-22.png)
-
-#### Multiple-selection list
-
-![Multiple-selection list in the Widget Gallery window](docs/widgets/widget-23.png)
+| Classic | Dark |
+| --- | --- |
+| ![Reordering and logs in classic](docs/widgets/widget-15.png) | ![Reordering and logs in dark](docs/widgets/widget-15-dark.png) |
 
 #### Spreadsheet
 
-![Supply orders with currency, discount, received checkboxes and stock indicators](docs/widgets/spreadsheet.png)
+| Classic | Dark |
+| --- | --- |
+| ![Spreadsheet in classic](docs/widgets/widget-16.png) | ![Spreadsheet in dark](docs/widgets/widget-16-dark.png) |
+
+#### Hierarchies and virtual lists
+
+| Classic | Dark |
+| --- | --- |
+| ![Hierarchies and virtual lists in classic](docs/widgets/widget-17.png) | ![Hierarchies and virtual lists in dark](docs/widgets/widget-17-dark.png) |
+
+#### Source editor
+
+| Classic | Dark |
+| --- | --- |
+| ![Source editor in classic](docs/widgets/widget-18.png) | ![Source editor in dark](docs/widgets/widget-18-dark.png) |
+
+#### Docked workspace
+
+| Classic | Dark |
+| --- | --- |
+| ![Docked workspace in classic](docs/widgets/widget-19.png) | ![Docked workspace in dark](docs/widgets/widget-19-dark.png) |
+
+#### Search and completion
+
+| Classic | Dark |
+| --- | --- |
+| ![Search and completion in classic](docs/widgets/widget-20.png) | ![Search and completion in dark](docs/widgets/widget-20-dark.png) |
+
+#### Calendar
+
+| Classic | Dark |
+| --- | --- |
+| ![Calendar in classic](docs/widgets/widget-21.png) | ![Calendar in dark](docs/widgets/widget-21-dark.png) |
+
+#### Toolbox and commands
+
+| Classic | Dark |
+| --- | --- |
+| ![Toolbox and commands in classic](docs/widgets/widget-22.png) | ![Toolbox and commands in dark](docs/widgets/widget-22-dark.png) |
+
+#### Standard dialogs
+
+| Classic | Dark |
+| --- | --- |
+| ![Standard dialogs in classic](docs/widgets/widget-23.png) | ![Standard dialogs in dark](docs/widgets/widget-23-dark.png) |
+
+#### Hierarchical layouts
+
+| Classic | Dark |
+| --- | --- |
+| ![Hierarchical layouts in classic](docs/widgets/widget-24.png) | ![Hierarchical layouts in dark](docs/widgets/widget-24-dark.png) |
+
+#### PNG and JPEG
+
+| Classic | Dark |
+| --- | --- |
+| ![PNG and JPEG in classic](docs/widgets/widget-25.png) | ![PNG and JPEG in dark](docs/widgets/widget-25-dark.png) |
 
 </details>
 
@@ -433,11 +527,54 @@ void show_temperature(s_w95 *ctx){
 
 Drag to pan, turn the wheel to zoom at the pointer, Shift-drag to zoom to a rectangle, or double-click to fit. Click a legend entry to toggle a series. The plot uses the ordinary draw buffer and works with a custom renderer. See the [plotting API and custom series example](API.md#plotting) and the [feature comparison with ImPlot](docs/implot-comparison.md).
 
+## Inspect a 3D dataset
+
+[Open the Surface survey](https://unix-based-system.github.io/W95/?scene) or run `build/demo --scene --dark`. Drag to orbit, Shift-drag to pan and turn the wheel to zoom around the pointer. Use the X, Y and Z buttons to face a plane, Shift-click for the opposite side and double-click to reset. Toggle perspective, equal scaling, lighting, wireframe or a moving section. Click two visible samples or faces to compare coordinates and distance. Turn lighting off to read unmodified scalar colors. When space is tight, choose **View**, **Surface** or **Section** from the control list. Enlarge the window to restore hidden labels, axes and frame statistics.
+
+![Survey terrain with samples, a path, a shaded reference sphere and an XYZ label](docs/plots/plot-13-11-dark.png)
+
+Keep the camera and scene in application state. Initialize them once at their final addresses.
+
+```c
+s_w95_view3 view = w95_view3_default();
+s_w95_scene3 scene = {.view = &view};
+view.indicator = true;
+view.equal = true;
+view.axes[2].label = "Height (m)";
+```
+
+In each frame, supply the objects before ending the plot. Each dataset gets its own legend entry. Borrowed arrays and descriptors must live through `w95_plot_end`.
+
+```c
+const s_w95_point3 points[] = {{-0.8, -0.5, 0.1}, {0, 0.7, 0.4}, {0.6, -0.4, -0.2}};
+s_w95_color_scale scale = {.range = {-1, 1}, .map = w95_colormap(W95_MAP_VIRIDIS)};
+const s_w95_object3 objects[] = {
+    {.series = {.label = "Path"}, .data = {.kind = W95_3D_LINE, .points = points, .count = 3}},
+    {.series = {.label = "Height", .scale = &scale, .marker_size = 5},
+     .data = {.kind = W95_3D_SCATTER, .points = points, .count = 3}}
+};
+
+if(w95_plot_begin(ctx, "Survey", 0)){
+    w95_plot_scene3(ctx, &scene, objects, 2);
+    w95_plot_end(ctx);
+}
+```
+
+Each scene can share a view or keep an independent camera. The [camera guide](docs/camera.md) covers arcball controls, fitting, lenses, locks, scale transforms, label formats and measurement. Equal scaling preserves the relative lengths of equal data units on linear axes. Widget dimensions control the available screen space. A perspective lens still foreshortens distant objects.
+
+### Colors, legends and export
+
+- **Fields → Scalar color scales** has 16 maps, custom stops, log normalization and wheel zoom around the cursor. Click the colorbar to reverse the ramp. Share one scale across datasets or give each its own. The scientific palettes use compact samples or approximations. Supply reference stops when exact color matching matters. [Maps, markers and legends](docs/colormaps.md)
+- **Plot style** demonstrates marker outlines and legend layout. Click to toggle a dataset, Ctrl-click to isolate and right-click for visibility controls. Stable keys preserve choices across frames. Outside legends reserve space and oversized legends scroll.
+- **Save PNG** and **Save JPEG** crop the last submitted plot from the displayed frame. That includes visible decorations and overlapping windows. Render just the scene geometry at a chosen resolution for a transparent PNG. The C API can also stream source XYZ and scalar samples as CSV or triangulated geometry as OBJ. [Plot capture](docs/images.md#save-an-individual-plot) · [Geometry export](docs/geometry-export.md)
+
+[Scene API and examples](docs/plots3d.md) · [3D comparison and limitations](docs/implot3d-comparison.md) · [Interactive source](demo_plot_scene.h) · [Performance](docs/plot-performance.md)
+
 ## Plot showcase
 
 ![3D surface plot in the Plot Gallery](docs/plots/plot-13-06.png)
 
-Open the gallery to explore **88 examples across 15 tabs**, from a simple trace to vector fields, spectral estimates, projected maps, and orthographic 3D scenes.
+Open the gallery to explore **95 examples across 15 tabs**, from a simple trace to vector fields, spectral estimates, projected maps and mixed orthographic or perspective scenes.
 
 ```sh
 build/demo --gallery
@@ -448,7 +585,7 @@ Plots share the GUI's layout, clipping, textures, and triangle buffers. Mix them
 
 ### Screenshots of every plot
 
-All 88 examples below are rendered inside the Plot Gallery window. Expand a category to see each example with its axes, legends, controls, and window frame.
+All 95 examples below are rendered inside the Plot Gallery window. Expand a category to see each example with its axes, legends, controls, and window frame.
 
 | Filled contours | 3D surface |
 | --- | --- |
@@ -461,7 +598,9 @@ All 88 examples below are rendered inside the Plot Gallery window. Expand a cate
 
 #### Mixed traces
 
-![Standard: Mixed traces in the Plot Gallery window](docs/plots/plot-00-00.png)
+| Classic | Dark |
+| --- | --- |
+| ![Mixed traces in classic](docs/plots/plot-00-00.png) | ![Mixed traces in dark](docs/plots/plot-00-00-dark.png) |
 
 #### Grouped columns
 
@@ -729,7 +868,7 @@ All 88 examples below are rendered inside the Plot Gallery window. Expand a cate
 </details>
 
 <details>
-<summary>Fields — 11 examples</summary>
+<summary>Fields — 12 examples</summary>
 
 #### Contour lines
 
@@ -775,10 +914,16 @@ All 88 examples below are rendered inside the Plot Gallery window. Expand a cate
 
 ![Fields: Streamlines in the Plot Gallery window](docs/plots/plot-12-10.png)
 
+#### Scalar color scales
+
+| Classic | Dark |
+| --- | --- |
+| ![Scalar color scales in classic](docs/plots/plot-12-11.png) | ![Scalar color scales in dark](docs/plots/plot-12-11-dark.png) |
+
 </details>
 
 <details>
-<summary>3D — 11 examples</summary>
+<summary>3D — 17 examples</summary>
 
 #### XYZ trajectory
 
@@ -823,6 +968,42 @@ All 88 examples below are rendered inside the Plot Gallery window. Expand a cate
 #### Triangulated terrain
 
 ![3D: Triangulated terrain in the Plot Gallery window](docs/plots/plot-13-10.png)
+
+#### Surface survey
+
+| Classic | Dark |
+| --- | --- |
+| ![Surface survey in classic](docs/plots/plot-13-11.png) | ![Surface survey in dark](docs/plots/plot-13-11-dark.png) |
+
+#### Image and section planes
+
+| Classic | Dark |
+| --- | --- |
+| ![Image and section planes in classic](docs/plots/plot-13-12.png) | ![Image and section planes in dark](docs/plots/plot-13-12-dark.png) |
+
+#### Solid geometry
+
+| Classic | Dark |
+| --- | --- |
+| ![Solid geometry in classic](docs/plots/plot-13-13.png) | ![Solid geometry in dark](docs/plots/plot-13-13-dark.png) |
+
+#### Linked cameras
+
+| Classic | Dark |
+| --- | --- |
+| ![Linked cameras in classic](docs/plots/plot-13-14.png) | ![Linked cameras in dark](docs/plots/plot-13-14-dark.png) |
+
+#### 100,000 samples
+
+| Classic | Dark |
+| --- | --- |
+| ![100,000 samples in classic](docs/plots/plot-13-15.png) | ![100,000 samples in dark](docs/plots/plot-13-15-dark.png) |
+
+#### Elevation study
+
+| Classic | Dark |
+| --- | --- |
+| ![Elevation study in classic](docs/plots/plot-13-16.png) | ![Elevation study in dark](docs/plots/plot-13-16-dark.png) |
 
 </details>
 
@@ -982,8 +1163,13 @@ Choose **equirectangular, Aitoff, Hammer, Mollweide, Lambert azimuthal, or Merca
 | Contours | Elevation lines cut through a surface. |
 | Filled bands | Surface regions colored by elevation interval. |
 | Voxels | Occupied boxes in a sparse volume. |
+| Triangles and quads | Independently styled faces or arbitrary section planes. |
+| Text and image | Upright text at visible XYZ anchors and perspective-correct RGBA planes. |
+| Indexed solids | Spheres, discs, cones, cylinders and frusta with optional normals. |
 
-Orbit with the gallery's azimuth and elevation controls, choose a view, and combine layers within one scene. The orthographic Z-up camera projects into the existing 2D triangle renderer. Geometry is depth ordered; heavily intersecting surfaces can have approximate occlusion within the scene's work limits.
+The first eleven examples use `w95_plot_spatial` with a Z-up orthographic camera and CPU depth ordering. Its ordering can be approximate for intersecting surfaces. The final six use `w95_plot_scene3` for per-pixel opaque depth tests, independent dataset styles, scalar inspection and selection. Meshes can use flat or interpolated lighting, per-face or per-vertex colors, outlines and backface culling.
+
+**Limits.** The interactive raster uses stipple coverage for transparency. Thick strokes and face picks have finite pixel resolution. Use the original vertices for exact measurements. The clipping box and up to six additional planes cut visible geometry without constructing caps. Volumetric ray marching, isosurface extraction, analytic ray queries and automatic 3D mesh reduction are outside the current API. See the [capability matrix](docs/implot3d-comparison.md).
 
 ### Interaction and dashboards
 
@@ -1009,6 +1195,12 @@ Dense float and double circular buffers are scanned in contiguous sections, incl
 
 [Plot API and custom-series example](API.md#plotting) · [Plot gallery source](demo_gallery.h) · [Feature comparison with ImPlot](docs/implot-comparison.md)
 
+### Measured performance
+
+On one Linux x86-64 system, rejecting offscreen geometry before sorting reduced CPU frame construction for a mostly clipped million-point orthographic cloud from 309.804 to 23.571 ms. Retained W95 memory fell from 135,168,202 to 2,000,106 bytes. A separate scrolling table test used 26.2% less retained memory. Node graph setup made 24.6% fewer allocations but retained 41,536 additional bytes. These measurements exclude GPU rendering. The 2D line and general UI timings varied. See [plot workloads and reproduction](docs/plot-performance.md) and [UI benchmarks](docs/ui-performance.md).
+
+For a stationary depth-tested scene, set a nonzero data revision and increment it whenever borrowed data changes. The [scene cache](docs/scene-cache.md) trades roughly 16 bytes per pixel per plot for reuse of color, depth and IDs. Keep revision zero for continuously changing data.
+
 ### Every live plot-gallery example
 
 The following names match the gallery's selectors.
@@ -1027,8 +1219,8 @@ The following names match the gallery's selectors.
 | Plot style | Trace appearance |
 | Layouts | Stacked areas; Streamgraph; Event raster; Broken horizontal bars; Confidence ellipse; Polar bars; Nested donut; Packed bubbles; Sankey flows |
 | Projections | Equirectangular; Aitoff; Hammer; Mollweide; Lambert azimuthal; Mercator; Skew-T / log-P; Curvilinear grid |
-| Fields | Contour lines; Filled contour bands; Triangular contours; Triangular contour bands; Variable-width quadmesh; Curvilinear quadmesh; Triangular mesh outlines; Triangular mesh colors; Quiver; Wind barbs; Streamlines |
-| 3D | XYZ trajectory; Point cloud; 3D columns; 3D stems; Vector field; Wireframe mesh; Surface mesh; Contour lines; Filled contour bands; Voxels; Triangulated terrain |
+| Fields | Contour lines; Filled contour bands; Triangular contours; Triangular contour bands; Variable-width quadmesh; Curvilinear quadmesh; Triangular mesh outlines; Triangular mesh colors; Quiver; Wind barbs; Streamlines; Scalar color scales |
+| 3D | XYZ trajectory; Point cloud; 3D columns; 3D stems; Vector field; Wireframe mesh; Surface mesh; Contour lines; Filled contour bands; Voxels; Triangulated terrain; Surface survey; Image and section planes; Solid geometry; Linked cameras; 100,000 samples; Elevation study |
 | Analysis | Violin density; Hexagonal binning; Empirical distribution; Weighted histogram; Spectrogram; Magnitude spectrum; Angle spectrum; Unwrapped phase spectrum; Power spectral density; Cross spectral density; Magnitude-squared coherence; Autocorrelation; Cross-correlation |
 
 ## Verification
@@ -1036,6 +1228,9 @@ The following names match the gallery's selectors.
 | Target | What it exercises |
 | --- | --- |
 | `make test` | Backend-independent image, GUI and plotting tests. Covers transforms, projection seams, 3D depth ordering, contour boundaries, spectral normalization, fitting, tick generation, clipping, histogram boundaries, strides, ring offsets, peak-preserving downsampling, subplot layout, input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
+| `make test-science` | Themes, colors, legends, cameras, depth, clipping, picking, cache invalidation and image, CSV and OBJ exports. Included in `make test`. |
+| `make test-optional` | All 16 combinations of the four major exclusions, with a C99 implementation and C++11 consumer. |
+| `make bench-plots`, `make bench-ui` | Reproducible CPU frame and allocator measurements for dense plots, meshes, cached scenes and six UI workloads. |
 | `make test-nodes` | Graph mutations, layout, cycles, nested groups, dependency traversal, input restrictions, independent canvases, export and culling in a 10,000-node chain. Included in `make test`. |
 | `make nodes-smoke` | Render both studio diagrams in a hidden GLFW window. Run `build/demo-nodes --capture editor.png trace.png` to save both views. |
 | `make test-images` | Native PNG and JPEG tests, including malformed inputs, allocation failures, padded rows, transparency and file handling. |
@@ -1047,9 +1242,9 @@ The following names match the gallery's selectors.
 | `make test-gl` | Surfaceless Mesa/EGL framebuffer readback, texture upload, heatmap cells and thin-line coverage at two scales, and restoration of host OpenGL state. Also requires EGL development headers, available as `libegl-dev` on Debian and Ubuntu. |
 | `make smoke` | Creates a hidden GLFW window on a desktop display, renders three complete demo frames, checks for errors, and exits. |
 | `make widgets-smoke` | Renders all widget families in a hidden GLFW window at two GUI scales, including the combined workspace. |
-| `make gallery-smoke` | Opens a hidden GLFW window, exercises the gallery examples at two window sizes and GUI scales, and checks the emitted geometry and OpenGL status. |
+| `make gallery-smoke` | Opens a hidden GLFW window, exercises the gallery examples at two window sizes and GUI scales, and checks the emitted geometry and OpenGL status. Also starts a compact dark survey at 2× scale. |
 
-The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the strict build in a fresh output directory, run `make BUILD=build/strict CFLAGS='-O2 -Werror' all test test-gl`. The core and demo also compile to Windows objects with MinGW-w64. Runtime verification covers Linux.
+The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the strict build in a fresh output directory, run `make BUILD=build/strict CFLAGS='-O2 -Werror' all test test-gl`. Verification covers Linux x86-64 with GCC and Clang, Chrome with WebAssembly and WebGL 2, and Windows x86-64 object compilation with MinGW-w64. Windows runtime, macOS, 32-bit x86 and ARM targets were not tested in this update. [Verification record](docs/verification.md)
 
 For memory-safety checks on a supported C compiler, build the public-header suite with instrumentation.
 
@@ -1058,6 +1253,8 @@ make BUILD=build/sanitize CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=addr
 ```
 
 The extended tests exercise a 160,000-level hierarchy, variable-height virtual lists with up to `INT_MAX` rows, 100,000-line source files, stable selection across suggestion reordering, and allocation failures during model changes.
+
+The two reference libraries [ImPlot](docs/implot-comparison.md) and [ImPlot3D](docs/implot3d-comparison.md) guided the capability review. The W95 plotting code is native C99 and requires neither library nor Dear ImGui. See [palette attribution](docs/colormaps.md#choose-a-map) for the scalar color sources.
 
 ## License
 

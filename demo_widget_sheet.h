@@ -81,6 +81,7 @@ static void demo_sheet_style(const s_w95_sheet *sheet, int row, int column, s_w9
         s_w95_sheet_value v = w95_sheet_get(sheet, row, column);
 
         if(v.type == W95_SHEET_INTEGER && v.integer < 10){
+            style->foreground = 0x000000ffu;
             style->background = W95_COLOR_YELLOW;
             style->tooltip = "Reorder when quantity falls below 10";
         }

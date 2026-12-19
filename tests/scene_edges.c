@@ -1,0 +1,310 @@
+#define W95_IMPLEMENTATION
+#include "../w95.h"
+#include <assert.h>
+
+#ifndef W95_NO_SCENE3
+enum{
+    SIDE = 127,
+    MID = SIDE / 2,
+    PIXELS = SIDE * SIDE
+};
+
+static uint8_t rgba[4 * PIXELS];
+static double depth[PIXELS];
+static uint32_t ids[PIXELS];
+static s_w95_raster3 raster = {SIDE, SIDE, rgba, depth, ids};
+static const s_w95_point3 plane[] = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+
+/*========================================================================*/
+
+static void edge_interpolation(s_w95 *ctx){
+    const s_w95_point3 slope[] = {{-1, -1, -1}, {1, -1, 1}, {0, 1, 0}};
+    const double values[] = {0, 1, 0.5};
+    s_w95_color_scale scale = {.range = {0, 1}, .map = w95_colormap(W95_MAP_GRAYSCALE)};
+    s_w95_object3 object = {
+        .series = {.scale = &scale}, .scalar = w95_values(values, 3),
+        .data = {.kind = W95_3D_TRIANGLES, .points = slope, .count = 3}, .cull = true
+    };
+    s_w95_plane3 planes[] = {{{0, 1, 0}, 0.6}, {{1, -1, 0}, 0.8}};
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view, .clip_box = true, .planes = planes, .plane_count = 2};
+    w95_view3_preset(&view, W95_VIEW3_XY);
+    view.near_clip = view.distance - 0.25;
+    view.far_clip = view.distance + 0.25;
+
+    for(int mode = 0; mode < 2; ++mode){
+        view.perspective = mode != 0;
+        assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+        s_w95_projection3 p;
+        assert(w95_view3_prepare(&p, &view, (s_w95_rect){0, 0, SIDE, SIDE}));
+        size_t samples = 0;
+        double low = 1.0, high = -1.0;
+
+        for(int i = 0; i < PIXELS; ++i){
+            if(!ids[i]){
+                continue;
+            }
+
+            s_w95_hit3 hit;
+            s_w95_point3 pixel;
+            assert(w95_scene3_pick(&scene, &object, 1, &raster, i % SIDE, i / SIDE, &hit));
+            assert(w95_view3_project(&p, hit.point, &pixel));
+            assert(fabs(pixel.x - (i % SIDE + 0.5)) < 1e-10 && fabs(pixel.y - (i / SIDE + 0.5)) < 1e-10);
+            assert(fabs(hit.point.z - hit.point.x) < 1e-10);
+            assert(hit.point.y >= -0.6000001 && hit.point.x - hit.point.y >= -0.8000001);
+            assert(fabs(hit.scalar - 0.5 * (1.0 + hit.point.x)) < 1e-10);
+            assert(fabs(rgba[4 * i] - 255.0 * hit.scalar) <= 1);
+            low = fmin(low, hit.point.z);
+            high = fmax(high, hit.point.z);
+            ++samples;
+        }
+
+        assert(samples > 300);
+        assert(low > -0.434 && low < -0.37 && high < 0.434 && high > 0.37);
+    }
+}
+
+/*========================================================================*/
+
+static void edge_texture(s_w95 *ctx){
+    const s_w95_point3 square[] = {{-1, -1, -1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, -1}};
+    const uint8_t tiles[] = {200, 20, 40, 255, 40, 70, 90, 255, 55, 80, 120, 255, 4, 90, 200, 255};
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view};
+    s_w95_object3 object = {
+        .data = {.kind = W95_3D_IMAGE, .points = square, .count = 4},
+        .width = 2, .height = 2, .rgba = tiles
+    };
+    w95_view3_preset(&view, W95_VIEW3_TOP);
+    view.perspective = true;
+    view.far_clip = view.distance + 0.3;
+    view.near_clip = view.distance - 0.4;
+    assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+    unsigned seen = 0;
+
+    for(int i = 0; i < PIXELS; ++i){
+        if(!ids[i]){
+            continue;
+        }
+
+        s_w95_hit3 hit;
+        assert(w95_scene3_pick(&scene, &object, 1, &raster, i % SIDE, i / SIDE, &hit));
+        assert(fabs(hit.point.z - hit.point.x) < 1e-10);
+
+        if(fabs(hit.point.x) > 1e-10 && fabs(hit.point.y) > 1e-10){
+            int index = (hit.point.x > 0) + 2 * (hit.point.y > 0);
+            assert(!memcmp(&tiles[4 * index], &rgba[4 * i], 4));
+            seen |= 1u << index;
+        }
+    }
+
+    assert(seen == 15u);
+}
+
+/*========================================================================*/
+
+static void edge_opacity(s_w95 *ctx){
+    const s_w95_point3 front[] = {{-1, -1, 0.1}, {1, -1, 0.1}, {0, 1, 0.1}};
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view};
+    s_w95_object3 layers[] = {
+        {.series = {.opacity = 0.5f}, .data = {.kind = W95_3D_TRIANGLES, .points = front, .count = 3, .color = W95_COLOR_RED}},
+        {.data = {.kind = W95_3D_TRIANGLES, .points = plane, .count = 3, .color = W95_COLOR_BLUE}}
+    };
+    w95_view3_preset(&view, W95_VIEW3_XY);
+
+    for(size_t reverse = 0; reverse < 2; ++reverse){
+        assert(w95_scene3_render(ctx, &scene, layers, 2, &raster, 0));
+        size_t total = 0, red = 0;
+
+        for(int i = 0; i < PIXELS; ++i){
+            if(!ids[i]){
+                continue;
+            }
+
+            s_w95_hit3 hit;
+            assert(w95_scene3_pick(&scene, layers, 2, &raster, i % SIDE, i / SIDE, &hit));
+            bool near = hit.object == reverse;
+            assert(fabs(hit.point.z - (near ? 0.1 : 0)) < 1e-10);
+            assert(near == (rgba[4 * i] > rgba[4 * i + 2]));
+            red += near;
+            ++total;
+        }
+
+        assert(total > 1000 && 100 * red > 45 * total && 100 * red < 55 * total);
+        s_w95_object3 swap = layers[0];
+        layers[0] = layers[1];
+        layers[1] = swap;
+    }
+
+    layers[0].series.flags = W95_SERIES_HIDDEN;
+    assert(w95_scene3_render(ctx, &scene, layers, 2, &raster, 0));
+    assert(w95_raster3_pick(&raster, MID, MID) == 2);
+}
+
+/*========================================================================*/
+
+static void edge_boundaries(s_w95 *ctx){
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view};
+    s_w95_object3 object = {.data = {.kind = W95_3D_TRIANGLES, .points = plane, .count = 3}};
+    w95_view3_preset(&view, W95_VIEW3_XY);
+
+    //<----- every covered sample on an inclusive clipping plane must be pickable.
+    for(int mode = 0; mode < 4; ++mode){
+        view.perspective = (mode & 2) != 0;
+        view.near_clip = (mode & 1) ? 0.1 : view.distance;
+        view.far_clip = (mode & 1) ? view.distance : 10.0;
+        assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+        assert(w95_raster3_pick(&raster, MID, MID));
+
+        for(int i = 0; i < PIXELS; ++i){
+            if(ids[i]){
+                s_w95_hit3 hit;
+                assert(w95_scene3_pick(&scene, &object, 1, &raster, i % SIDE, i / SIDE, &hit));
+                assert(fabs(hit.point.z) < 1e-10);
+            }
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void edge_implicit_scalar(s_w95 *ctx){
+    const s_w95_point3 nonlinear[] = {{-1, -1, 1}, {1, -1, 100}, {0, 1, 10}};
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view};
+    s_w95_color_scale scale = {.range = {0, 100}, .map = w95_colormap(W95_MAP_GRAYSCALE)};
+    s_w95_object3 object = {.series = {.scale = &scale}, .data = {.kind = W95_3D_TRIANGLES, .points = nonlinear, .count = 3}};
+    s_w95_hit3 hit;
+    w95_view3_preset(&view, W95_VIEW3_XY);
+    view.axes[2].scale = W95_SCALE_LOG;
+    view.axes[2].range = (s_w95_range){1, 100};
+    assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+    assert(w95_scene3_pick(&scene, &object, 1, &raster, MID, MID, &hit));
+
+    //<----- the projected coordinate is logarithmic. the mapped attribute interpolates raw z.
+    assert(fabs(hit.point.z - 10.0) < 1e-10);
+    assert(fabs(hit.scalar - 30.25) < 1e-10);
+    assert(fabs(rgba[4 * (PIXELS / 2)] - hit.scalar * 2.55) < 1);
+}
+
+/*========================================================================*/
+
+static void edge_invalid(s_w95 *ctx){
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view};
+    s_w95_object3 object = {.data = {.kind = W95_3D_TRIANGLES, .points = plane, .count = 3}};
+    s_w95_raster3 broken = raster;
+    broken.depth = NULL;
+    assert(!w95_scene3_render(ctx, &scene, &object, 1, &broken, 0));
+    assert(!w95_scene3_render(ctx, &scene, &object, SIZE_MAX, &raster, 0));
+    scene.plane_count = 7;
+    scene.planes = (s_w95_plane3[]){{{0, 0, 0}, 0}};
+    assert(!w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+    scene.plane_count = 1;
+    assert(!w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+    scene.plane_count = 0;
+    object.data = (s_w95_spatial_layer){.kind = W95_3D_SURFACE, .points = plane, .count = 3, .rows = SIZE_MAX, .cols = 2};
+    assert(!w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+    object.data = (s_w95_spatial_layer){.kind = W95_3D_SCATTER, .count = 3};
+    const double xyz[] = {0, 0.5, 1};
+    object.x = object.y = object.z = w95_values(xyz, 3);
+    object.x.capacity = 1;
+    assert(!w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+    object.x = object.y;
+    object.scalar = w95_values(NULL, 3);
+    assert(!w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+}
+
+typedef struct{
+    int calls;
+    int fail;
+    int live;
+} s_edge_heap;
+
+/*========================================================================*/
+
+static void *edge_alloc(void *user, size_t bytes){
+    s_edge_heap *heap = user;
+
+    if(++heap->calls == heap->fail){
+        return NULL;
+    }
+
+    void *block = malloc(bytes);
+    heap->live += block != NULL;
+
+    return block;
+}
+
+/*========================================================================*/
+
+static void edge_free(void *user, void *block){
+    s_edge_heap *heap = user;
+    assert(block && heap->live > 0);
+    --heap->live;
+    free(block);
+}
+
+/*========================================================================*/
+
+static void edge_allocations(void){
+    for(int fault = 1; fault <= 72; ++fault){
+        s_edge_heap heap = {.fail = fault};
+        s_w95_allocator allocator = {&heap, edge_alloc, edge_free};
+        s_w95 *ctx = w95_create(&allocator);
+
+        if(ctx){
+            s_w95_view3 view = w95_view3_default();
+            s_w95_scene3 scene = {.view = &view};
+            s_w95_object3 object = {.series = {.label = "Triangle"}, .data = {.kind = W95_3D_TRIANGLES, .points = plane, .count = 3}};
+
+            for(int frame = 0; frame < 4; ++frame){
+                int before = heap.calls;
+                w95_begin_frame(ctx, 200, 140, NULL);
+                w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y.policy = W95_SIZE_EXPANDING});
+
+                if(w95_plot_begin(ctx, "Fault recovery", 0)){
+                    bool submitted = w95_plot_scene3(ctx, &scene, &object, 1);
+                    assert(submitted || !frame);
+                    w95_plot_end(ctx);
+                }else{
+                    assert(!frame);
+                }
+
+                w95_end_frame(ctx);
+                assert(!frame || !w95_error(ctx));
+                heap.fail = 0;
+
+                if(frame == 3){
+                    assert(before == heap.calls);
+                }
+            }
+
+            w95_destroy(ctx);
+        }
+
+        assert(heap.live == 0);
+    }
+}
+#endif
+
+/*========================================================================*/
+
+int main(void){
+#ifndef W95_NO_SCENE3
+    edge_allocations();
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx);
+    edge_interpolation(ctx);
+    edge_texture(ctx);
+    edge_opacity(ctx);
+    edge_boundaries(ctx);
+    edge_implicit_scalar(ctx);
+    edge_invalid(ctx);
+    w95_destroy(ctx);
+#endif
+
+    return 0;
+}

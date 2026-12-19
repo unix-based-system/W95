@@ -231,6 +231,37 @@ static void test_layout_and_trace(void){
 
 /*========================================================================*/
 
+static void test_empty_labels(void){
+    s_heap heap = {0};
+    s_w95_allocator allocator = {&heap, test_alloc, test_free};
+    s_w95_nodes *editor = w95_nodes_create(&allocator);
+    assert(editor && add_device(editor, 1, 0) && add_device(editor, 2, 0) && add_cable(editor, 1, 1, 2));
+
+    size_t live = heap.live;
+    heap.fail = heap.calls + 1u;
+    s_w95_link link = *w95_nodes_link(editor, 1);
+    link.label = "";
+    assert(w95_nodes_set_link(editor, link));
+    assert(heap.live == live - 1u && !*w95_nodes_link(editor, 1)->label);
+    assert(!add_cable(editor, 1, 1, 2) && !*w95_nodes_link(editor, 1)->label);
+    assert(add_cable(editor, 1, 1, 2));
+    assert(heap.live == live && !strcmp(w95_nodes_link(editor, 1)->label, "Audio"));
+
+    s_w95_port port = *w95_nodes_port(editor, 3);
+    port.label = NULL;
+    port.tooltip = "Output";
+    assert(w95_nodes_set_port(editor, port));
+    assert(!*w95_nodes_port(editor, 3)->label && !strcmp(w95_nodes_port(editor, 3)->tooltip, "Output"));
+    assert(w95_nodes_set_port(editor, *w95_nodes_port(editor, 3)));
+    assert(!strcmp(w95_nodes_port(editor, 3)->tooltip, "Output"));
+    assert(w95_nodes_set_node(editor, (s_w95_node){.id = 1}));
+    assert(!*w95_nodes_node(editor, 1)->title && !*w95_nodes_node(editor, 1)->body);
+    w95_nodes_destroy(editor);
+    assert(!heap.live);
+}
+
+/*========================================================================*/
+
 //<----- fail each allocation in turn, including initial index growth and traversal work arrays.
 static void test_allocations(void){
     for(size_t fail = 1; ; ++fail){
@@ -685,6 +716,7 @@ int main(int argc, char **argv){
     test_model();
     test_layout_and_trace();
     test_allocations();
+    test_empty_labels();
     test_interaction(W95_NODES_READ_ONLY);
     test_interaction(W95_NODES_LAYOUT_ONLY);
     test_interaction(W95_NODES_EDIT);

@@ -19,6 +19,7 @@ enum{
     CMD_DRIVE,
     CMD_DISPLAY,
     CMD_DETAILS,
+    CMD_DARK,
     CMD_ABOUT,
     CMD_EXIT,
     CMD_TEAL,
@@ -58,6 +59,7 @@ typedef struct{
     bool window_shadows;
     int pattern;
     int color;
+    int theme;
     int archive;
     int spacing;
     s_w95_color custom_color;
@@ -119,6 +121,8 @@ typedef struct{
     s_w95_table_state table;
     s_demo_settings applied;
     s_demo_settings staged;
+    int custom_theme;
+    int current_theme;
     s_demo_gallery gallery;
     s_demo_widgets widgets;
     bool computer;
@@ -161,14 +165,15 @@ typedef struct{
 static const int demo_file_icons[] = {W95_ICON_FOLDER, W95_ICON_PAGE, W95_ICON_PICTURE, W95_ICON_COMPUTER};
 static const char *const demo_kinds[] = {"File folder", "Text document", "Bitmap image", "Application"};
 static const char *const demo_patterns[] = {"(None)", "Brick", "Crosshatch", "Dots", "Grid", "Tiles", "Weave", "Wide stripes", "Diagonal", "Fine mesh"};
-static const char *const demo_colors[] = {"Windows Standard", "Storm Grey", "Marine Blue", "Spruce", "Plum", "Custom"};
+static const char *const demo_colors[] = {"Windows Standard", "Storm Grey", "Marine Blue", "Spruce", "Plum", "Custom", "Theme desktop"};
 static const s_w95_color demo_swatches[] = {0x008080ffu, 0x808080ffu, 0x365880ffu, 0x36715bffu, 0x785978ffu};
 
 enum{
     DEMO_TEAL,
     DEMO_GREY,
     DEMO_MARINE_BLUE,
-    DEMO_CUSTOM_COLOR = sizeof(demo_swatches) / sizeof(demo_swatches[0])
+    DEMO_CUSTOM_COLOR = sizeof(demo_swatches) / sizeof(demo_swatches[0]),
+    DEMO_THEME_COLOR
 };
 
 /*========================================================================*/
@@ -329,6 +334,10 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
         case CMD_RESTORE:
             w95_window_arrange(ctx, W95_RESTORE_ALL);
             break;
+        case CMD_DARK:
+            app->applied.theme = app->applied.theme == W95_THEME_DARK ? W95_THEME_CLASSIC : W95_THEME_DARK;
+            app->staged.theme = app->applied.theme;
+            break;
         case CMD_DETAILS:
             app->applied.details = !app->applied.details;
             app->staged.details = app->applied.details;
@@ -373,7 +382,8 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
     };
     s_w95_menu view[] = {
         {"Desktop &color", NULL, 0, 0, colors, (int)(sizeof(colors) / sizeof(colors[0]))}, {"&Grid lines", "Alt+V, G", CMD_GRID, app->applied.grid ? W95_MENU_CHECKED : 0, NULL, 0},
-        {"&Diagnostics", "Alt+V, D", CMD_DETAILS, app->applied.details ? W95_MENU_CHECKED : 0, NULL, 0}
+        {"&Diagnostics", "Alt+V, D", CMD_DETAILS, app->applied.details ? W95_MENU_CHECKED : 0, NULL, 0},
+        {"Dar&k mode", "Alt+V, K", CMD_DARK, app->applied.theme == W95_THEME_DARK ? W95_MENU_CHECKED : 0, NULL, 0}
     };
     static const s_w95_menu windows[] = {
         {"&My Computer", "Alt+W, M", CMD_COMPUTER, 0, NULL, 0}, {"&Local Disk (C:)", "Alt+W, L", CMD_DRIVE, 0, NULL, 0},
@@ -384,7 +394,7 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
     };
     static const s_w95_menu help[] = {{"&About Desktop Explorer...", "Alt+H, A", CMD_ABOUT, 0, NULL, 0}};
     s_w95_menu bar[] = {
-        {"&File", NULL, 0, 0, file_menu, (int)(sizeof(file_menu) / sizeof(file_menu[0]))}, {"&View", NULL, 0, 0, view, 3},
+        {"&File", NULL, 0, 0, file_menu, (int)(sizeof(file_menu) / sizeof(file_menu[0]))}, {"&View", NULL, 0, 0, view, (int)(sizeof(view) / sizeof(view[0]))},
         {"&Window", NULL, 0, 0, windows, (int)(sizeof(windows) / sizeof(windows[0]))}, {"&Help", NULL, 0, 0, help, 1}
     };
     w95_layout_select(ctx, app->desktop, app->desktop_menu);
@@ -394,7 +404,7 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
     const s_w95_tool tools[] = {
         {.action = {.label = "My Computer", .command = CMD_COMPUTER}, .image = demo_icon(app, W95_ICON_COMPUTER, 16), .tooltip = "Open My Computer"},
         {.action = {.label = "Local Disk", .command = CMD_DRIVE}, .image = demo_icon(app, W95_ICON_DRIVE, 16), .tooltip = "Browse drive C:"},
-        {.action = {.label = "Properties", .command = CMD_DISPLAY, .children = view, .count = 3}, .image = demo_icon(app, W95_ICON_DISPLAY, 16), .tooltip = "Change display properties"},
+        {.action = {.label = "Properties", .command = CMD_DISPLAY, .children = view, .count = (int)(sizeof(view) / sizeof(view[0]))}, .image = demo_icon(app, W95_ICON_DISPLAY, 16), .tooltip = "Change display properties"},
         {.action = {.flags = W95_MENU_SEPARATOR}},
 #ifdef DEMO_IMAGE_PICKER
         {.action = {.label = "Open image...", .command = CMD_IMAGE}, .image = demo_icon(app, W95_ICON_PICTURE, 16), .tooltip = "Load a local PNG or JPEG in the image gallery"},
@@ -680,14 +690,20 @@ static s_w95_texture demo_pattern_atlas(s_w95_glfw *backend){
 
 /*========================================================================*/
 
-static s_w95_color demo_desktop_color(const s_demo_settings *settings){
+static s_w95_color demo_desktop_color(s_w95 *ctx, const s_demo_settings *settings){
+    if(settings->color == DEMO_THEME_COLOR){
+        s_w95_style preview;
+
+        return w95_theme_get(ctx, settings->theme, &preview) ? preview.desktop : w95_style(ctx)->desktop;
+    }
+
     return settings->color == DEMO_CUSTOM_COLOR ? settings->custom_color : demo_swatches[settings->color];
 }
 
 /*========================================================================*/
 
 static void demo_wallpaper(s_w95 *ctx, s_w95_rect area, const s_demo_settings *settings, s_w95_texture texture){
-    w95_fill(ctx, area, demo_desktop_color(settings));
+    w95_fill(ctx, area, demo_desktop_color(ctx, settings));
 
     if(!settings->pattern || !w95_push_clip(ctx, area)){
         return;
@@ -755,8 +771,73 @@ static void demo_monitor(s_w95 *ctx, const s_demo *app){
 
 static bool demo_settings_changed(const s_demo_settings *a, const s_demo_settings *b){
     return a->window_shadows != b->window_shadows || a->details != b->details || a->grid != b->grid || a->preview != b->preview || a->extra_tab != b->extra_tab || a->stripes != b->stripes ||
-           a->pattern != b->pattern || a->color != b->color || a->custom_color != b->custom_color || a->archive != b->archive || a->spacing != b->spacing ||
+           a->pattern != b->pattern || a->theme != b->theme || a->color != b->color || a->custom_color != b->custom_color || a->archive != b->archive || a->spacing != b->spacing ||
            a->intensity != b->intensity || a->zoom != b->zoom || strcmp(a->machine, b->machine) || strcmp(a->note, b->note);
+}
+
+/*========================================================================*/
+
+static int demo_custom_theme(s_w95 *ctx){
+    s_w95_style spruce;
+
+    if(!w95_theme_get(ctx, W95_THEME_CLASSIC, &spruce)){
+        return -1;
+    }
+
+    spruce.face = 0xc3d1c9ffu;
+    spruce.light = 0xe0ede7ffu;
+    spruce.shadow = 0x637b71ffu;
+    spruce.dark = 0x162f29ffu;
+    spruce.title = spruce.selection = spruce.accent = 0x12574affu;
+    spruce.title_end = 0x418572ffu;
+    spruce.inactive_title = 0x536960ffu;
+    spruce.inactive_text = 0xd7e3deffu;
+    spruce.desktop = 0x31564affu;
+    spruce.alternate = 0xe6f4eeffu;
+    spruce.plot_grid = 0xc1dbceffu;
+    spruce.node_background = 0xe7eeedffu;
+
+    return w95_theme_register(ctx, &spruce);
+}
+
+/*========================================================================*/
+
+static void demo_theme_selector(s_w95 *ctx, s_demo *app){
+    static const char *const names[] = {"Windows Standard", "Windows Dark", "Spruce (custom)"};
+    s_demo_settings *settings = &app->staged;
+    int index = settings->theme == app->custom_theme ? 2 : settings->theme;
+
+    if(demo_field_begin(ctx, "Theme")){
+        if(w95_combo(ctx, "##theme", names, app->custom_theme >= 0 ? 3 : 2, &index)){
+            settings->theme = index == 2 ? app->custom_theme : index;
+        }
+
+        w95_end_container(ctx);
+    }
+
+    s_w95_style preview;
+
+    if(!w95_theme_get(ctx, settings->theme, &preview) || !w95_style_push(ctx, &preview)){
+        return;
+    }
+
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 50, .policy = W95_SIZE_FIXED}});
+
+    if(w95_panel_begin(ctx, "theme preview", 5)){
+        s_w95_rect area = w95_inset(w95_client_rect(ctx), -5);
+        w95_fill(ctx, area, preview.face);
+        w95_bevel(ctx, area, true);
+        w95_layout_grid(ctx, 3);
+        w95_label_ex(ctx, "Active title", W95_CENTER, preview.title_text, preview.title, false);
+        w95_label_ex(ctx, "Inactive title", W95_CENTER, preview.inactive_text, preview.inactive_title, false);
+        w95_label_ex(ctx, "Selection", W95_CENTER, preview.selection_text, preview.selection, false);
+        w95_label_ex(ctx, "Text field", W95_CENTER, preview.text, preview.field, false);
+        w95_label_ex(ctx, "Control", W95_CENTER, preview.text, preview.face, false);
+        w95_label_ex(ctx, "Tooltip", W95_CENTER, preview.text, preview.tip, false);
+        w95_end_container(ctx);
+    }
+
+    w95_style_pop(ctx);
 }
 
 /*========================================================================*/
@@ -789,12 +870,12 @@ static void demo_properties(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
             }
 
             w95_checkbox(ctx, "Show monitor preview", &settings->preview);
-            w95_label(ctx, "Color scheme");
+            w95_label(ctx, "Desktop color");
 
             if(demo_row_begin(ctx, "color scheme")){
-                w95_combo(ctx, "##scheme", demo_colors, DEMO_CUSTOM_COLOR + 1, &settings->color);
+                w95_combo(ctx, "##scheme", demo_colors, DEMO_THEME_COLOR + 1, &settings->color);
 
-                s_w95_color color = demo_desktop_color(settings);
+                s_w95_color color = demo_desktop_color(ctx, settings);
 
                 if(w95_color_picker(ctx, "##desktop-color", &color, false)){
                     settings->color = DEMO_CUSTOM_COLOR;
@@ -804,6 +885,7 @@ static void demo_properties(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
                 w95_end_container(ctx);
             }
         }else if(app->tab == 1){
+            demo_theme_selector(ctx, app);
             w95_checkbox(ctx, "Show window shadows", &settings->window_shadows);
 
             if(w95_group_begin(ctx, "Directory view")){
@@ -815,19 +897,19 @@ static void demo_properties(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
                 w95_group_end(ctx);
             }
 
-            w95_label(ctx, "Pattern contrast");
-            w95_slider(ctx, "##contrast", &settings->intensity, 0.0f, 1.0f);
-            char contrast[16];
-            snprintf(contrast, sizeof(contrast), "%.0f%%", 100.0 * settings->intensity);
-            int readout_width = w95_text_width(ctx, "100%") * 2 + 1;
-            w95_progress(ctx, settings->intensity);
-            w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = readout_width, .policy = W95_SIZE_FIXED}, .y = {.preferred = 2 * W95_FONT_LINE, .policy = W95_SIZE_FIXED}});
-            w95_value_label(ctx, contrast, W95_RIGHT, s->text, 2);
-            w95_label(ctx, "Preview scale");
+            if(demo_field_begin(ctx, "Pattern contrast")){
+                w95_slider(ctx, "##contrast", &settings->intensity, 0.0f, 1.0f);
+                char contrast[16];
+                snprintf(contrast, sizeof(contrast), "%.0f%%", 100.0 * settings->intensity);
+                w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = w95_text_width(ctx, "100%") + 2, .policy = W95_SIZE_FIXED}});
+                w95_value_label(ctx, contrast, W95_RIGHT, s->text, 1);
+                w95_end_container(ctx);
+            }
 
+            w95_progress(ctx, settings->intensity);
             int preset = settings->zoom == 1.0f ? 0 : settings->zoom == 2.0f ? 1 : -1;
 
-            if(demo_row_begin(ctx, "scale choices")){
+            if(demo_field_begin(ctx, "Preview scale")){
                 if(w95_radio(ctx, "Normal", &preset, 0)){
                     settings->zoom = 1.0f;
                 }
@@ -840,7 +922,7 @@ static void demo_properties(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
             }
 
             int size = (int)(16.0f * settings->zoom + 0.5f);
-            w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 40, .policy = W95_SIZE_FIXED}});
+            w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 32, .policy = W95_SIZE_FIXED}});
             w95_image_label(ctx, demo_icon(app, W95_ICON_DISPLAY, size), "Desktop monitor", W95_LEFT, 0u);
         }else if(app->tab == 2){
             if(w95_group_begin(ctx, "Computer")){
@@ -920,7 +1002,11 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
     s_w95_style *s = w95_style(ctx);
     w95_layout_bind(ctx, app->desktop);
     s_w95_rect workspace = w95_layout_geometry(app->desktop, app->desktop_workspace);
-    s->desktop = demo_desktop_color(&app->applied);
+
+    if(app->current_theme != app->applied.theme && w95_theme_apply(ctx, app->applied.theme)){
+        app->current_theme = app->applied.theme;
+    }
+
     s->window_shadows = app->applied.window_shadows;
     w95_workspace(ctx, workspace);
     demo_wallpaper(ctx, workspace, &app->applied, app->patterns);
@@ -1105,6 +1191,29 @@ static bool demo_step(s_demo_loop *loop){
     double rendered_at = glfwGetTime();
     w95_glfw_render(backend);
 #ifndef W95_NO_IMAGES
+    if(app->gallery.export_plot){
+        s_w95_bitmap frame = {0};
+        s_w95_image_buffer encoded = {0};
+        const char *error = NULL;
+        bool jpeg = app->gallery.export_plot == 2;
+        app->gallery.export_plot = 0;
+
+        if(app->gallery.emitted && w95_glfw_capture(backend, &frame, NULL, &error) &&
+           w95_plot_encode(&frame, app->gallery.bounds, app->scale, jpeg ? W95_IMAGE_JPEG : W95_IMAGE_PNG, &encoded, NULL, &error)){
+            s_demo_images download = {0};
+            demo_image_export(&download, &encoded, jpeg ? "w95-plot.jpg" : "w95-plot.png");
+            snprintf(app->gallery.status, sizeof(app->gallery.status), "%s", download.status);
+        }else{
+            snprintf(app->gallery.status, sizeof(app->gallery.status), "%s", error ? error : "No visible plot");
+        }
+
+        w95_image_buffer_free(&encoded);
+        w95_bitmap_free(&frame);
+#ifndef __EMSCRIPTEN__
+        loop->settle = true;
+#endif
+    }
+
     if(app->widgets.images.capture){
         demo_image_screenshot(&app->widgets.images);
 #ifndef __EMSCRIPTEN__
@@ -1130,7 +1239,9 @@ static bool demo_step(s_demo_loop *loop){
 
     loop->last_frame = start;
 
-    if(loop->gallery_smoke && !gallery_smoke_rendered(&app->gallery)){
+    bool check_gallery = loop->gallery_smoke || (loop->smoke && app->gallery.open && !loop->widgets_smoke && loop->frames == 2);
+
+    if(check_gallery && !gallery_smoke_rendered(&app->gallery)){
         fprintf(stderr, "Empty plot in %s / %s at scale %d.\n", gallery_titles[app->gallery.page],
                 gallery_examples[app->gallery.page].names[app->gallery.example[app->gallery.page]], app->scale);
         loop->result = EXIT_FAILURE;
@@ -1174,6 +1285,11 @@ static void demo_cleanup(s_demo_loop *loop){
         demo_widget_hierarchy_destroy(&app->widgets.hierarchy);
         demo_widget_code_destroy(&app->widgets.code);
         w95_sheet_destroy(app->widgets.sheet.orders);
+#ifndef W95_NO_SCENE3
+        free(app->gallery.cloud);
+        w95_glfw_delete_texture(backend, app->gallery.target[0].texture);
+        w95_glfw_delete_texture(backend, app->gallery.target[1].texture);
+#endif
         free(app->gallery.large);
     }
 
@@ -1301,8 +1417,12 @@ static void demo_web_frame(void *user){
 
 static int demo_run(int argc, char **argv){
     static s_demo_loop loop;
+#ifndef W95_NO_SCENE3
+    int scene = 0;
+#endif
     bool gallery_open = false, widgets_open = false, sheet_open = false, dock_open = false;
     bool layouts_open = false;
+    bool dark = false;
 #ifndef W95_NO_IMAGES
     bool images_open = false;
 #ifndef W95_NO_IMAGE_FILES
@@ -1313,8 +1433,15 @@ static int demo_run(int argc, char **argv){
     for(int i = 1; i < argc; ++i){
         if(!strcmp(argv[i], "--smoke")){
             loop.smoke = true;
+        }else if(!strcmp(argv[i], "--dark")){
+            dark = true;
         }else if(!strcmp(argv[i], "--gallery")){
             gallery_open = true;
+#ifndef W95_NO_SCENE3
+        }else if(!strcmp(argv[i], "--scene")){
+            gallery_open = true;
+            scene = 11;
+#endif
         }else if(!strcmp(argv[i], "--sheet")){
             widgets_open = sheet_open = true;
         }else if(!strcmp(argv[i], "--widgets")){
@@ -1339,7 +1466,7 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
             loop.requested_scale = argv[++i][0] - '0';
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--smoke] [--gallery] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1413,8 +1540,12 @@ static int demo_run(int argc, char **argv){
 
     w95_style(ctx)->window_overflow = true;
     app->computer = app->drive = app->display = true;
-    app->applied = (s_demo_settings){.color = DEMO_MARINE_BLUE, .custom_color = w95_style(ctx)->desktop, .preview = true, .extra_tab = true, .archive = 2, .spacing = 3, .intensity = 0.45f, .zoom = 1.0f,
-                                     .window_shadows = w95_style(ctx)->window_shadows};
+    app->custom_theme = demo_custom_theme(ctx);
+    app->applied = (s_demo_settings){
+        .theme = dark ? W95_THEME_DARK : W95_THEME_CLASSIC, .color = DEMO_THEME_COLOR, .custom_color = w95_style(ctx)->desktop,
+        .preview = true, .extra_tab = true, .archive = 2, .spacing = 3, .intensity = 0.45f, .zoom = 1.0f,
+        .window_shadows = w95_style(ctx)->window_shadows
+    };
     app->scale = loop.requested_scale ? loop.requested_scale : 1;
     app->icon = -1;
     app->columns[0] = (s_w95_column){"Name", W95_COL_WEIGHT, 2, 0};
@@ -1428,6 +1559,14 @@ static int demo_run(int argc, char **argv){
     app->staged = app->applied;
     demo_files(app);
     app->gallery.open = gallery_open;
+#ifndef W95_NO_SCENE3
+    app->gallery.target[0].backend = app->gallery.target[1].backend = backend;
+
+    if(scene){
+        app->gallery.page = GALLERY_SPATIAL;
+        app->gallery.example[GALLERY_SPATIAL] = scene;
+    }
+#endif
     demo_widgets_init(&app->widgets);
     app->widgets.open = widgets_open;
 
