@@ -287,7 +287,7 @@ static void show_diagram(s_w95 *ctx, s_w95_nodes *editor){
 }
 ```
 
-Check the result of `create_diagram()` before drawing. Use distinct labels for sibling canvases. The slot follows its parent through window, tab and panel resizes. Call `w95_nodes_destroy(editor)` once after the final submission. The [studio demo](demo_nodes.c) shows editable and read-only graphs in the same frame.
+Check the result of `create_diagram()` before drawing. Use distinct labels for sibling canvases. The slot follows its parent through window, tab and panel resizes. Call `w95_nodes_destroy(editor)` once after the final submission. The [shared example](demo_nodes.h) shows editable and read-only graphs on separate tabs in [Desktop Explorer](demo.c) and in the same frame in the [standalone demo](demo_nodes.c).
 
 ### Data, identifiers and lifetime
 

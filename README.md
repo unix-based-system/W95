@@ -82,7 +82,11 @@ Keep the cache between frames and change the nonzero revision whenever source va
 
 ## Node Editor
 
-Run `make demo-nodes` to open two independent diagrams. The upper canvas models a studio patch. The lower canvas shows a read-only file conversion chain. Each canvas has its own zoom, selection, layout and search state. The standalone demo runs on desktop and models wiring without playing audio. Use the **Dark** checkbox or run `build/demo-nodes --dark`. [Compare the two themes](docs/widgets/node-themes.png)
+[Open the Node Editor](https://unix-based-system.github.io/W95/?nodes) or choose **Window → Node Editor** in Desktop Explorer. You can also use the **Node Editor** toolbar button or launch `build/demo --nodes` on desktop.
+
+Use **Studio patch** to edit the wiring and **File delivery (read only)** to inspect a conversion chain. Each tab keeps its own zoom and selection. Closing and reopening the window preserves your edits for the session. Zoom to **100%** or higher to use the controls inside the devices. The patch models routing without playing audio.
+
+Run `make demo-nodes` to see both diagrams together in the standalone desktop example. Use the **Dark** checkbox or run `build/demo-nodes --dark`. [Compare the two themes](docs/widgets/node-themes.png)
 
 ![Editable signal routing with grouped source devices, a mixer, a clock and two outputs above a read-only file delivery graph](docs/widgets/node-editor.png)
 
@@ -95,7 +99,7 @@ Run `make demo-nodes` to open two independent diagrams. The upper canvas models 
 
 Drag empty space to pan and turn the wheel to zoom around the pointer. Shift-drag selects a rectangle. **Fit all** frames the graph and **100%** restores the starting viewport. **Arrange** recomputes the layout on demand, with **Vertical** choosing top-to-bottom placement.
 
-[Node Editor API](API.md#node-editor) · [Standalone example](demo_nodes.c) · [Model and interaction tests](tests/nodes.c)
+[Node Editor API](API.md#node-editor) · [Shared example code](demo_nodes.h) · [Standalone example](demo_nodes.c) · [Model and interaction tests](tests/nodes.c)
 
 ## Hierarchical layouts
 
@@ -161,7 +165,7 @@ A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W
 
 ## Run the demo in a browser
 
-The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?gallery`, `?scene`, `?axes`, `?widgets`, `?images` or `?sheet` to open a gallery directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
+The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?gallery`, `?scene`, `?axes`, `?widgets`, `?images`, `?sheet` or `?nodes` to open an example directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
 
 To build locally, activate the Emscripten SDK (the Pages build uses 4.0.22), then run the following commands. [Emscripten installation guide](https://emscripten.org/docs/getting_started/downloads.html)
 
@@ -1280,7 +1284,7 @@ The following names match the gallery's selectors.
 | `make test-image-config` | Build and run 33 combinations with a C99 compiler, C++11 linker and Python 3. |
 | `make test-image-interop` | Independent decoding and encoding checks using Python and Pillow. Use `IMAGE_FILES="photo.png photo.jpg"` to include local inputs. |
 | `make test-gl` | Surfaceless Mesa/EGL framebuffer readback, texture upload, heatmap cells and thin-line coverage at two scales, and restoration of host OpenGL state. Also requires EGL development headers, available as `libegl-dev` on Debian and Ubuntu. |
-| `make smoke` | Creates a hidden GLFW window on a desktop display, renders three complete demo frames, checks for errors, and exits. |
+| `make smoke` | Renders three frames each of Desktop Explorer and the integrated Node Editor in hidden GLFW windows and checks for errors. |
 | `make widgets-smoke` | Renders all widget families in a hidden GLFW window at two GUI scales, including the combined workspace. |
 | `make gallery-smoke` | Opens a hidden GLFW window, exercises the gallery examples at two window sizes and GUI scales, and checks the emitted geometry and OpenGL status. Also starts a compact dark survey at 2× scale. |
 

@@ -28,6 +28,7 @@ enum{
     CMD_GRID,
     CMD_GALLERY,
     CMD_WIDGETS,
+    CMD_NODES,
     CMD_IMAGE,
     CMD_CASCADE,
     CMD_TILE_H,
@@ -98,6 +99,11 @@ static bool demo_row_begin(s_w95 *ctx, const char *label){
 #include "demo_gallery.h"
 #include "demo_widgets.h"
 
+#ifndef W95_NO_NODES
+#include "demo_nodes.h"
+#define NODES_TITLE "Node Editor"
+#endif
+
 typedef struct{
     GLFWwindow *window;
     s_w95_layout_tree *desktop;
@@ -125,6 +131,11 @@ typedef struct{
     int current_theme;
     s_demo_gallery gallery;
     s_demo_widgets widgets;
+#ifndef W95_NO_NODES
+    s_demo_nodes nodes;
+    bool nodes_open;
+    int nodes_tab;
+#endif
     bool computer;
     bool drive;
     bool display;
@@ -314,6 +325,12 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
             app->widgets.open = true;
             w95_window_raise(ctx, WIDGETS_TITLE);
             break;
+#ifndef W95_NO_NODES
+        case CMD_NODES:
+            app->nodes_open = true;
+            w95_window_raise(ctx, NODES_TITLE);
+            break;
+#endif
 #ifdef DEMO_IMAGE_PICKER
         case CMD_IMAGE:
             app->widgets.open = true;
@@ -389,6 +406,9 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
         {"&My Computer", "Alt+W, M", CMD_COMPUTER, 0, NULL, 0}, {"&Local Disk (C:)", "Alt+W, L", CMD_DRIVE, 0, NULL, 0},
         {"&Display Properties", "Alt+W, D", CMD_DISPLAY, 0, NULL, 0}, {"&Plot Gallery", "Alt+W, P", CMD_GALLERY, 0, NULL, 0},
         {"&Widget Gallery", "Alt+W, W", CMD_WIDGETS, 0, NULL, 0},
+#ifndef W95_NO_NODES
+        {"&Node Editor", "Alt+W, N", CMD_NODES, 0, NULL, 0},
+#endif
         {.flags = W95_MENU_SEPARATOR}, {.label = "&Cascade", .command = CMD_CASCADE}, {.label = "Tile &horizontally", .command = CMD_TILE_H},
         {.label = "Tile &vertically", .command = CMD_TILE_V}, {.label = "&Restore all", .command = CMD_RESTORE}
     };
@@ -411,6 +431,9 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
 #endif
         {.action = {.label = "Plot Gallery", .command = CMD_GALLERY}, .image = demo_icon(app, W95_ICON_CHART, 16), .tooltip = "Open the plot gallery"},
         {.action = {.label = "Widget Gallery", .command = CMD_WIDGETS}, .image = demo_icon(app, W95_ICON_PAGE, 16), .tooltip = "Try widgets and change their properties"},
+#ifndef W95_NO_NODES
+        {.action = {.label = NODES_TITLE, .command = CMD_NODES}, .image = demo_icon(app, W95_ICON_NETWORK, 16), .tooltip = "Edit a studio patch or inspect the file delivery graph"},
+#endif
         {.action = {.flags = W95_MENU_SEPARATOR}},
         {.action = {.label = "Diagnostics", .command = CMD_DETAILS, .flags = app->applied.details ? W95_MENU_CHECKED : 0u}}
     };
@@ -996,6 +1019,65 @@ static void demo_properties(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
     w95_end_window(ctx);
 }
 
+#ifndef W95_NO_NODES
+
+/*========================================================================*/
+
+static void demo_nodes_window(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
+    if(!app->nodes_open){
+        return;
+    }
+
+    s_w95_rect initial = demo_window_initial(workspace, (s_w95_rect){workspace.x + 12, workspace.y + 8, (int)fmin(1100, workspace.w - 24), (int)fmin(620, workspace.h - 16)});
+
+    if(!w95_begin_window(ctx, NODES_TITLE, initial, &app->nodes_open, W95_WINDOW_DEFAULT)){
+        return;
+    }
+
+    s_demo_nodes *nodes = &app->nodes;
+
+    if(!nodes->patch){
+        if(!demo_nodes_init(ctx, nodes, true)){
+            demo_nodes_destroy(nodes);
+            *nodes = (s_demo_nodes){0};
+            app->nodes_open = false;
+            snprintf(app->status, sizeof(app->status), "Could not initialize the node editor.");
+            w95_end_window(ctx);
+            return;
+        }
+
+        w95_nodes_fit(nodes->patch, false);
+        w95_nodes_fit(nodes->reference, false);
+    }
+
+    static const s_w95_tab tabs[] = {{.label = "Studio patch"}, {.label = "File delivery (read only)"}};
+
+    if(w95_tabs_begin(ctx, "Diagrams", tabs, 2, &app->nodes_tab)){
+        if(app->nodes_tab == 0){
+            demo_nodes_toolbar(ctx, nodes, NULL);
+
+            if(w95_window_client(ctx).h >= 340 || nodes->notice){
+                demo_nodes_status(ctx, nodes);
+            }
+
+            w95_node_editor(ctx, "Studio", nodes->patch);
+        }else{
+            if(demo_row_begin(ctx, "View")){
+                demo_nodes_zoom_buttons(ctx, nodes->reference);
+                w95_end_container(ctx);
+            }
+
+            w95_status(ctx, "Drag the background to pan.  Wheel to zoom.  Click a node to select it.");
+            demo_nodes_delivery(ctx, nodes);
+        }
+
+        w95_tabs_end(ctx);
+    }
+
+    w95_end_window(ctx);
+}
+#endif
+
 /*========================================================================*/
 
 static void demo_frame(s_w95 *ctx, s_demo *app, int h){
@@ -1028,6 +1110,9 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
     app->widgets.hierarchy.folder_image = demo_icon(app, W95_ICON_FOLDER, 16);
     app->widgets.hierarchy.file_image = demo_icon(app, W95_ICON_PAGE, 16);
     demo_widgets(ctx, &app->widgets, workspace, demo_icon(app, W95_ICON_COMPUTER, 16));
+#ifndef W95_NO_NODES
+    demo_nodes_window(ctx, app, workspace);
+#endif
     w95_layout_select(ctx, app->desktop, app->desktop_tasks);
     w95_task_strip(ctx, "Open windows");
     w95_layout_select(ctx, app->desktop, app->desktop_status);
@@ -1279,6 +1364,9 @@ static void demo_cleanup(s_demo_loop *loop){
     }
 
     if(app){
+#ifndef W95_NO_NODES
+        demo_nodes_destroy(&app->nodes);
+#endif
         w95_layout_destroy(app->desktop);
         w95_layout_destroy(app->gallery.signals);
         w95_layout_destroy(app->widgets.layouts.channels);
@@ -1421,6 +1509,9 @@ static int demo_run(int argc, char **argv){
     int scene = 0;
 #endif
     bool gallery_open = false, widgets_open = false, sheet_open = false, dock_open = false;
+#ifndef W95_NO_NODES
+    bool nodes_open = false;
+#endif
     bool layouts_open = false;
     bool dark = false;
 #ifndef W95_NO_IMAGES
@@ -1441,6 +1532,10 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--scene") || !strcmp(argv[i], "--axes")){
             gallery_open = true;
             scene = !strcmp(argv[i], "--axes") ? GALLERY_AXES : GALLERY_SURVEY;
+#endif
+#ifndef W95_NO_NODES
+        }else if(!strcmp(argv[i], "--nodes")){
+            nodes_open = true;
 #endif
         }else if(!strcmp(argv[i], "--sheet")){
             widgets_open = sheet_open = true;
@@ -1466,7 +1561,7 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
             loop.requested_scale = argv[++i][0] - '0';
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--widgets] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1569,6 +1664,9 @@ static int demo_run(int argc, char **argv){
 #endif
     demo_widgets_init(&app->widgets);
     app->widgets.open = widgets_open;
+#ifndef W95_NO_NODES
+    app->nodes_open = nodes_open;
+#endif
 
 #ifndef W95_NO_IMAGES
     s_demo_images *images = &app->widgets.images;

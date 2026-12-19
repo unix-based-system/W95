@@ -23,7 +23,7 @@ $(BUILD)/demo: $(DEMO_SOURCES) | $(BUILD)
 run: $(BUILD)/demo
 	$(BUILD)/demo
 
-$(BUILD)/demo-nodes: demo_nodes.c w95.h | $(BUILD)
+$(BUILD)/demo-nodes: demo_nodes.c demo_nodes.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(GLFW_CFLAGS) $< $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
 
 demo-nodes: $(BUILD)/demo-nodes
@@ -108,6 +108,7 @@ test-gl: $(BUILD)/test-gl
 
 smoke: $(BUILD)/demo
 	$(BUILD)/demo --smoke
+	$(BUILD)/demo --smoke --nodes
 
 gallery-smoke: $(BUILD)/demo
 	$(BUILD)/demo --gallery-smoke
