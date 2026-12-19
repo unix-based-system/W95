@@ -196,6 +196,15 @@ def check_demo(browser, url):
     click(232, 168)
     wait.until(lambda _: axes_delta() > 1000, "Perspective did not change the axes example")
 
+    browser.get(url + "?nodes&dark")
+    wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+    # The purple mixer title straddles the center of the initial studio view.
+    wait.until(lambda driver: preview_color(driver, [83, 64, 126]), "Missing studio patch")
+    click(160, 105)
+    wait.until(lambda driver: preview_color(driver, [40, 88, 106]), "Missing file delivery graph")
+    click(55, 105)
+    wait.until(lambda driver: preview_color(driver, [83, 64, 126]), "Studio tab did not reopen")
+
 
 def preview_color(browser, color):
     left, right, error = browser.execute_async_script("""
@@ -240,7 +249,7 @@ def main(directory):
                 check_demo(browser, f"http://127.0.0.1:{server.server_port}/{directory.name}/")
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, theme switching, axis labels, camera controls and plot exports passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, theme switching, axis labels, camera controls, plot exports and node editor tabs passed.")
 
 
 if __name__ == "__main__":

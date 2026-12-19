@@ -6,6 +6,7 @@
 
 - Added [per-context themes](docs/themes.md) with built-in classic and dark colors, custom registration, runtime switching and nested style scopes. Classic remains the default. Appearance previews the built-ins and Spruce on desktop and WebAssembly. The View menu also toggles dark mode.
 - Integrated editor tokens, links, focus and disabled ink, table selections, plot decorations, node grids and optional dark socket and link colors. Overflowing tab strips reveal a newly selected page.
+- Added the [Node Editor](https://unix-based-system.github.io/W95/?nodes) to the Desktop Explorer toolbar and Window menu. Open the editable studio patch and read-only delivery graph with `--nodes` on desktop or `?nodes` in the browser.
 - Documented the retained [node editor](API.md#node-editor) and its standalone two-canvas example, including typed connections, grouping, layout-only and read-only interaction, dependency tracing, minimap and selected diagram export. The standalone viewport raster supports depth testing and object IDs.
 
 ### 3D navigation and numerical axes
