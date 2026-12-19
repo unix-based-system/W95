@@ -35,6 +35,17 @@ typedef struct{
     double volume;
 } s_gallery_quote;
 
+enum{
+    GALLERY_TRIANGULATED = 10,
+    GALLERY_SURVEY,
+    GALLERY_IMAGE_PLANES,
+    GALLERY_SOLIDS,
+    GALLERY_LINKED,
+    GALLERY_CLOUD,
+    GALLERY_ELEVATION,
+    GALLERY_AXES
+};
+
 #ifndef W95_NO_SCENE3
 typedef struct{
     bool initialized;
@@ -44,6 +55,7 @@ typedef struct{
     bool section;
     bool lighting;
     int group;
+    int mesh_mode;
     int orientation;
     int palette;
     float cut;
@@ -145,7 +157,7 @@ static const char *const gallery_titles[GALLERY_PAGES] = {
 
 typedef struct{
     int count;
-    const char *names[17];
+    const char *names[GALLERY_AXES + 1];
 } s_gallery_examples;
 
 static const s_gallery_examples gallery_examples[GALLERY_PAGES] = {
@@ -165,8 +177,8 @@ static const s_gallery_examples gallery_examples[GALLERY_PAGES] = {
 #ifdef W95_NO_SCENE3
     {11, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain"}},
 #else
-    {17, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain",
-          "Surface survey", "Image and section planes", "Solid geometry", "Linked cameras", "100,000 samples", "Elevation study"}},
+    {GALLERY_AXES + 1, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain",
+          "Surface survey", "Image and section planes", "Solid geometry", "Linked cameras", "100,000 samples", "Elevation study", "Axes and interaction"}},
 #endif
     {13, {"Violin density", "Hexagonal binning", "Empirical distribution", "Weighted histogram", "Spectrogram", "Magnitude spectrum", "Angle spectrum", "Unwrapped phase spectrum", "Power spectral density", "Cross spectral density", "Magnitude-squared coherence", "Autocorrelation", "Cross-correlation"}}
 };
@@ -304,7 +316,7 @@ static bool gallery_smoke_rendered(const s_demo_gallery *g){
         if(g->metrics.visible != visible || g->metrics.processed < visible || g->metrics.processed > visible + 4){
             return false;
         }
-    }else if(g->page == GALLERY_FINANCE || (g->page == GALLERY_SPATIAL && g->example[g->page] == 14)){
+    }else if(g->page == GALLERY_FINANCE || (g->page == GALLERY_SPATIAL && g->example[g->page] == GALLERY_LINKED)){
         expected = 2;
     }else if(g->page == GALLERY_GRID){
         expected = 4;
@@ -1023,8 +1035,9 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
 }
 
 #include "demo_plot_fields.h"
-#include "demo_plot_spatial.h"
 #include "demo_plot_scene.h"
+#include "demo_plot_spatial.h"
+#include "demo_plot_axes.h"
 #include "demo_plot_analysis.h"
 #include "demo_plot_charts.h"
 
@@ -1122,8 +1135,13 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
                     break;
                 case GALLERY_SPATIAL:
 #ifndef W95_NO_SCENE3
-                    if(ex >= 11){
-                        gallery_scene(ctx, g, ex - 11);
+                    if(ex == GALLERY_AXES){
+                        gallery_axes(ctx, g);
+                        break;
+                    }
+
+                    if(ex >= GALLERY_SURVEY){
+                        gallery_scene(ctx, g, ex);
                         break;
                     }
 #endif
