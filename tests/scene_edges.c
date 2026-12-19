@@ -17,6 +17,76 @@ static const s_w95_point3 plane[] = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
 
 /*========================================================================*/
 
+//<----- compare the bounded scan against every pixel center, including thin
+//<----- triangles, horizontal edges, reversed winding and a nearer occluder.
+static void edge_scanlines(void){
+    const s_w95_point3 triangles[][3] = {
+        {{-40, 6.5, 1}, {140, 6.5, 1}, {72.5, 99.5, -1}},
+        {{18.5, -40, 2}, {18.5, 210, 0}, {103.5, 80.5, 1}},
+        {{-90, -90, 1}, {200, 200, 1}, {18, 18.001, 1}},
+        {{-1e8, -1e8, 1}, {1e8, 1e8, 0}, {1e8, 1e8 + 120, 0}},
+        {{-400, -220, -1}, {690, -42, -1}, {42, 760, -1}},
+        {{-140, 91.5, 0}, {168, 91.5, 0}, {88, -24, 0}}
+    };
+
+    for(size_t i = 0; i < sizeof(triangles) / sizeof(triangles[0]); ++i){
+        for(int flip = 0; flip < 2; ++flip){
+            s_w95_point3 a = triangles[i][0], b = triangles[i][1 + flip], c = triangles[i][2 - flip];
+            double ux = b.x - a.x, uy = b.y - a.y, vx = c.x - a.x, vy = c.y - a.y;
+            double area = ux * vy - uy * vx;
+            assert(w95_raster3_clear(&raster, 0));
+
+            for(int j = 0; j < PIXELS; ++j){
+                depth[j] = 0;
+            }
+
+            w95_raster3_triangle(&raster, a, b, c, W95_COLOR_RED, 7);
+
+            for(int j = 0; j < PIXELS; ++j){
+                double dx = j % SIDE + 0.5 - a.x, dy = j / SIDE + 0.5 - a.y;
+                double u = (dx * vy - dy * vx) / area, v = (dy * ux - dx * uy) / area;
+                double w = 1 - u - v, z = w * a.z + u * b.z + v * c.z;
+                bool hit = u >= -1e-12 && v >= -1e-12 && w >= -1e-12 && z >= 0;
+                assert(ids[j] == (hit ? 7u : 0u));
+                assert(depth[j] == (hit ? z : 0));
+            }
+        }
+    }
+}
+
+/*========================================================================*/
+
+//<----- explicit vertex colors exercise interpolation even when all colors match.
+//<----- the second light places the face exactly on a shading rounding boundary.
+static void edge_flat_light(s_w95 *ctx){
+    const s_w95_color colors[] = {0xdad7a2ffu, 0xdad7a2ffu, 0xdad7a2ffu};
+    const s_w95_point3 lights[] = {{0.35, -0.52, 0.9}, {1, sqrt(2), 1}};
+    s_w95_view3 view = w95_view3_default();
+    s_w95_plane3 cut = {{1, 0, 0}, 0.15};
+    s_w95_scene3 scene = {.view = &view, .planes = &cut, .plane_count = 1};
+    s_w95_object3 object = {.data = {.kind = W95_3D_TRIANGLES, .points = plane, .count = 3, .color = colors[0]}};
+    static uint8_t expected[sizeof(rgba)];
+    view.zoom = 3.5;
+
+    for(int lens = 0; lens < 2; ++lens){
+        view.perspective = lens != 0;
+
+        for(size_t i = 0; i < sizeof(lights) / sizeof(lights[0]); ++i){
+            object.light = lights[i];
+            object.series.opacity = i ? 0.55f : 1.0f;
+            object.data.colors = colors;
+            assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+            assert(w95_raster3_pick(&raster, MID, MID));
+            memcpy(expected, rgba, sizeof(expected));
+            object.data.colors = NULL;
+            assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+            assert(!memcmp(expected, rgba, sizeof(expected)));
+        }
+    }
+}
+
+/*========================================================================*/
+
 static void edge_interpolation(s_w95 *ctx){
     const s_w95_point3 slope[] = {{-1, -1, -1}, {1, -1, 1}, {0, 1, 0}};
     const double values[] = {0, 1, 0.5};
@@ -297,6 +367,8 @@ int main(void){
     edge_allocations();
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
+    edge_scanlines();
+    edge_flat_light(ctx);
     edge_interpolation(ctx);
     edge_texture(ctx);
     edge_opacity(ctx);

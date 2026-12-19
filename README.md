@@ -1239,7 +1239,7 @@ Dense float and double circular buffers are scanned in contiguous sections, incl
 
 On one Linux x86-64 system, rejecting offscreen geometry before sorting reduced CPU frame construction for a mostly clipped million-point orthographic cloud from 309.804 to 23.571 ms. Retained W95 memory fell from 135,168,202 to 2,000,106 bytes. A separate scrolling table test used 26.2% less retained memory. Node graph setup made 24.6% fewer allocations but retained 41,536 additional bytes. These measurements exclude GPU rendering. The 2D line and general UI timings varied. See [plot workloads and reproduction](docs/plot-performance.md) and [UI benchmarks](docs/ui-performance.md).
 
-For a stationary depth-tested scene, set a nonzero data revision and increment it whenever borrowed data changes. The [scene cache](docs/scene-cache.md) trades roughly 16 bytes per pixel per plot for reuse of color, depth and IDs. Keep revision zero for continuously changing data.
+For a stationary depth-tested scene, set a nonzero data revision and increment it whenever borrowed data changes. The [scene cache](docs/scene-cache.md) trades roughly 16 bytes per pixel per plot for reuse of color, depth and IDs. Keep revision zero for continuously changing data. The **Voxels** and **3D columns** examples reuse the last image after you stop zooming. The [zoom benchmark](docs/scene-cache.md#zoom-and-redraw-cost) measures the cost of a fresh render at several magnifications.
 
 ### Every live plot-gallery example
 

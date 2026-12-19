@@ -262,6 +262,113 @@ static void check_cache(void){
 
 /*========================================================================*/
 
+static void check_zoomed_boxes(void){
+    const s_w95_point3 points[] = {{0, 0, 0.3}, {0, 0, -0.3}};
+    s_w95 *ctx = w95_create(NULL);
+    s_case test;
+    assert(ctx);
+    prepare(&test, points, 2);
+    test.object.data.size = (s_w95_point3){0.4, 0.4, 0.4};
+    test.object.data.baseline = -0.7;
+    test.object.light = (s_w95_point3){0.35, -0.52, 0.9};
+
+    for(int bars = 0; bars < 2; ++bars){
+        test.object.data.kind = bars ? W95_3D_BARS : W95_3D_VOXELS;
+        test.object.cull = true;
+        test.view.zoom = 1;
+        assert(frame(ctx, &test, false));
+        s_w95_rect area = test.scene.area;
+        test.input.mx = area.x + area.w / 2;
+        test.input.my = area.y + area.h / 2;
+        assert(frame(ctx, &test, true));
+        s_w95_color front = test.center;
+        assert(front && test.scene.hovered.valid && test.scene.hovered.element == 0);
+
+        test.input.wheel_y = 10;
+        assert(frame(ctx, &test, false));
+        assert(test.view.zoom > 3 && test.center == front);
+        test.input.wheel_y = 0;
+        assert(frame(ctx, &test, true));
+        assert(test.center == front && test.scene.hovered.valid && test.scene.hovered.element == 0);
+
+        test.object.cull = false;
+        assert(frame(ctx, &test, false));
+        assert(test.center == front);
+        test.object.light.z = -0.9;
+        assert(frame(ctx, &test, false));
+        assert(test.center && test.center != front);
+        assert(frame(ctx, &test, true));
+        test.object.light.z = 0.9;
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
+//<----- match the gallery shell. force a redraw on every timed iteration to
+//<----- isolate the cost of zoom from texture upload and stationary cache hits.
+static void benchmark_voxels(void){
+    enum{
+        WIDTH = 800,
+        HEIGHT = 480,
+        PIXELS = WIDTH * HEIGHT,
+        FRAMES = 6
+    };
+
+    s_w95_point3 points[9 * 9 * 9];
+    size_t count = 0;
+
+    for(int z = -4; z <= 4; ++z){
+        for(int y = -4; y <= 4; ++y){
+            for(int x = -4; x <= 4; ++x){
+                int radius = x * x + y * y + z * z;
+
+                if(radius >= 10 && radius <= 17 && (x <= 0 || y >= 0)){
+                    points[count++] = (s_w95_point3){0.2 * x, 0.2 * y, 0.2 * z};
+                }
+            }
+        }
+    }
+
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx && count == 150);
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view};
+    s_w95_color_scale scale = {.range = {-0.8, 0.8}, .map = w95_plot_style(ctx)->colormap};
+    s_w95_object3 object = {
+        .series = {.scale = &scale}, .light = {0.35, -0.52, 0.9},
+        .data = {.kind = W95_3D_VOXELS, .points = points, .count = count, .size = {0.19, 0.19, 0.19}}
+    };
+    s_w95_raster3 raster = {WIDTH, HEIGHT, malloc(4 * PIXELS), malloc(sizeof(double) * PIXELS), malloc(sizeof(uint32_t) * PIXELS)};
+    assert(raster.rgba && raster.depth && raster.ids && w95_scene3_fit(&scene, &object, 1));
+    double fit = view.zoom;
+
+    for(int cull = 0; cull <= 1; ++cull){
+        object.cull = cull != 0;
+
+        for(int zoom = 1; zoom <= 8; zoom *= 2){
+            view.zoom = fit * zoom;
+            assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+            clock_t start = clock();
+
+            for(int i = 0; i < FRAMES; ++i){
+                assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+            }
+
+            double ms = (clock() - start) * 1000.0 / CLOCKS_PER_SEC / FRAMES;
+            printf("voxels, %dx zoom, cull %d, %.3f ms/frame, %dx%d raster\n", zoom, cull, ms, WIDTH, HEIGHT);
+        }
+    }
+
+    free(raster.ids);
+    free(raster.depth);
+    free(raster.rgba);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 static void benchmark(void){
     const size_t count = 100000;
     s_w95_point3 *points = malloc(count * sizeof(*points));
@@ -307,9 +414,11 @@ static void benchmark(void){
 
 int main(int argc, char **argv){
     check_cache();
+    check_zoomed_boxes();
 
     if(argc == 2 && !strcmp(argv[1], "--bench")){
         benchmark();
+        benchmark_voxels();
     }
 
     puts("Scene raster caching, invalidation, picking and allocation recovery passed.");
