@@ -1462,7 +1462,8 @@ enum{
     W95_AXIS_NO_LABELS = 128u,
     W95_AXIS_LOCK_MIN = 256u,
     W95_AXIS_LOCK_MAX = 512u,
-    W95_AXIS_RANGE_FIT = 1024u
+    W95_AXIS_RANGE_FIT = 1024u,
+    W95_AXIS_ENGINEERING = 2048u
 };
 
 enum{
@@ -1870,6 +1871,90 @@ typedef struct{
     double y;
     double z;
 } s_w95_point3;
+
+#ifndef W95_NO_SCENE3
+typedef struct{
+    double x;
+    double y;
+    double z;
+    double w;
+} s_w95_quat3;
+
+typedef enum{
+    W95_VIEW3_ISOMETRIC,
+    W95_VIEW3_FRONT,
+    W95_VIEW3_REAR,
+    W95_VIEW3_LEFT,
+    W95_VIEW3_RIGHT,
+    W95_VIEW3_TOP,
+    W95_VIEW3_BOTTOM,
+    W95_VIEW3_XY = W95_VIEW3_TOP,
+    W95_VIEW3_XZ = W95_VIEW3_FRONT,
+    W95_VIEW3_YZ = W95_VIEW3_RIGHT
+} e_w95_view3_preset;
+
+enum{
+    W95_VIEW3_NO_ROTATE = 1u,
+    W95_VIEW3_NO_PAN = 2u,
+    W95_VIEW3_NO_ZOOM = 4u,
+    W95_VIEW3_NO_INPUT = 7u
+};
+
+//<----- retain one view per camera, or share a view between linked plots.
+//<----- use w95_view3_default to initialize. axes and aspect are in x, y, z order.
+typedef struct{
+    s_w95_axis axes[3];
+    double aspect[3];
+    double tick_step[3];
+    int minor_ticks[3];
+    s_w95_quat3 rotation;
+    s_w95_quat3 home;
+    s_w95_point3 target;
+    s_w95_point pan;
+    double zoom;
+    double distance;
+    double fov;
+    double near_clip;
+    double far_clip;
+    unsigned flags;
+    unsigned planes;
+    unsigned hidden_axes;
+    s_w95_color box_color;
+    bool box;
+    bool equal;
+    bool perspective;
+    bool use_target;
+    bool indicator;
+    s_w95_point drag;
+} s_w95_view3;
+
+//<----- prepare again when the borrowed view or pixel rectangle changes.
+typedef struct{
+    const s_w95_view3 *view;
+    s_w95_rect area;
+    s_w95_range scaled[3];
+    double pivot[3];
+    double extent[3];
+    double rotation[3][3];
+    s_w95_point center;
+    double scale;
+} s_w95_projection3;
+
+s_w95_view3 w95_view3_default(void);
+void w95_view3_preset(s_w95_view3 *view, e_w95_view3_preset preset);
+void w95_view3_orbit(s_w95_view3 *view, double azimuth, double elevation);
+bool w95_view3_turn(s_w95_view3 *view, s_w95_quat3 goal, double fraction);
+void w95_view3_reset(s_w95_view3 *view);
+bool w95_view3_fit(s_w95_view3 *view, const s_w95_point3 *points, size_t count);
+bool w95_view3_input(s_w95_view3 *view, const s_w95 *ctx, s_w95_viewport viewport);
+bool w95_view3_prepare(s_w95_projection3 *p, const s_w95_view3 *view, s_w95_rect area);
+//<----- pixel.z is negative eye distance for orthographic views and reciprocal distance for perspective.
+bool w95_view3_project(const s_w95_projection3 *p, s_w95_point3 world, s_w95_point3 *pixel);
+bool w95_view3_unproject(const s_w95_projection3 *p, s_w95_point3 pixel, s_w95_point3 *world);
+void w95_view3_axes(s_w95 *ctx, const s_w95_projection3 *p);
+double w95_distance3(s_w95_point3 a, s_w95_point3 b, s_w95_point3 *delta);
+double w95_angle3(s_w95_point3 a, s_w95_point3 b);
+#endif
 
 typedef struct{
     s_w95_point3 target;
@@ -24003,14 +24088,7 @@ static s_w95_range w95_axis_expand(const s_w95_axis *a, s_w95_range raw, bool pa
 
 /*========================================================================*/
 
-static void w95_axis_assign(s_w95_plot_engine *p, int i, s_w95_range r){
-    s_w95_plot_axis *a = &p->axes[i];
-    const s_w95_axis *s = &a->spec;
-
-    if(!w95_range_valid(r)){
-        return;
-    }
-
+static s_w95_range w95_axis_constrain(const s_w95_axis *s, s_w95_range r){
     double span = r.max - r.min;
     double limit = span;
 
@@ -24041,6 +24119,20 @@ static void w95_axis_assign(s_w95_plot_engine *p, int i, s_w95_range r){
         }
     }
 
+    return r;
+}
+
+/*========================================================================*/
+
+static void w95_axis_assign(s_w95_plot_engine *p, int i, s_w95_range r){
+    s_w95_plot_axis *a = &p->axes[i];
+    const s_w95_axis *s = &a->spec;
+
+    if(!w95_range_valid(r)){
+        return;
+    }
+
+    r = w95_axis_constrain(s, r);
     s_w95_range scaled = w95_axis_scaled(s, r);
 
     if(w95_range_valid(scaled)){
@@ -24216,6 +24308,21 @@ static void w95_axis_format(const s_w95_axis *s, s_w95_range range, double v, ch
         if(!s->precision && v && w95_range_valid(range)){
             double extra = log10(fabs(v)) - log10(range.max - range.min) + 3.0;
             digits = (int)fmin(17.0, fmax(digits, ceil(extra)));
+        }
+
+        if((s->flags & W95_AXIS_ENGINEERING) && isfinite(v)){
+            int exponent = v ? 3 * (int)floor(log10(fabs(v)) / 3.0) : 0;
+            double power = pow(10.0, exponent * 0.5);
+            double mantissa = v / power / power;
+
+            if(fabs(mantissa) >= 1000.0 - 0.5 * pow(10.0, -digits)){
+                exponent += 3;
+                mantissa /= 1000.0;
+            }
+
+            snprintf(out, cap, "%.*fe%+03d", digits, mantissa, exponent);
+
+            return;
         }
 
         snprintf(out, cap, (s->flags & W95_AXIS_SCIENTIFIC) ? "%.*e" : "%.*g", digits, v);
@@ -28170,6 +28277,783 @@ bool w95_plot_streamlines(s_w95 *ctx, s_w95_series series, s_w95_field_grid grid
 
     return w95_plot_register(ctx, series, w95_field_streams, &item, sizeof(item));
 }
+
+#ifndef W95_NO_SCENE3
+static bool w95_spatial_finite(s_w95_point3 p);
+
+/*========================================================================*/
+
+double w95_distance3(s_w95_point3 a, s_w95_point3 b, s_w95_point3 *delta){
+    s_w95_point3 d = {b.x - a.x, b.y - a.y, b.z - a.z};
+
+    if(delta){
+        *delta = d;
+    }
+
+    return hypot(hypot(d.x, d.y), d.z);
+}
+
+/*========================================================================*/
+
+static bool w95_view3_unit(s_w95_point3 *p){
+    double scale = fmax(fabs(p->x), fmax(fabs(p->y), fabs(p->z)));
+
+    if(!(scale > 0) || !w95_spatial_finite(*p)){
+        return false;
+    }
+
+    double x = p->x / scale, y = p->y / scale, z = p->z / scale;
+    double length = sqrt(x * x + y * y + z * z);
+    *p = (s_w95_point3){x / length, y / length, z / length};
+
+    return true;
+}
+
+/*========================================================================*/
+
+double w95_angle3(s_w95_point3 a, s_w95_point3 b){
+    if(!w95_view3_unit(&a) || !w95_view3_unit(&b)){
+        return NAN;
+    }
+
+    //<----- the half-angle formula retains precision near both zero and pi.
+    s_w95_point3 negative = {-b.x, -b.y, -b.z};
+
+    return 2.0 * atan2(w95_distance3(a, b, NULL), w95_distance3(a, negative, NULL));
+}
+
+/*========================================================================*/
+
+static bool w95_view3_normalize(s_w95_quat3 *q){
+    double norm = hypot(hypot(q->x, q->y), hypot(q->z, q->w));
+
+    if(!(norm >= DBL_MIN) || !isfinite(norm)){
+        return false;
+    }
+
+    *q = (s_w95_quat3){q->x / norm, q->y / norm, q->z / norm, q->w / norm};
+
+    return true;
+}
+
+/*========================================================================*/
+
+void w95_view3_orbit(s_w95_view3 *view, double azimuth, double elevation){
+    if(!view || !isfinite(azimuth) || !isfinite(elevation)){
+        return;
+    }
+
+    //<----- compose the z-up orbit in the same orientation as w95_project3.
+    double x = 0.5 * elevation - 0.7853981633974483;
+    double z = -0.5 * azimuth;
+    view->rotation = (s_w95_quat3){sin(x) * cos(z), -sin(x) * sin(z), cos(x) * sin(z), cos(x) * cos(z)};
+}
+
+/*========================================================================*/
+
+void w95_view3_preset(s_w95_view3 *view, e_w95_view3_preset preset){
+    const double half_pi = 1.5707963267948966;
+
+    switch(preset){
+        case W95_VIEW3_ISOMETRIC: w95_view3_orbit(view, half_pi / 2.0, asin(1.0 / sqrt(3.0))); break;
+        case W95_VIEW3_FRONT: w95_view3_orbit(view, 0, 0); break;
+        case W95_VIEW3_REAR: w95_view3_orbit(view, 2 * half_pi, 0); break;
+        case W95_VIEW3_LEFT: w95_view3_orbit(view, -half_pi, 0); break;
+        case W95_VIEW3_RIGHT: w95_view3_orbit(view, half_pi, 0); break;
+        case W95_VIEW3_TOP: w95_view3_orbit(view, 0, half_pi); break;
+        case W95_VIEW3_BOTTOM: w95_view3_orbit(view, 0, -half_pi); break;
+    }
+}
+
+/*========================================================================*/
+
+s_w95_view3 w95_view3_default(void){
+    s_w95_view3 view = {
+        .axes = {{.label = "X", .range = {-1, 1}}, {.label = "Y", .range = {-1, 1}}, {.label = "Z", .range = {-1, 1}}},
+        .aspect = {1, 1, 1}, .zoom = 1, .distance = 3.2, .fov = 0.7853981633974483,
+        .near_clip = 0.01, .far_clip = 100.0, .planes = 7u, .box = true, .equal = true
+    };
+    w95_view3_preset(&view, W95_VIEW3_ISOMETRIC);
+    view.home = view.rotation;
+
+    return view;
+}
+
+/*========================================================================*/
+
+void w95_view3_reset(s_w95_view3 *view){
+    if(!view){
+        return;
+    }
+
+    view->zoom = 1.0;
+    view->pan = (s_w95_point){0};
+    view->rotation = view->home;
+}
+
+/*========================================================================*/
+
+bool w95_view3_turn(s_w95_view3 *view, s_w95_quat3 goal, double fraction){
+    if(!view || !(fraction >= 0.0 && fraction <= 1.0) || !w95_view3_normalize(&goal)){
+        return false;
+    }
+
+    s_w95_quat3 q = view->rotation;
+
+    if(!w95_view3_normalize(&q)){
+        return false;
+    }
+
+    double dot = q.x * goal.x + q.y * goal.y + q.z * goal.z + q.w * goal.w;
+    double a = 1.0 - fraction, b = fraction;
+
+    if(fabs(dot) < 0.9995){
+        double angle = acos(fabs(dot));
+        a = sin(a * angle) / sin(angle);
+        b = sin(b * angle) / sin(angle);
+    }
+
+    //<----- q and -q represent the same pose. interpolate along the shorter arc.
+    b = copysign(b, dot);
+    s_w95_quat3 result = {a * q.x + b * goal.x, a * q.y + b * goal.y, a * q.z + b * goal.z, a * q.w + b * goal.w};
+
+    if(!w95_view3_normalize(&result)){
+        return false;
+    }
+
+    view->rotation = result;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_view3_fit(s_w95_view3 *view, const s_w95_point3 *points, size_t count){
+    if(!view || !points || !count || count > SIZE_MAX / sizeof(*points)){
+        return false;
+    }
+
+    s_w95_range bounds[3] = {{DBL_MAX, -DBL_MAX}, {DBL_MAX, -DBL_MAX}, {DBL_MAX, -DBL_MAX}};
+
+    for(size_t i = 0; i < count; ++i){
+        const s_w95_point3 p = points[i];
+
+        if(!isfinite(w95_axis_forward(&view->axes[0], p.x)) || !isfinite(w95_axis_forward(&view->axes[1], p.y)) || !isfinite(w95_axis_forward(&view->axes[2], p.z))){
+            continue;
+        }
+
+        const double xyz[] = {p.x, p.y, p.z};
+
+        for(int k = 0; k < 3; ++k){
+            bounds[k].min = fmin(bounds[k].min, xyz[k]);
+            bounds[k].max = fmax(bounds[k].max, xyz[k]);
+        }
+    }
+
+    if(bounds[0].min > bounds[0].max){
+        return false;
+    }
+
+    for(int k = 0; k < 3; ++k){
+        const s_w95_axis *a = &view->axes[k];
+        s_w95_range r = bounds[k];
+
+        if(a->flags & (W95_AXIS_MANUAL | W95_AXIS_LOCK)){
+            r = a->range;
+        }else{
+            if(r.min == r.max && view->equal && a->scale == W95_SCALE_LINEAR){
+                //<----- avoid letting a large offset on a constant axis swamp the other dimensions.
+                r.min = fmax(-DBL_MAX, fmin(r.min - 0.5, nextafter(r.min, -INFINITY)));
+                r.max = fmin(DBL_MAX, fmax(r.max + 0.5, nextafter(r.max, INFINITY)));
+            }else{
+                r = w95_axis_expand(a, r, true);
+            }
+
+            r = w95_axis_constrain(a, r);
+
+            if(a->flags & W95_AXIS_LOCK_MIN){
+                r.min = a->range.min;
+            }
+
+            if(a->flags & W95_AXIS_LOCK_MAX){
+                r.max = a->range.max;
+            }
+        }
+
+        if(!w95_range_valid(w95_axis_scaled(a, r))){
+            return false;
+        }
+
+        bounds[k] = r;
+    }
+
+    for(int k = 0; k < 3; ++k){
+        view->axes[k].range = bounds[k];
+    }
+
+    view->pan = (s_w95_point){0};
+    view->zoom = 1.0;
+    view->use_target = false;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_view3_prepare(s_w95_projection3 *p, const s_w95_view3 *view, s_w95_rect area){
+    if(!p || !view || area.w <= 0 || area.h <= 0 || !(view->zoom > 0) || !(view->distance > 0) || !isfinite(view->distance)){
+        return false;
+    }
+    if(!(view->near_clip > 0 && view->far_clip > view->near_clip) || !isfinite(view->far_clip)){
+        return false;
+    }
+    if(view->perspective && !(view->fov > 0 && view->fov < 3.141592653589793)){
+        return false;
+    }
+
+    s_w95_quat3 q = view->rotation;
+
+    if(!w95_view3_normalize(&q)){
+        return false;
+    }
+
+    double size = w95_min(area.w, area.h);
+    double x = q.x, y = q.y, z = q.z, w = q.w;
+    s_w95_projection3 out = {
+        .view = view, .area = area,
+        .center = {area.x + 0.5 * area.w + size * view->pan.x, area.y + 0.5 * area.h + size * view->pan.y},
+        .scale = size * view->zoom * (view->perspective ? 0.5 / tan(view->fov * 0.5) : 0.40),
+        .rotation = {
+            {1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)},
+            {2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)},
+            {2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)}
+        }
+    };
+
+    if(!isfinite(out.center.x) || !isfinite(out.center.y) || !(out.scale > 0.0) || !isfinite(out.scale)){
+        return false;
+    }
+
+    const double target[] = {view->target.x, view->target.y, view->target.z};
+    double largest = 0;
+
+    for(int i = 0; i < 3; ++i){
+        const s_w95_axis *axis = &view->axes[i];
+        s_w95_range r = w95_axis_scaled(axis, axis->range);
+
+        if(!w95_range_valid(r) || !(view->aspect[i] > 0) || !isfinite(view->aspect[i])){
+            return false;
+        }
+
+        out.scaled[i] = r;
+        out.pivot[i] = view->use_target ? w95_axis_fraction(r, w95_axis_forward(axis, target[i])) : 0.5;
+
+        if(!isfinite(out.pivot[i])){
+            return false;
+        }
+
+        largest = fmax(largest, r.max - r.min);
+    }
+
+    //<----- normalize the bounding box to a unit half-diagonal independently of the widget's shape.
+    for(int i = 0; i < 3; ++i){
+        s_w95_range r = out.scaled[i];
+        double span = isfinite(largest) ? (r.max - r.min) / largest : r.max / DBL_MAX - r.min / DBL_MAX;
+        out.extent[i] = view->aspect[i] * (view->equal ? span : 1.0);
+    }
+
+    double length = hypot(hypot(out.extent[0], out.extent[1]), out.extent[2]);
+
+    if(!isfinite(length) || !(length > 0)){
+        return false;
+    }
+
+    for(int i = 0; i < 3; ++i){
+        out.extent[i] = (out.extent[i] / length) * ((view->axes[i].flags & W95_AXIS_INVERT) ? -2.0 : 2.0);
+
+        if(!out.extent[i]){
+            return false;
+        }
+    }
+
+    *p = out;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_view3_eye(const s_w95_projection3 *p, s_w95_point3 world, s_w95_point3 *eye){
+    const s_w95_view3 *v = p->view;
+    double x = (w95_axis_fraction(p->scaled[0], w95_axis_forward(&v->axes[0], world.x)) - p->pivot[0]) * p->extent[0];
+    double y = (w95_axis_fraction(p->scaled[1], w95_axis_forward(&v->axes[1], world.y)) - p->pivot[1]) * p->extent[1];
+    double z = (w95_axis_fraction(p->scaled[2], w95_axis_forward(&v->axes[2], world.z)) - p->pivot[2]) * p->extent[2];
+    const double (*r)[3] = p->rotation;
+    *eye = (s_w95_point3){
+        r[0][0] * x + r[0][1] * y + r[0][2] * z,
+        r[1][0] * x + r[1][1] * y + r[1][2] * z,
+        v->distance - (r[2][0] * x + r[2][1] * y + r[2][2] * z)
+    };
+
+    return w95_spatial_finite(*eye);
+}
+
+/*========================================================================*/
+
+static bool w95_view3_pixel(const s_w95_projection3 *p, s_w95_point3 eye, s_w95_point3 *pixel){
+    if(p->view->perspective && !(eye.z > 0)){
+        return false;
+    }
+
+    double scale = p->view->perspective ? p->scale / eye.z : p->scale;
+    *pixel = (s_w95_point3){p->center.x + scale * eye.x, p->center.y - scale * eye.y, p->view->perspective ? 1.0 / eye.z : -eye.z};
+
+    return w95_spatial_finite(*pixel);
+}
+
+/*========================================================================*/
+
+bool w95_view3_project(const s_w95_projection3 *p, s_w95_point3 world, s_w95_point3 *pixel){
+    s_w95_point3 eye;
+
+    return p && p->view && pixel && w95_view3_eye(p, world, &eye) && eye.z >= p->view->near_clip && eye.z <= p->view->far_clip && w95_view3_pixel(p, eye, pixel);
+}
+
+/*========================================================================*/
+
+bool w95_view3_unproject(const s_w95_projection3 *p, s_w95_point3 pixel, s_w95_point3 *world){
+    if(!p || !p->view || !world || !w95_spatial_finite(pixel) || !pixel.z){
+        return false;
+    }
+
+    double distance = p->view->perspective ? 1.0 / pixel.z : -pixel.z;
+
+    if(distance < p->view->near_clip || distance > p->view->far_clip){
+        return false;
+    }
+
+    double scale = p->view->perspective ? p->scale / distance : p->scale;
+    double x = (pixel.x - p->center.x) / scale, y = (p->center.y - pixel.y) / scale;
+    double z = p->view->distance - distance;
+    double point[3];
+
+    for(int i = 0; i < 3; ++i){
+        double value = p->rotation[0][i] * x + p->rotation[1][i] * y + p->rotation[2][i] * z;
+        double scaled = w95_axis_lerp(p->scaled[i], p->pivot[i] + value / p->extent[i]);
+        point[i] = w95_axis_inverse(&p->view->axes[i], scaled);
+    }
+
+    *world = (s_w95_point3){point[0], point[1], point[2]};
+
+    return w95_spatial_finite(*world);
+}
+
+/*========================================================================*/
+
+//<----- blend the spherical trackball into a hyperbola outside the central disc.
+static s_w95_point3 w95_view3_arc(s_w95_rect area, s_w95_point cursor){
+    double radius = 0.45 * w95_min(area.w, area.h);
+    double x = (cursor.x - area.x - 0.5 * area.w) / radius;
+    double y = (area.y + 0.5 * area.h - cursor.y) / radius;
+    double squared = x * x + y * y;
+    s_w95_point3 point = {x, y, squared <= 0.5 ? sqrt(1.0 - squared) : 0.5 / sqrt(squared)};
+    w95_view3_unit(&point);
+
+    return point;
+}
+
+/*========================================================================*/
+
+static bool w95_view3_drag(s_w95_view3 *view, s_w95_rect area, s_w95_point cursor){
+    s_w95_point3 a = w95_view3_arc(area, view->drag);
+    s_w95_point3 b = w95_view3_arc(area, cursor);
+    s_w95_quat3 q = view->rotation;
+    s_w95_quat3 d = {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x, 1 + a.x * b.x + a.y * b.y + a.z * b.z};
+    s_w95_quat3 result = {
+        d.w * q.x + d.x * q.w + d.y * q.z - d.z * q.y,
+        d.w * q.y - d.x * q.z + d.y * q.w + d.z * q.x,
+        d.w * q.z + d.x * q.y - d.y * q.x + d.z * q.w,
+        d.w * q.w - d.x * q.x - d.y * q.y - d.z * q.z
+    };
+
+    if(!w95_view3_normalize(&result)){
+        return false;
+    }
+
+    view->rotation = result;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static s_w95_rect w95_view3_button(s_w95_rect area, int i){
+    if(area.w < 150 || area.h < 98){
+        return (s_w95_rect){0};
+    }
+
+    return (s_w95_rect){w95_coord((int64_t)area.x + area.w - 69 + 22 * i), w95_coord((int64_t)area.y + area.h - 23), 21, 20};
+}
+
+/*========================================================================*/
+
+bool w95_view3_input(s_w95_view3 *view, const s_w95 *ctx, s_w95_viewport viewport){
+    s_w95_action action = viewport.action;
+    s_w95_rect area = viewport.bounds;
+
+    if(!view || !ctx || action.disabled || area.w <= 0 || area.h <= 0 || (view->flags & W95_VIEW3_NO_INPUT) == W95_VIEW3_NO_INPUT){
+        return false;
+    }
+
+    const s_w95_input *input = w95_input(ctx);
+    s_w95_point cursor = {input->mx, input->my};
+    double size = w95_min(area.w, area.h);
+    bool changed = false;
+
+    if(action.pressed){
+        view->drag = cursor;
+
+        if(view->indicator && !(view->flags & W95_VIEW3_NO_ROTATE)){
+            for(int i = 0; i < 3; ++i){
+                if(w95_contains(w95_view3_button(area, i), input->mx, input->my)){
+                    static const e_w95_view3_preset faces[] = {W95_VIEW3_YZ, W95_VIEW3_XZ, W95_VIEW3_XY};
+                    static const e_w95_view3_preset opposite[] = {W95_VIEW3_LEFT, W95_VIEW3_REAR, W95_VIEW3_BOTTOM};
+                    w95_view3_preset(view, input->shift ? opposite[i] : faces[i]);
+
+                    return true;
+                }
+            }
+        }
+
+        if(w95_double_clicked(ctx)){
+            if(!(view->flags & W95_VIEW3_NO_ROTATE)){
+                view->rotation = view->home;
+            }
+
+            if(!(view->flags & W95_VIEW3_NO_PAN)){
+                view->pan = (s_w95_point){0};
+            }
+
+            if(!(view->flags & W95_VIEW3_NO_ZOOM)){
+                view->zoom = 1.0;
+            }
+
+            return true;
+        }
+    }
+
+    if((action.held || action.released) && (cursor.x != view->drag.x || cursor.y != view->drag.y)){
+        if(input->shift){
+            if(!(view->flags & W95_VIEW3_NO_PAN)){
+                view->pan.x += (cursor.x - view->drag.x) / size;
+                view->pan.y += (cursor.y - view->drag.y) / size;
+                changed = true;
+            }
+        }else if(!(view->flags & W95_VIEW3_NO_ROTATE)){
+            changed = w95_view3_drag(view, area, cursor);
+        }
+
+        view->drag = cursor;
+    }
+
+    if(action.hovered && viewport.wheel && !(view->flags & W95_VIEW3_NO_ZOOM) && view->zoom > 0.0 && isfinite(view->zoom)){
+        double zoom = fmax(1.0e-5, fmin(1.0e5, view->zoom * pow(1.15, w95_clamp(viewport.wheel, -128, 128))));
+
+        if(!(view->flags & W95_VIEW3_NO_PAN)){
+            double amount = 1.0 - zoom / view->zoom;
+            view->pan.x += amount * ((cursor.x - area.x - area.w * 0.5) / size - view->pan.x);
+            view->pan.y += amount * ((cursor.y - area.y - area.h * 0.5) / size - view->pan.y);
+        }
+
+        changed |= zoom != view->zoom;
+        view->zoom = zoom;
+    }
+
+    return changed;
+}
+
+typedef struct{
+    s_w95_rect used[96];
+    size_t count;
+} s_w95_view3_labels;
+
+typedef struct{
+    int start;
+    s_w95_point normal;
+    double length;
+} s_w95_view3_edge;
+
+/*========================================================================*/
+
+static void w95_view3_label(s_w95 *ctx, s_w95_view3_labels *labels, s_w95_point point, s_w95_point normal, double gap, const char *text){
+    if(!text || !*text || labels->count == sizeof(labels->used) / sizeof(labels->used[0])){
+        return;
+    }
+
+    int width = w95_text_width(ctx, text);
+    double x = point.x + normal.x * (gap + width * 0.5) - width * 0.5;
+    double y = point.y + normal.y * (gap + W95_FONT_LINE * 0.5) - W95_FONT_LINE * 0.5;
+
+    if(!(x >= ctx->clip.x && x + width <= (double)ctx->clip.x + ctx->clip.w && y >= ctx->clip.y && y + W95_FONT_LINE <= (double)ctx->clip.y + ctx->clip.h)){
+        return;
+    }
+
+    s_w95_rect box = {(int)lround(x), (int)lround(y), width, W95_FONT_LINE};
+
+    for(size_t i = 0; i < labels->count; ++i){
+        if(w95_overlaps(box, labels->used[i])){
+            return;
+        }
+    }
+
+    labels->used[labels->count++] = box;
+    w95_text(ctx, box.x, box.y, text, ctx->plot_style.axis);
+}
+
+/*========================================================================*/
+
+//<----- select a silhouette edge and point its tick marks away from the projected box.
+static s_w95_view3_edge w95_view3_axis_edge(const s_w95_point corners[8], unsigned valid, int axis, s_w95_point center){
+    s_w95_view3_edge best = {.start = -1};
+    double score = -DBL_MAX;
+    int bit = 1 << axis;
+
+    for(int k = 0; k < 8; ++k){
+        if((k & bit) || !(valid & (1u << k)) || !(valid & (1u << (k | bit)))){
+            continue;
+        }
+
+        s_w95_point a = corners[k], b = corners[k | bit];
+        double length = hypot(b.x - a.x, b.y - a.y);
+
+        if(!(length >= 2.0) || !isfinite(length)){
+            continue;
+        }
+
+        s_w95_point n = {(a.y - b.y) / length, (b.x - a.x) / length};
+        double distance = n.x * (a.x - center.x) + n.y * (a.y - center.y);
+
+        if(distance < 0){
+            n.x = -n.x;
+            n.y = -n.y;
+        }
+
+        double priority = fabs(distance) + 0.1 * length * (axis == 2 ? -n.x : n.y);
+
+        if(priority > score){
+            best = (s_w95_view3_edge){k, n, length};
+            score = priority;
+        }
+    }
+
+    return best;
+}
+
+/*========================================================================*/
+
+static s_w95_point3 w95_view3_corner(const s_w95_view3 *view, int corner, int axis, double value){
+    s_w95_range x = view->axes[0].range, y = view->axes[1].range, z = view->axes[2].range;
+
+    return (s_w95_point3){
+        axis == 0 ? value : corner & 1 ? x.max : x.min,
+        axis == 1 ? value : corner & 2 ? y.max : y.min,
+        axis == 2 ? value : corner & 4 ? z.max : z.min
+    };
+}
+
+/*========================================================================*/
+
+static void w95_view3_grid(s_w95 *ctx, const s_w95_projection3 *p, int axis, double tick){
+    const s_w95_view3 *view = p->view;
+
+    for(int normal = 0; normal < 3; ++normal){
+        if(axis == normal || !(view->planes & (1u << normal))){
+            continue;
+        }
+
+        int start = p->rotation[2][normal] * p->extent[normal] < 0 ? 1 << normal : 0;
+        int end = start | (1 << (3 - normal - axis));
+        s_w95_point3 a, b;
+
+        if(w95_view3_project(p, w95_view3_corner(view, start, axis, tick), &a) && w95_view3_project(p, w95_view3_corner(view, end, axis, tick), &b)){
+            w95_screen_segment(ctx, (s_w95_point){a.x, a.y}, (s_w95_point){b.x, b.y}, ctx->plot_style.grid, 1, W95_PATTERN_SOLID);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static size_t w95_view3_ticks(const s_w95_projection3 *p, int i, double length, double *out, size_t capacity){
+    const s_w95_axis *a = &p->view->axes[i];
+    double step = p->view->tick_step[i];
+
+    if(a->tick_count){
+        return a->tick_count;
+    }
+    if(!(step > 0) || !isfinite(step)){
+        return w95_plot_ticks(*a, a->range, (int)fmin(12, length / 55), out, capacity);
+    }
+
+    s_w95_range r = p->scaled[i];
+    long double first = ceill((long double)r.min / step) * step;
+    size_t count = 0;
+
+    for(size_t j = 0; j < capacity; ++j){
+        double tick = (double)(first + (long double)j * step);
+
+        if(!isfinite(tick) || tick > r.max){
+            break;
+        }
+
+        double value = w95_axis_inverse(a, tick);
+
+        if(value >= a->range.min && value <= a->range.max && (!count || value > out[count - 1])){
+            out[count++] = value;
+        }
+    }
+
+    return count;
+}
+
+/*========================================================================*/
+
+static void w95_view3_axis_ticks(s_w95 *ctx, const s_w95_projection3 *p, s_w95_view3_labels *labels, int i, s_w95_view3_edge edge){
+    const s_w95_view3 *view = p->view;
+    const s_w95_axis *a = &view->axes[i];
+    double generated[64];
+    size_t count = w95_view3_ticks(p, i, edge.length, generated, sizeof(generated) / sizeof(generated[0]));
+    int tick = w95_clamp(ctx->plot_style.tick_length, 0, 16);
+    double prior = NAN;
+
+    for(size_t j = 0; j < count; ++j){
+        double value = a->tick_count ? (a->ticks ? a->ticks[j] : (double)j) : generated[j];
+
+        if(!(value >= a->range.min && value <= a->range.max)){
+            continue;
+        }
+
+        double scaled = w95_axis_forward(a, value);
+
+        if(!isfinite(scaled)){
+            continue;
+        }
+
+        if(!(a->flags & W95_AXIS_NO_GRID) && value > a->range.min && value < a->range.max){
+            w95_view3_grid(ctx, p, i, value);
+        }
+
+        int minor = isfinite(prior) && !(a->flags & W95_AXIS_NO_TICKS) ? w95_clamp(view->minor_ticks[i], 0, 16) : 0;
+
+        for(int k = 0; k <= minor; ++k){
+            double v = k ? w95_axis_inverse(a, w95_axis_lerp((s_w95_range){prior, scaled}, (double)k / (minor + 1))) : value;
+            s_w95_point3 pixel;
+
+            if(!w95_view3_project(p, w95_view3_corner(view, edge.start, i, v), &pixel)){
+                continue;
+            }
+
+            s_w95_point start = {pixel.x, pixel.y};
+            double length = k ? 0.55 * tick : tick;
+
+            if(!(a->flags & W95_AXIS_NO_TICKS)){
+                s_w95_point end = {pixel.x + edge.normal.x * length, pixel.y + edge.normal.y * length};
+                w95_screen_segment(ctx, start, end, ctx->plot_style.axis, 1, W95_PATTERN_SOLID);
+            }
+
+            if(!k && !(a->flags & W95_AXIS_NO_LABELS)){
+                char text[64];
+                const char *label = a->tick_count && a->tick_labels ? a->tick_labels[j] : NULL;
+
+                if(!label){
+                    w95_axis_format(a, a->range, v, text, sizeof(text));
+                    label = text;
+                }
+
+                w95_view3_label(ctx, labels, start, edge.normal, tick + 2.0, label);
+            }
+        }
+
+        prior = scaled;
+    }
+}
+
+/*========================================================================*/
+
+void w95_view3_axes(s_w95 *ctx, const s_w95_projection3 *p){
+    if(!ctx || !ctx->in_frame || !p || !p->view || !w95_push_clip(ctx, p->area)){
+        return;
+    }
+
+    const s_w95_view3 *view = p->view;
+    s_w95_plot_style *style = w95_plot_style(ctx);
+    s_w95_point corners[8], center = {0};
+    unsigned valid = 0;
+    int count = 0;
+
+    for(int i = 0; i < 8; ++i){
+        s_w95_point3 pixel;
+
+        if(w95_view3_project(p, w95_view3_corner(view, i, -1, 0), &pixel)){
+            valid |= 1u << i;
+            corners[i] = (s_w95_point){pixel.x, pixel.y};
+            center.x += (pixel.x - center.x) / ++count;
+            center.y += (pixel.y - center.y) / count;
+        }
+    }
+
+    s_w95_view3_labels labels = {0};
+    s_w95_view3_edge edges[3];
+
+    for(int i = 0; i < 3; ++i){
+        edges[i] = w95_view3_axis_edge(corners, valid, i, center);
+        int start = edges[i].start;
+
+        if(start < 0 || (view->hidden_axes & (1u << i))){
+            continue;
+        }
+
+        s_w95_point a = corners[start], b = corners[start | (1 << i)];
+        s_w95_point mid = {a.x * 0.5 + b.x * 0.5, a.y * 0.5 + b.y * 0.5};
+        double gap = view->axes[i].flags & W95_AXIS_NO_LABELS ? 7 : 22;
+        w95_view3_label(ctx, &labels, mid, edges[i].normal, gap, view->axes[i].label);
+    }
+
+    for(int i = 0; i < 3; ++i){
+        bool shown = !(view->hidden_axes & (1u << i));
+
+        if(shown && edges[i].start >= 0){
+            w95_view3_axis_ticks(ctx, p, &labels, i, edges[i]);
+        }
+
+        for(int j = 0; j < 8; ++j){
+            int end = j | (1 << i);
+            bool axis = shown && j == edges[i].start;
+
+            if((view->box || axis) && end != j && (valid & (1u << j)) && (valid & (1u << end))){
+                s_w95_color ink = axis ? style->axis : view->box_color ? view->box_color : style->grid;
+                w95_screen_segment(ctx, corners[j], corners[end], ink, 1, W95_PATTERN_SOLID);
+            }
+        }
+    }
+
+    if(view->indicator && !(view->flags & W95_VIEW3_NO_ROTATE)){
+        static const char *const names[] = {"X", "Y", "Z"};
+
+        for(int i = 0; i < 3; ++i){
+            s_w95_rect r = w95_view3_button(p->area, i);
+
+            if(r.w){
+                bool active = fabs(p->rotation[2][i]) > 0.99999;
+                w95_fill(ctx, r, ctx->style.face);
+                w95_bevel(ctx, r, active);
+                w95_text(ctx, r.x + (r.w - w95_text_width(ctx, names[i])) / 2 + active, r.y + 2 + active, names[i], ctx->style.text);
+            }
+        }
+    }
+
+    w95_pop_clip(ctx);
+}
+#endif
 
 typedef struct{
     s_w95_point3 target;
