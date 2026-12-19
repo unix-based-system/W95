@@ -364,6 +364,22 @@ static void test_interaction(e_w95_nodes_mode mode){
     assert(f.edits == (mode == W95_NODES_EDIT));
     assert(left->x == 40 && left->y == 40 && w95_nodes_view(editor)->pan_x == 0);
 
+    if(mode == W95_NODES_EDIT){
+        //<----- right clicks on embedded controls and the minimap must not open
+        //<----- canvas commands that act on a stale selection.
+        right->selected = true;
+        w95_nodes_view(editor)->minimap = true;
+        frame(&f, (s_w95_input){.mx = bx, .my = by, .pressed[W95_MOUSE_RIGHT] = true});
+        frame(&f, (s_w95_input){.key[W95_KEY_END] = true});
+        frame(&f, (s_w95_input){.key[W95_KEY_ENTER] = true});
+        frame(&f, (s_w95_input){.mx = 580, .my = 278, .pressed[W95_MOUSE_RIGHT] = true});
+        frame(&f, (s_w95_input){.key[W95_KEY_END] = true});
+        frame(&f, (s_w95_input){.key[W95_KEY_ENTER] = true});
+        assert(right->selected && !f.actions);
+        w95_nodes_view(editor)->minimap = false;
+        w95_nodes_clear_selection(editor);
+    }
+
     s_w95_point p = w95_nodes_screen(editor, (s_w95_point){left->x + 48, left->y + 10});
     drag(&f, (int)p.x, (int)p.y, (int)p.x + 22, (int)p.y + 27, false);
     assert(left->selected && !right->selected);
@@ -438,6 +454,94 @@ static void test_interaction(e_w95_nodes_mode mode){
 
 /*========================================================================*/
 
+static void test_pin_picking(void){
+    s_fixture f = {.ctx = w95_create(NULL), .editor = w95_nodes_create(NULL), .area = {40, 30, 580, 280}};
+    s_w95_nodes *editor = f.editor;
+    assert(f.ctx && editor);
+    w95_nodes_mode(editor, W95_NODES_EDIT);
+    w95_nodes_callbacks(editor, record_action, validate, &f);
+    assert(add_device(editor, 1, 0) && add_device(editor, 2, 0));
+    assert(w95_nodes_set_port(editor, (s_w95_port){.id = 15, .node = 1, .type = 7, .output = true}));
+    assert(w95_nodes_set_port(editor, (s_w95_port){.id = 24, .node = 2, .type = 7}));
+    s_w95_node_state *left = w95_nodes_state(editor, 1);
+    s_w95_node_state *right = w95_nodes_state(editor, 2);
+    left->x = 40;
+    right->x = 355;
+    left->y = right->y = 40;
+    const double zoom[] = {0.25, 0.4, 1};
+
+    for(size_t i = 0; i < sizeof(zoom) / sizeof(*zoom); ++i){
+        w95_nodes_view(editor)->zoom = zoom[i];
+        frame(&f, (s_w95_input){0});
+        s_w95_point source = w95_nodes_screen(editor, (s_w95_point){left->x + left->w, left->y + left->h - 13});
+        s_w95_point target = w95_nodes_screen(editor, (s_w95_point){right->x, right->y + right->h - 13});
+        drag(&f, (int)round(source.x), (int)round(source.y), (int)round(target.x), (int)round(target.y), false);
+        assert(f.actions == 1 && f.event.from == 15 && f.event.to == 24);
+        assert(w95_nodes_remove_link(editor, 90));
+        f.actions = 0;
+    }
+
+    w95_nodes_destroy(editor);
+    w95_destroy(f.ctx);
+}
+
+typedef struct{
+    float level;
+    int choice;
+    char name[16];
+    int item;
+    s_w95_calendar calendar;
+    bool changed;
+} s_parameters;
+
+/*========================================================================*/
+
+static void test_parameter_fields(s_w95 *ctx, s_w95_id id, bool editable, void *user){
+    const char *choices[] = {"Line", "Mic"};
+    s_w95_tree_node items[] = {{.label = "Audio"}, {.label = "Input", .depth = 1}};
+    s_parameters *p = user;
+    assert(id == 1);
+    assert(w95_layout_grid(ctx, 2));
+    bool changed = w95_slider(ctx, "Level", &p->level, 0, 1);
+    changed |= w95_edit_combo(ctx, "Input", p->name, sizeof(p->name), choices, 2, &p->choice, false);
+    changed |= w95_tree(ctx, "Channel", items, 2, &p->item);
+    changed |= w95_calendar(ctx, "Date", &p->calendar, NULL) != 0;
+    assert(!changed || editable);
+    p->changed |= changed;
+}
+
+/*========================================================================*/
+
+static void test_locked_fields(void){
+    s_fixture f = {.ctx = w95_create(NULL), .editor = w95_nodes_create(NULL), .area = {40, 30, 580, 420}};
+    s_parameters params = {.level = 2, .choice = 7, .name = "Pending", .item = 1, .calendar.first = {2025, 1, 7}};
+    s_w95_node node = {.id = 1, .x = 20, .y = 20, .width = 514, .content = test_parameter_fields, .content_height = 310, .user = &params};
+    assert(f.ctx && f.editor && w95_nodes_set_node(f.editor, node));
+
+    for(int mode = W95_NODES_READ_ONLY; mode <= W95_NODES_EDIT; ++mode){
+        w95_nodes_mode(f.editor, mode);
+        f.disabled = mode == W95_NODES_EDIT;
+        frame(&f, (s_w95_input){0});
+        assert(!params.changed && params.level == 2 && params.choice == 7 && !strcmp(params.name, "Pending"));
+        assert(params.item == 1 && !params.calendar.cursor.year && !params.calendar.last.year);
+    }
+
+    f.disabled = false;
+    node.flags = W95_NODE_DISABLED;
+    assert(w95_nodes_set_node(f.editor, node));
+    frame(&f, (s_w95_input){0});
+    assert(!params.changed && params.level == 2 && params.choice == 7 && !strcmp(params.name, "Pending"));
+    node.flags = 0;
+    assert(w95_nodes_set_node(f.editor, node));
+    frame(&f, (s_w95_input){0});
+    assert(params.changed && params.level == 1 && params.choice == -1 && !params.name[0]);
+    assert(params.item == 0 && params.calendar.cursor.year == 2025 && params.calendar.last.year == 2025);
+    w95_nodes_destroy(f.editor);
+    w95_destroy(f.ctx);
+}
+
+/*========================================================================*/
+
 static void test_independent_canvases(void){
     s_w95 *ctx = w95_create(NULL);
     s_w95_nodes *left = w95_nodes_create(NULL);
@@ -505,6 +609,39 @@ static void test_export(const char *path){
 
 /*========================================================================*/
 
+static void test_folded_export(const char *path){
+    s_w95_nodes *editor = w95_nodes_create(NULL);
+    assert(editor && w95_nodes_set_node(editor, (s_w95_node){.id = 10, .title = "Rack", .flags = W95_NODE_GROUP}));
+    assert(w95_nodes_set_node(editor, (s_w95_node){.id = 11, .group = 10, .title = "Inner", .flags = W95_NODE_GROUP}));
+    assert(add_device(editor, 1, 11) && add_device(editor, 2, 0));
+    assert(add_cable(editor, 1, 1, 2));
+    assert(w95_nodes_layout(editor, false, 80, 40));
+    w95_nodes_state(editor, 1)->selected = true;
+    w95_nodes_state(editor, 10)->collapsed = true;
+    w95_nodes_state(editor, 11)->collapsed = true;
+    assert(w95_nodes_export(editor, path, W95_NODES_SVG, W95_NODES_SELECTED, NULL));
+    check_file(path, ">Rack</text>");
+    assert(w95_nodes_export(editor, path, W95_NODES_PNG, W95_NODES_SELECTED, NULL));
+    s_w95_bitmap image = {0};
+    assert(w95_image_load(path, &image, NULL, NULL));
+    assert(image.height == 24 + 40);
+    w95_bitmap_free(&image);
+    w95_nodes_state(editor, 2)->selected = true;
+    assert(w95_nodes_export(editor, path, W95_NODES_SVG, W95_NODES_SELECTED, NULL));
+    check_file(path, ">Rack</text>");
+    check_file(path, ">Device</text>");
+    check_file(path, "<line ");
+    assert(w95_nodes_export(editor, path, W95_NODES_JSON, W95_NODES_SELECTED, NULL));
+    check_file(path, "\"id\":\"1\",\"group\":\"11\"");
+    assert(!w95_nodes_state(editor, 10)->selected && w95_nodes_state(editor, 10)->collapsed);
+    w95_nodes_state(editor, 1)->hidden = true;
+    w95_nodes_state(editor, 2)->selected = false;
+    assert(!w95_nodes_export(editor, path, W95_NODES_SVG, W95_NODES_SELECTED, NULL));
+    w95_nodes_destroy(editor);
+}
+
+/*========================================================================*/
+
 static void test_large_graph(void){
     enum{
         COUNT = 10000
@@ -551,8 +688,11 @@ int main(int argc, char **argv){
     test_interaction(W95_NODES_READ_ONLY);
     test_interaction(W95_NODES_LAYOUT_ONLY);
     test_interaction(W95_NODES_EDIT);
+    test_pin_picking();
+    test_locked_fields();
     test_independent_canvases();
     test_export(argv[1]);
+    test_folded_export(argv[1]);
     test_large_graph();
     puts("Node editor tests passed.");
 

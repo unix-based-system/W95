@@ -10573,7 +10573,11 @@ bool w95_slider(s_w95 *ctx, const char *label, float *value, float minimum, floa
     }
 
     pos = pos < 0 ? 0 : pos > 1 ? 1 : pos;
-    *value = (float)(minimum + range * pos);
+
+    if(!a.disabled){
+        *value = (float)(minimum + range * pos);
+    }
+
     s_w95_rect track = {r.x + thumb / 2, r.y + r.h / 2 - 2, span, 4};
     s_w95_rect knob = {r.x + (int)(pos * span + 0.5), r.y + 2, thumb, w95_max(0, r.h - 4)};
     w95_bevel(ctx, track, true);
@@ -10586,7 +10590,7 @@ bool w95_slider(s_w95 *ctx, const char *label, float *value, float minimum, floa
 
     w95_pop_clip(ctx);
 
-    return old != *value;
+    return !a.disabled && old != *value;
 }
 
 /*========================================================================*/
@@ -11380,7 +11384,6 @@ bool w95_tree(s_w95 *ctx, const char *label, s_w95_tree_node *nodes, int count, 
         return false;
     }
 
-    *selected = row >= 0 ? ctx->tree_rows[row] : -1;
     *first = w95_clamp(*first, 0, visible - page);
     int bar_w = w95_clamp(ctx->style.scrollbar, 0, area.w);
     s_w95_rect body = area;
@@ -11407,7 +11410,7 @@ bool w95_tree(s_w95 *ctx, const char *label, s_w95_tree_node *nodes, int count, 
         }
     }else if(action.focused && !action.disabled && visible){
         const bool *key = ctx->input.key;
-        int index = *selected;
+        int index = row >= 0 ? ctx->tree_rows[row] : -1;
         bool branch = index >= 0 && w95_tree_branch(nodes, count, index);
 
         if(key[W95_KEY_LEFT] && index >= 0){
@@ -11434,7 +11437,9 @@ bool w95_tree(s_w95 *ctx, const char *label, s_w95_tree_node *nodes, int count, 
         }
     }
 
-    *selected = row >= 0 ? ctx->tree_rows[row] : -1;
+    if(!action.disabled){
+        *selected = row >= 0 ? ctx->tree_rows[row] : -1;
+    }
 
     if(toggle >= 0){
         nodes[toggle].expanded = !nodes[toggle].expanded;
@@ -13468,7 +13473,11 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, s_w95_rect r, char *buf, si
 
     char *end = memchr(buf, '\0', capacity);
     size_t n = end ? (size_t)(end - buf) : capacity - 1;
-    buf[n] = 0;
+
+    if(!end && !ctx->disabled){
+        buf[n] = 0;
+    }
+
     int line_h = W95_FONT_LINE + 1;
     w95_fill(ctx, r, ctx->disabled ? ctx->style.face : ctx->style.field);
     w95_bevel(ctx, r, true);
@@ -15865,18 +15874,20 @@ static bool w95_completion_field(s_w95 *ctx, const char *label, char *buffer, si
     bool editing = ctx->focus == edit || open || (ctx->input.pressed[W95_MOUSE_LEFT] && w95_widget_under_mouse(ctx, field));
     char *text = buffer;
 
-    if(!memchr(buffer, 0, capacity)){
+    if(!ctx->disabled && !memchr(buffer, 0, capacity)){
         buffer[capacity - 1] = 0;
     }
 
-    if(*selected < 0 || *selected >= count || !items[*selected] || strlen(items[*selected]) >= capacity){
+    bool valid = *selected >= 0 && *selected < count && items[*selected] && strlen(items[*selected]) < capacity;
+
+    if(!valid && !ctx->disabled){
         *selected = -1;
     }
 
     if(!allow_custom){
-        const char *accepted = *selected >= 0 ? items[*selected] : "";
+        const char *accepted = valid ? items[*selected] : "";
 
-        if(strcmp(buffer, accepted)){
+        if(!ctx->disabled && strcmp(buffer, accepted)){
             memmove(buffer, accepted, strlen(accepted) + 1u);
             changed = true;
         }
@@ -15934,7 +15945,7 @@ static bool w95_completion_field(s_w95 *ctx, const char *label, char *buffer, si
             for(int i = 0; i < 4; ++i){
                 w95_fill(ctx, (s_w95_rect){x + 6 + i, y + 6 + i, 2, 1}, ctx->style.text);
             }
-        }else if(*selected >= 0){
+        }else if(valid){
             w95_widget_image(ctx, icon, options->images[*selected], NULL, 0, W95_CENTER, ctx->style.text, ctx->disabled);
         }
     }
@@ -15950,7 +15961,7 @@ static bool w95_completion_field(s_w95 *ctx, const char *label, char *buffer, si
     bool show_empty = options && options->no_results;
     bool opened = !open && (typed || arrow_clicked || open_keys) && (count || show_empty) && !ctx->disabled && !ctx->wm.in_popup;
 
-    if(allow_custom && (typed || (*selected >= 0 && strcmp(buffer, items[*selected])))){
+    if(!ctx->disabled && allow_custom && (typed || (*selected >= 0 && strcmp(buffer, items[*selected])))){
         *selected = -1;
         changed |= typed;
     }
@@ -16870,6 +16881,13 @@ unsigned w95_calendar(s_w95 *ctx, const char *label, s_w95_calendar *calendar, c
     s_w95_rect panel = w95_place(ctx, 224, 8 + ctx->style.control_h + 7 * ctx->style.row_h);
 
     if(w95_date_compare(lo, hi) <= 0 && options->mark_count >= 0 && (!options->mark_count || options->marks) && w95_push_clip(ctx, panel)){
+        s_w95_calendar preview;
+
+        if(ctx->disabled){
+            preview = *calendar;
+            calendar = &preview;
+        }
+
         if(!calendar->cursor.year){
             calendar->cursor = calendar->first.year ? calendar->first : options->today;
         }
@@ -16886,7 +16904,7 @@ unsigned w95_calendar(s_w95 *ctx, const char *label, s_w95_calendar *calendar, c
 
     w95_pop_id(ctx);
 
-    return events;
+    return ctx->disabled ? 0u : events;
 }
 
 /*========================================================================*/
@@ -34688,6 +34706,7 @@ typedef struct{
     int depth;
     bool moving;
     bool enclosed;
+    bool printed;
     int body_h;
     double expanded_h;
     double start_x;
@@ -35359,6 +35378,7 @@ static void w95_nodes_measure(s_w95_nodes *e){
         n->visible = i;
         n->depth = 0;
         n->enclosed = false;
+        n->printed = false;
 
         for(int j = n->parent; j >= 0; j = e->nodes[j].parent){
             ++n->depth;
@@ -35747,6 +35767,8 @@ static s_w95_rect w95_nodes_caption(const s_w95_node_item *n, s_w95_rect r){
 static s_w95_nodes_hit w95_nodes_pick(const s_w95_nodes *e, int x, int y){
     s_w95_nodes_hit hit = {-1, -1, -1, false, false, false};
     double z = e->view.zoom;
+    double radius = fmin(7, fmax(3, 10 * z));
+    double nearest = radius * radius;
 
     if(z < 0.52){
         for(int i = e->count - 1; i >= 0; --i){
@@ -35774,28 +35796,42 @@ static s_w95_nodes_hit w95_nodes_pick(const s_w95_nodes *e, int x, int y){
                 continue;
             }
 
-            if(!n->state.collapsed && z >= 0.35){
+            //<----- pin hit areas can overlap at compact zoom. keep the nearest
+            //<----- visible pin, stopping at an opaque node or its title bar.
+            if(!n->state.collapsed && z >= 0.22){
                 for(int j = n->first; j >= 0; j = e->ports[j].next){
                     s_w95_point p = w95_nodes_screen(e, w95_nodes_pin(e, j));
+                    double dx = x - p.x;
+                    double dy = y - p.y;
+                    double distance = dx * dx + dy * dy;
 
-                    if(fabs(x - p.x) <= 7 && fabs(y - p.y) <= 7){
+                    if(distance < nearest || (distance == nearest && hit.port < 0)){
+                        nearest = distance;
                         hit.port = j;
                         hit.node = i;
-                        return hit;
                     }
                 }
             }
 
             if(w95_contains(r, x, y)){
-                hit.header = y - r.y < w95_max(5, w95_nodes_int(23 * z));
+                bool header = y - r.y < w95_max(5, w95_nodes_int(23 * z));
 
-                if(!pass || hit.header){
+                if(!pass || header){
+                    if(hit.port >= 0){
+                        return hit;
+                    }
+
+                    hit.header = header;
                     hit.node = i;
                     hit.fold = z >= 0.52 && hit.header && x >= r.x + r.w - w95_max(8, w95_nodes_int(22 * z));
                     hit.content = !e->view.overview && !n->state.collapsed && n->node.content && z >= 1 && w95_contains(w95_nodes_content_rect(r, n, z), x, y);
                     return hit;
                 }
             }
+        }
+
+        if(hit.port >= 0){
+            return hit;
         }
     }
 
@@ -36058,7 +36094,7 @@ static void w95_nodes_keys(s_w95_nodes *e, const s_w95_input *in, s_w95_nodes_ev
 
 /*========================================================================*/
 
-static void w95_nodes_menu(s_w95 *ctx, s_w95_nodes *e, s_w95_nodes_event *event){
+static void w95_nodes_menu(s_w95 *ctx, s_w95_nodes *e, s_w95_nodes_event *event, bool target){
     s_w95_menu entries[] = {
         {"Fit all", "Home", 101, 0, NULL, 0},
         {"Fit selection", "F", 102, 0, NULL, 0},
@@ -36072,7 +36108,7 @@ static void w95_nodes_menu(s_w95 *ctx, s_w95_nodes *e, s_w95_nodes_event *event)
         {"Delete", "Del", W95_NODES_DELETE, 0, NULL, 0}
     };
     int count = e->action && e->mode == W95_NODES_EDIT ? 10 : 4;
-    int command = w95_context_menu(ctx, "Actions", e->rect, entries, count);
+    int command = w95_context_menu(ctx, "Actions", target ? e->rect : (s_w95_rect){0}, entries, count);
 
     if(command == 101 || command == 102){
         w95_nodes_fit(e, command == 102);
@@ -36490,7 +36526,7 @@ void w95_node_editor(s_w95 *ctx, const char *label, s_w95_nodes *e){
     }
 
     w95_nodes_draw(ctx, e, hit);
-    w95_nodes_menu(ctx, e, &event);
+    w95_nodes_menu(ctx, e, &event, a.hovered && !map);
     w95_pop_id(ctx);
     w95_pop_clip(ctx);
 
@@ -37482,7 +37518,7 @@ static bool w95_nodes_print_bounds(const s_w95_nodes *editor, s_w95_nodes_page *
         for(int i = 0; i < editor->count; ++i){
             const s_w95_node_state *s = &editor->nodes[i].state;
 
-            if(editor->nodes[i].visible != i || !w95_nodes_in_scope(editor, i, scope)){
+            if(!editor->nodes[i].printed){
                 continue;
             }
 
@@ -37503,11 +37539,14 @@ static bool w95_nodes_print_bounds(const s_w95_nodes *editor, s_w95_nodes_page *
                 bottom = fmax(bottom, path[j].y);
             }
 
-            if(count && editor->view.labels){
+            if(count && editor->view.labels && *editor->links[i].link.label){
                 double half = w95_text_width(NULL, editor->links[i].link.label) * 0.5;
                 double x = (path[(count - 1) / 2].x + path[count / 2].x) * 0.5;
+                double y = (path[(count - 1) / 2].y + path[count / 2].y) * 0.5 + w95_nodes_label_offset(editor, i);
                 left = fmin(left, x - half);
                 right = fmax(right, x + half);
+                top = fmin(top, y - 8);
+                bottom = fmax(bottom, y + 8);
             }
         }
 
@@ -37609,7 +37648,7 @@ static void w95_nodes_print(const s_w95_nodes *editor, s_w95_nodes_page *page, e
             const s_w95_node_item *item = &editor->nodes[i];
             bool group = (item->node.flags & W95_NODE_GROUP) && !item->state.collapsed;
 
-            if(group != pass && item->visible == i && w95_nodes_in_scope(editor, i, scope)){
+            if(group != pass && item->printed){
                 w95_nodes_print_node(editor, page, i);
             }
         }
@@ -37632,6 +37671,14 @@ bool w95_nodes_export(s_w95_nodes *editor, const char *path, e_w95_nodes_format 
     int title = 0;
 
     if(format == W95_NODES_SVG || format == W95_NODES_PNG){
+        //<----- selected children of folded groups share the same visible endpoint
+        //<----- as their links. keep the original selection for link and data exports.
+        for(int i = 0; i < editor->count; ++i){
+            if(w95_nodes_in_scope(editor, i, scope)){
+                editor->nodes[editor->nodes[i].visible].printed = true;
+            }
+        }
+
         if(!w95_nodes_print_bounds(editor, &page, scope, caption, format == W95_NODES_PNG, &title)){
             return false;
         }
