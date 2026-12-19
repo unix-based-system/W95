@@ -2584,6 +2584,7 @@ typedef struct{
     uintptr_t bound_root;
     bool has_cell;
     bool has_selection;
+    bool table_cell;
     bool selected_cell;
     bool measure_parent;
 } s_w95_layout;
@@ -6271,6 +6272,7 @@ struct s_w95_layout_tree{
     s_w95_layout_hint measured;
     s_w95_rect bounds;
     bool client_owned;
+    bool compact;
     bool explicit_spacing;
     bool needs_measure;
     bool needs_arrange;
@@ -6292,7 +6294,9 @@ static void *w95_layout_reserve(const s_w95_layout_tree *tree, void *old, size_t
         return NULL;
     }
 
-    size_t next = *capacity > 0 ? *capacity : 4u;
+    //<----- automatic vertical boxes often host just one widget per visible table cell.
+    size_t initial = tree->compact ? 1u : 4u;
+    size_t next = *capacity > 0 ? *capacity : initial;
 
     while(next < count && next <= SIZE_MAX / stride / 2u){
         next *= 2u;
@@ -7301,6 +7305,7 @@ static bool w95_client_configure(s_w95 *ctx, e_w95_layout_kind kind, int columns
     w95_layout_spacing(tree, gap, gap);
     tree->explicit_spacing = false;
     tree->client_owned = true;
+    tree->compact = scope->table_cell && kind == W95_LAYOUT_VBOX;
     scope->configured = true;
 
     if(kind == W95_LAYOUT_GRID){
@@ -18447,7 +18452,9 @@ static bool w95_table_cell_begin(s_w95 *ctx, const char *key, s_w95_rect inner, 
         return false;
     }
 
-    ctx->layouts[ctx->layout_depth - 1].selected_cell = selected;
+    s_w95_layout *scope = &ctx->layouts[ctx->layout_depth - 1];
+    scope->table_cell = true;
+    scope->selected_cell = selected;
 
     return true;
 }
@@ -37936,34 +37943,45 @@ static bool w95_nodes_reserve(s_w95_nodes *e, int table, int count, size_t size,
 
 /*========================================================================*/
 
-static char *w95_nodes_strings(s_w95_nodes *e, const char ***fields, int count){
-    size_t size = 0;
+//<----- empty fields point to a shared literal, so unlabelled links need no string block.
+static bool w95_nodes_strings(s_w95_nodes *e, const char ***fields, int count, char **strings){
+    size_t size = 0u;
 
     for(int i = 0; i < count; ++i){
         size_t n = *fields[i] ? strlen(*fields[i]) : 0u;
 
-        if(n > 16777216u){
-            return NULL;
+        if(n > 16777216u || n >= SIZE_MAX - size){
+            return false;
         }
 
-        size += n + 1u;
-    }
-
-    char *block = e->allocator.alloc(e->allocator.user, size);
-
-    if(block){
-        char *dst = block;
-
-        for(int i = 0; i < count; ++i){
-            const char *src = *fields[i] ? *fields[i] : "";
-            size_t len = strlen(src) + 1u;
-            memcpy(dst, src, len);
-            *fields[i] = dst;
-            dst += len;
+        if(n){
+            size += n + 1u;
         }
     }
 
-    return block;
+    char *dst = size ? e->allocator.alloc(e->allocator.user, size) : NULL;
+
+    if(size && !dst){
+        return false;
+    }
+
+    *strings = dst;
+
+    for(int i = 0; i < count; ++i){
+        const char *src = *fields[i];
+
+        if(!src || !*src){
+            *fields[i] = "";
+            continue;
+        }
+
+        size_t len = strlen(src) + 1u;
+        memcpy(dst, src, len);
+        *fields[i] = dst;
+        dst += len;
+    }
+
+    return true;
 }
 
 /*========================================================================*/
@@ -38072,9 +38090,9 @@ bool w95_nodes_set_node(s_w95_nodes *e, s_w95_node node){
     }
 
     const char **fields[] = {&node.title, &node.subtitle, &node.body, &node.tooltip, &node.compact_title};
-    char *strings = w95_nodes_strings(e, fields, 5);
+    char *strings;
 
-    if(!strings){
+    if(!w95_nodes_strings(e, fields, 5, &strings)){
         return false;
     }
 
@@ -38123,9 +38141,9 @@ bool w95_nodes_set_port(s_w95_nodes *e, s_w95_port port){
     }
 
     const char **fields[] = {&port.label, &port.tooltip};
-    char *strings = w95_nodes_strings(e, fields, 2);
+    char *strings;
 
-    if(!strings){
+    if(!w95_nodes_strings(e, fields, 2, &strings)){
         return false;
     }
 
@@ -38192,9 +38210,9 @@ bool w95_nodes_set_link(s_w95_nodes *e, s_w95_link link){
     }
 
     const char **fields[] = {&link.label};
-    char *strings = w95_nodes_strings(e, fields, 1);
+    char *strings;
 
-    if(!strings){
+    if(!w95_nodes_strings(e, fields, 1, &strings)){
         return false;
     }
 
