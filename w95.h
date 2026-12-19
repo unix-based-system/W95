@@ -2102,6 +2102,16 @@ typedef struct{
     bool wire;
 } s_w95_object3;
 
+typedef enum{
+    W95_GEOMETRY_CSV,
+    W95_GEOMETRY_OBJ
+} e_w95_geometry_format;
+
+typedef bool (*w95_geometry_write_fn)(void *user, const char *text, size_t bytes);
+
+//<----- write one original dataset in the C numeric locale. the callback borrows each line until it returns.
+bool w95_geometry_export(const s_w95_object3 *object, e_w95_geometry_format format, w95_geometry_write_fn write, void *user);
+
 typedef struct{
     bool valid;
     size_t object;
@@ -31217,6 +31227,87 @@ static bool w95_scene3_indices(const s_w95_spatial_layer *d, size_t element, siz
         idx[0] = a;
         idx[1] = element % 2 ? c : a + 1;
         idx[2] = element % 2 ? (grid ? c - 1 : a + 3) : c;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_geometry_export(const s_w95_object3 *object, e_w95_geometry_format format, w95_geometry_write_fn write, void *user){
+    if(!object || !write || (format != W95_GEOMETRY_CSV && format != W95_GEOMETRY_OBJ)){
+        return false;
+    }
+
+    const s_w95_spatial_layer *d = &object->data;
+    bool mesh = format == W95_GEOMETRY_OBJ;
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view};
+
+    if(!w95_scene3_valid(&scene, object, 1)){
+        return false;
+    }
+    if(mesh && (!d->count || (d->kind != W95_3D_SURFACE && d->kind != W95_3D_WIREFRAME && d->kind != W95_3D_TRIANGLES && d->kind != W95_3D_QUADS))){
+        return false;
+    }
+
+    //<----- reject broken topology before handing any bytes to a non-seekable writer.
+    size_t faces = w95_scene3_elements(d);
+
+    if(d->indices){
+        for(size_t i = 0; i < faces; ++i){
+            size_t idx[3];
+
+            if(!w95_scene3_indices(d, i, idx) || idx[0] == idx[1] || idx[1] == idx[2] || idx[2] == idx[0]){
+                return false;
+            }
+        }
+    }
+
+    char line[160];
+    static const char header[] = "x,y,z,scalar\n";
+
+    if(snprintf(line, sizeof(line), "%.1f", 0.5) != 3 || line[1] != '.'){
+        return false;
+    }
+    if(!mesh && !write(user, header, sizeof(header) - 1)){
+        return false;
+    }
+
+    for(size_t i = 0; i < d->count; ++i){
+        s_w95_point3 p = w95_scene3_point(object, i);
+        int length;
+
+        if(mesh){
+            if(!w95_spatial_finite(p)){
+                return false;
+            }
+
+            length = snprintf(line, sizeof(line), "v %.17g %.17g %.17g\n", p.x, p.y, p.z);
+        }else{
+            double value = object->scalar.count ? w95_value_at(object->scalar, i) : p.z;
+            length = snprintf(line, sizeof(line), "%.17g,%.17g,%.17g,%.17g\n", p.x, p.y, p.z, value);
+        }
+
+        if(length <= 0 || (size_t)length >= sizeof(line) || !write(user, line, (size_t)length)){
+            return false;
+        }
+    }
+
+    if(mesh){
+        for(size_t i = 0; i < faces; ++i){
+            size_t idx[3];
+
+            if(!w95_scene3_indices(d, i, idx)){
+                return false;
+            }
+
+            int length = snprintf(line, sizeof(line), "f %zu %zu %zu\n", idx[0] + 1, idx[1] + 1, idx[2] + 1);
+
+            if(length <= 0 || (size_t)length >= sizeof(line) || !write(user, line, (size_t)length)){
+                return false;
+            }
+        }
     }
 
     return true;
