@@ -6,6 +6,7 @@ The public declarations appear at the beginning of the header. GUI functions tak
 
 | Subsystem | Ownership and integration |
 | --- | --- |
+| Node editor | Each canvas owns graph descriptions and presentation state. Host callbacks handle editing and validation. [Node Editor API](#node-editor) |
 | Hierarchy and lists | The indexed preorder model provides stable node IDs and a cached expansion projection. The tree table shares callback-table painting and header interaction. The virtual list uses clipped row lookup and supplies the checklist and column browser. [Hierarchy and list reference](docs/hierarchy.md) |
 | Docking and splitters | The application owns panel registration, geometry preferences and layout snapshots. Docked panels render inside the existing tabs and containers. Detached panels reuse MDI windows, with the same modal routing and z-order. [Layout reference](docs/arrangement.md) |
 | Source editor | Each document owns its indexed UTF-8 text, history and lexical state. It borrows the GUI context for input, clipping, scrollbars, clipboard and the shared font atlas. Upload `W95_FONT_WIDTH * W95_FONT_HEIGHT` alpha bytes when building a renderer. [Code editor reference](docs/code-editor.md) |
@@ -211,6 +212,117 @@ Use `w95_sheet_view` for editable worksheets with typed values, ranges and clipb
 - `W95_TABLE_HEADER` shows column headings. Add `W95_TABLE_FIXED_HEADER` to keep them visible during vertical scrolling. `W95_TABLE_ROW_HEADER` adds row numbers. `W95_TABLE_HLINES`, `W95_TABLE_VLINES` and `W95_TABLE_STRIPED` control the grid and alternating backgrounds. Content that exceeds the viewport gets scrollbars.
 - Initialize `s_w95_table_state` with `selected_row`, `selected_column` and `sort_column` set to `-1`. Enable `W95_TABLE_SELECT_ROW` or `W95_TABLE_SELECT_CELL` to update selection. When the table has focus, arrows, Home/End and Page Up/Down navigate it. A control embedded in a cell can receive focus independently.
 - With `W95_TABLE_HEADER | W95_TABLE_SORT`, activating a heading updates `sort_column` and `descending` and makes `w95_table` return true. Sort your data or index array in response. For a read-only table that needs neither sort state nor selection, pass `NULL` for `state`.
+
+## Node Editor
+
+Keep an `s_w95_nodes *` for each diagram. Populate it when data arrives, then submit `w95_node_editor(ctx, label, editor)` each frame in an ordinary layout slot. The retained model stores display data, connections and interaction state. The host owns the meaning and execution of the graph.
+
+### Creating and displaying a graph
+
+```c
+/*========================================================================*/
+
+static s_w95_nodes *create_diagram(void){
+    s_w95_nodes *editor = w95_nodes_create(NULL);
+
+    if(!editor){
+        return NULL;
+    }
+
+    s_w95_node source = {.id = 1, .title = "Meter", .body = "Range    0 to 10 V"};
+    s_w95_node target = {.id = 2, .title = "Recorder", .body = "Rate    48 kHz"};
+    s_w95_port output = {.id = 11, .node = 1, .label = "Signal", .type = 1, .output = true, .multiple = true};
+    s_w95_port input = {.id = 21, .node = 2, .label = "Input", .type = 1};
+    s_w95_link link = {.id = 30, .from = 11, .to = 21, .color = 0x104f93ffu, .arrow = true};
+
+    if(!w95_nodes_set_node(editor, source) || !w95_nodes_set_node(editor, target)
+        || !w95_nodes_set_port(editor, output) || !w95_nodes_set_port(editor, input)
+        || !w95_nodes_set_link(editor, link) || !w95_nodes_layout(editor, false, 84, 40)){
+        w95_nodes_destroy(editor);
+        return NULL;
+    }
+
+    w95_nodes_fit(editor, false);
+
+    return editor;
+}
+
+/*========================================================================*/
+
+static void show_diagram(s_w95 *ctx, s_w95_nodes *editor){
+    w95_layout_grid(ctx, 1);
+
+    if(w95_button(ctx, "Fit selection")){
+        w95_nodes_fit(editor, true);
+    }
+
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y.policy = W95_SIZE_EXPANDING});
+    w95_node_editor(ctx, "Readings", editor);
+}
+```
+
+Check the result of `create_diagram()` before drawing. Use distinct labels for sibling canvases. The slot follows its parent through window, tab and panel resizes. Call `w95_nodes_destroy(editor)` once after the final submission. The [studio demo](demo_nodes.c) shows editable and read-only graphs in the same frame.
+
+### Data, identifiers and lifetime
+
+- Pass `NULL` to `w95_nodes_create` for the standard allocator or provide the usual W95 allocator pair. Keep the allocator's user data alive until destruction. Boolean setters report invalid inputs and allocation failures.
+- Assign a stable, nonzero `s_w95_id` within each collection of nodes, ports or links. Use the same ID when updating a description. Create parents before children, ports after their nodes and links after both ports. Updates replace whole descriptors. A node's initial `x` and `y` apply only at insertion.
+- The editor copies strings, including optional labels and tooltips. It borrows callback user data and image textures. The host releases those resources after the last use. Keep the editor alive during callbacks. Pointers returned by lookup and state accessors are borrowed. Acquire them again after changes to the corresponding collection.
+- `w95_nodes_node`, `w95_nodes_port` and `w95_nodes_link` return read-only descriptors by ID or `NULL`. Iterate the ID collections with `w95_nodes_count` and `w95_nodes_at`, `w95_nodes_port_count` and `w95_nodes_port_at`, or `w95_nodes_link_count` and `w95_nodes_link_at`. An out-of-range index returns zero. Deletion can change iteration order.
+- Use `w95_nodes_remove_link`, `w95_nodes_remove_port` and `w95_nodes_remove_node` by ID. Removing a port drops all its connections. Removing a node drops its ports and their connections. Removing a group promotes its children to the group's parent.
+- Set `s_w95_node.title`, `subtitle`, newline-separated `body`, `tooltip`, header `color` and `icon`. Zero dimensions choose automatic sizing from text and ports. Supply explicit dimensions for fixed sizes. Flags include `W95_NODE_DISABLED`, `W95_NODE_WARNING`, `W95_NODE_ERROR` and `W95_NODE_HIGHLIGHT`.
+- A node carrying `W95_NODE_GROUP` encloses its children. Set each child's `group` to the parent ID, or zero for a root. Nested groups are supported. Group ancestry must remain acyclic. Collapsing a group gathers external links onto its header and hides internal links.
+- Ports are inputs unless `output` is set. Use `label`, `tooltip`, `color` and `shape` to distinguish `W95_PORT_CIRCLE`, `W95_PORT_SQUARE` and `W95_PORT_DIAMOND`. A port accepts one connection unless `multiple` is true. Nonzero endpoint types must agree. Zero accepts any type. Remove connections before changing the owner, direction or type of an attached port.
+- Use `s_w95_link.from` for the output port ID and `to` for the input port ID. Set `kind` to `W95_LINK_BEZIER`, `W95_LINK_STRAIGHT` or `W95_LINK_ORTHOGONAL`. The descriptor also holds `label`, `color`, `thickness`, `arrow`, `dashed` and `flags`.
+
+### Interaction and callbacks
+
+`w95_nodes_mode(editor, mode)` controls user input. The host can always synchronize the model with the programmatic setters or request a new layout.
+
+| Mode | Allowed interaction |
+| --- | --- |
+| `W95_NODES_READ_ONLY` (default) | Navigate, zoom, select, fold, inspect and request navigation through `W95_NODES_OPEN`. |
+| `W95_NODES_LAYOUT_ONLY` | Also move selected nodes and groups. Embedded controls remain disabled. |
+| `W95_NODES_EDIT` | Also edit embedded controls, drag between compatible ports and send editing commands to the host. |
+
+Use `w95_nodes_callbacks(editor, action, validate, user)`. Both callbacks are optional. The validator takes the two port IDs and the user pointer. Keep it free of side effects. It can reject a connection after the built-in checks. Both `w95_nodes_compatible` and `w95_nodes_set_link` use the validator.
+
+The action callback receives the editor, an `s_w95_nodes_event` and the user pointer. It may immediately apply model changes using the setters and removers. Use `event.position` in graph coordinates to place new nodes. For `W95_NODES_CONNECT`, create a link with a fresh ID from `event.from` to `event.to`. The host supplies data and command history, so it may decline any command. Treat `W95_NODES_OPEN` as a request to inspect or navigate even in a locked canvas.
+
+| Gesture | Operation |
+| --- | --- |
+| Click, Ctrl-click, Shift-drag | Select, toggle membership, select a rectangle |
+| Drag empty canvas, wheel | Pan, zoom around the pointer |
+| Home, F | Fit all, fit selection |
+| Drag title, click fold button | Move selected nodes if permitted, toggle collapsed content |
+| Right-click, double-click | Open a context menu, request navigation |
+| Insert, Delete | Request addition or deletion |
+| Ctrl+C, X, V, D | Request copy, cut, paste or duplication |
+| Ctrl+Z, Y | Request undo or redo |
+
+For embedded controls supply `content_height`, `content` and `user` on a node. W95 submits the content callback inside a scoped, clipped client at normal or larger zoom. Place ordinary W95 controls there. Use the supplied `editable` flag before writing host values, including changes made outside W95 widgets. A callback can draw or edit its data but must defer changes to the editor's collections until traversal ends. For compact zoom levels and exported diagrams, include important values as body text.
+
+### Presentation, layout and traversal
+
+- `w95_nodes_state(editor, id)` returns per-node state. Set `x` and `y` to move a node in graph units. Read measured `w` and `h` after layout or drawing. Use `selected`, `collapsed` and `hidden` for selection, folding and application-defined filtering. `w95_nodes_collapse` changes the folded state of all nodes. Check link selection with `w95_nodes_link_selected` and clear all selections with `w95_nodes_clear_selection`.
+- `w95_nodes_view(editor)` returns the instance's presentation settings. Change `background`, `minor_color`, `major_color`, grid spacing `grid`, major interval `major`, `snap`, `minimap`, `labels` and `overview`. Supply finite pan offsets and a positive `zoom` between `min_zoom` and `max_zoom`.
+- `w95_nodes_screen` maps graph points to absolute W95 coordinates. The transformation adds the canvas origin and the pan in logical pixels to the graph coordinates multiplied by zoom. `w95_nodes_graph` inverts this transformation. Both use the last submitted canvas rectangle. `w95_nodes_zoom` takes a positive factor around the center. `w95_nodes_reset` restores zero pan and unit zoom within limits. `w95_nodes_fit(editor, selected)` frames the visible graph or the selection and can be requested before the first frame.
+- Request `w95_nodes_layout(editor, vertical, gap_x, gap_y)` explicitly with nonnegative spacing. False places ranks left to right and true places them top to bottom. Nested groups and disconnected components are laid out separately. The ranking pass breaks cycles for placement only and uses neighboring ranks to reduce crossings. `w95_nodes_align(editor, vertical)` aligns the selected nodes' left edges when true and top edges otherwise.
+- `w95_nodes_search(editor, query)` sets `matched` from the title, subtitle, body or tooltip and returns the count. Pass an empty query to clear matches. `w95_nodes_next_match(editor, backward)` skips hidden results, expands group ancestors, selects the match and fits it. It returns zero if no match is available. Repeat the search after updating the text.
+- `w95_nodes_trace` starts with selected nodes and descendants of selected groups. Choose `W95_NODES_INPUTS` or `W95_NODES_OUTPUTS` for direct neighbors, `W95_NODES_UPSTREAM` or `W95_NODES_DOWNSTREAM` for transitive traversal, or `W95_NODES_CHAIN` for both directions. Inspect `traced` on each node. A chain follows both directions independently so a shared input's other consumers stay outside the selected path. Reapply tracing after writing selection state directly. `W95_NODES_NONE` clears the highlights.
+
+### File export
+
+Call `w95_nodes_export(editor, path, format, scope, caption)` with a writable file path. Check its boolean return value. The optional caption can be `NULL`. `W95_NODES_ALL` covers the entire visible graph, including off-screen nodes. `W95_NODES_VIEWPORT` uses the last submitted canvas, and `W95_NODES_SELECTED` includes the selected nodes and descendants of selected groups.
+
+| Format | Contents |
+| --- | --- |
+| `W95_NODES_JSON` | Nodes, port descriptions and connections. IDs are decimal strings to preserve all 64 bits. |
+| `W95_NODES_DOT` | Graphviz directed graph with labels, groups and connections. |
+| `W95_NODES_SVG` | Vector diagram with text, groups, ports and paths. |
+| `W95_NODES_PNG` | CPU-rendered diagram using the W95 font and PNG encoder. Large images scale to stay within the raster budget. |
+
+Data exports retain folded children. Graphics use the visible presentation and omit live widgets and external texture handles. PNG export requires image, file and PNG encoding support. Use `w95_glfw_capture` for a literal screenshot including embedded controls and toolbars.
 
 ## Plotting
 
