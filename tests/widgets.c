@@ -55,6 +55,41 @@ static void widget_cell(s_w95 *ctx, int row, int column, void *user){
 
 /*========================================================================*/
 
+static void widget_stack(s_w95 *ctx, int row, int column, void *user){
+    int *remaining = user;
+    s_w95_rect area = w95_client_rect(ctx);
+    int top = area.y;
+    assert(!row && !column && *remaining > 0);
+
+    while(*remaining > 0){
+        w95_label(ctx, "Line");
+        s_w95_rect line = w95_last_rect(ctx);
+        assert(line.y >= top && line.h > 0 && line.y + line.h <= area.y + area.h);
+        top = line.y + line.h;
+        --*remaining;
+    }
+}
+
+/*========================================================================*/
+
+static void test_cell_growth(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_column column = {"Value", W95_COL_FIXED, 140, 0};
+    assert(ctx);
+
+    for(int frame = 0; frame < 8; ++frame){
+        int remaining = frame % 2 ? frame + 1 : 1;
+        w95_begin_frame(ctx, 200, 320, NULL);
+        w95_table(ctx, "Readings", &column, 1, 1, 280, 0, NULL, widget_stack, &remaining);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx) && !remaining);
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 static void widget_frame(s_w95 *ctx, s_widget_test *t, s_w95_input input){
     t->cells = 0;
     t->first = INT_MAX;
@@ -303,6 +338,7 @@ static void test_multiselect(void){
 /*========================================================================*/
 
 void test_widgets(void){
+    test_cell_growth();
     test_multiselect();
     test_password_render();
     test_tab_overflow();
