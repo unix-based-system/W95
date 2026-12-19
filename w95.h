@@ -30871,6 +30871,12 @@ static size_t w95_scene3_elements(const s_w95_spatial_layer *d){
 
 /*========================================================================*/
 
+static bool w95_scene3_values(s_w95_values values, size_t count){
+    return w95_field_view(values, count) && (values.get || (unsigned)values.type <= W95_U64);
+}
+
+/*========================================================================*/
+
 static bool w95_scene3_valid(const s_w95_scene3 *scene, const s_w95_object3 *objects, size_t count){
     if(!scene || !scene->view || (count && !objects) || count > SIZE_MAX / sizeof(*objects) || scene->plane_count > W95_SCENE3_PLANES || (scene->plane_count && !scene->planes)){
         return false;
@@ -30892,8 +30898,8 @@ static bool w95_scene3_valid(const s_w95_scene3 *scene, const s_w95_object3 *obj
         bool grid = d->kind == W95_3D_SURFACE || d->kind == W95_3D_WIREFRAME;
 
         if((unsigned)d->kind > W95_3D_TEXT || d->kind == W95_3D_CONTOUR || d->kind == W95_3D_BANDS ||
-           d->count > SIZE_MAX / sizeof(s_w95_point3) || (!d->points && (o->x.count < d->count || o->y.count < d->count || o->z.count < d->count)) ||
-           (o->scalar.count && o->scalar.count < d->count) || !w95_spatial_finite(o->light)){
+           d->count > SIZE_MAX / sizeof(s_w95_point3) || (d->count && !d->points && (!w95_scene3_values(o->x, d->count) || !w95_scene3_values(o->y, d->count) || !w95_scene3_values(o->z, d->count))) ||
+           (o->scalar.count && !w95_scene3_values(o->scalar, d->count)) || !w95_spatial_finite(o->light)){
             return false;
         }
 
@@ -31331,7 +31337,7 @@ static void w95_scene3_triangle(s_w95_scene_draw3 *draw, const s_w95_object3 *o,
     if(wire || o->edges){
         for(int k = 0; k < 3; ++k){
             if(mask & (1u << k)){
-                w95_scene3_stroke(draw, original[k], original[(k + 1) % 3], o->edges ? o->edges : ink, id, s, true, false);
+                w95_scene3_stroke(draw, original[k], original[(k + 1) % 3], w95_spatial_opacity(o->edges ? o->edges : ink, s->opacity), id, s, true, false);
             }
         }
     }
@@ -31477,7 +31483,7 @@ bool w95_scene3_render(s_w95 *ctx, const s_w95_scene3 *scene, const s_w95_object
 
 //<----- use the depth at the pixel center, then recover the scalar in the same transformed triangle.
 static double w95_scene3_scalar(const s_w95_projection3 *p, const s_w95_object3 *o, size_t element, s_w95_point3 point){
-    if(!o->scalar.count){
+    if(!o->scalar.count && p->view->axes[2].scale == W95_SCALE_LINEAR){
         return point.z;
     }
 
@@ -31505,7 +31511,13 @@ static double w95_scene3_scalar(const s_w95_projection3 *p, const s_w95_object3 
     double u = w95_scene3_dot(normal, w95_scene3_cross(d, b)) / norm;
     double v2 = w95_scene3_dot(normal, w95_scene3_cross(a, d)) / norm;
 
-    return (1 - u - v2) * w95_value_at(o->scalar, idx[0]) + u * w95_value_at(o->scalar, idx[1]) + v2 * w95_value_at(o->scalar, idx[2]);
+    double scalar[3];
+
+    for(int k = 0; k < 3; ++k){
+        scalar[k] = o->scalar.count ? w95_value_at(o->scalar, idx[k]) : w95_scene3_point(o, idx[k]).z;
+    }
+
+    return (1 - u - v2) * scalar[0] + u * scalar[1] + v2 * scalar[2];
 }
 
 /*========================================================================*/
@@ -31541,7 +31553,18 @@ bool w95_scene3_pick(const s_w95_scene3 *scene, const s_w95_object3 *objects, si
             s_w95_projection3 p;
             s_w95_point3 pixel = {x + 0.5, y + 0.5, raster->depth[(size_t)y * raster->width + x]};
 
-            if(!w95_view3_prepare(&p, scene->view, (s_w95_rect){0, 0, raster->width, raster->height}) || !w95_view3_unproject(&p, pixel, &point)){
+            //<----- fragment interpolation and the edge offset can move depth just outside a clip boundary.
+            const s_w95_view3 *view = scene->view;
+
+            if(!isfinite(pixel.z) || !w95_view3_prepare(&p, view, (s_w95_rect){0, 0, raster->width, raster->height})){
+                return false;
+            }
+
+            double near_z = view->perspective ? 1.0 / view->near_clip : -view->near_clip;
+            double far_z = view->perspective ? 1.0 / view->far_clip : -view->far_clip;
+            pixel.z = fmax(far_z, fmin(near_z, pixel.z));
+
+            if(!w95_view3_unproject(&p, pixel, &point)){
                 return false;
             }
 
@@ -31671,7 +31694,21 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
             ctx->input.wheel_y = 0;
         }
 
+        bool indicator = scene->view->indicator;
+        scene->view->indicator = indicator && !scene->hide_axes;
+
+        if(scene->view->indicator){
+            for(int i = 0; i < 3; ++i){
+                if(w95_contains(w95_view3_button(area, i), mx, my)){
+                    viewport.action.clicked = false;
+                    viewport.action.hovered = false;
+                    break;
+                }
+            }
+        }
+
         w95_view3_input(scene->view, ctx, viewport);
+        scene->view->indicator = indicator;
     }
 
     s_w95_raster3 raster = {area.w, area.h, (uint8_t *)(depth + pixels), depth, (uint32_t *)((uint8_t *)(depth + pixels) + pixels * 4)};
