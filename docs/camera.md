@@ -82,3 +82,31 @@ view.planes = 4u;
 Automatic ticks use the common tick generator. Positive `tick_step[i]` specifies spacing in transformed units, with up to 64 generated major ticks. Explicit `ticks`, `tick_count` and optional `tick_labels` override that spacing. Minor ticks subdivide consecutive major ticks evenly in transformed space, up to 16 per interval. Hide individual decorations with `W95_AXIS_NO_GRID`, `W95_AXIS_NO_LABELS` or `W95_AXIS_NO_TICKS`. Set bits 1, 2 and 4 in `hidden_axes` to suppress the X, Y and Z decorations. The same bits in `planes` show the YZ, XZ and XY rear grids, respectively. `box` selects the remaining outline edges. Zero `box_color` uses the style's grid ink.
 
 Manual or locked axes retain their entire range on fit. Other axes use `min_span`, `max_span` and `limits` during fitting. `W95_AXIS_LOCK_MIN` and `W95_AXIS_LOCK_MAX` override the corresponding fitted endpoints. Panning and zooming move the camera without rewriting data limits. Use a shared view or copy axis ranges explicitly for synchronization. The 2D-specific `link`, opposite placement and orthogonal range fitting options do not control the camera.
+
+## Indexed solids of revolution
+
+`w95_revolve3(solid, points, normals, capacity, indices, triangle_capacity, &vertices, &triangles)` produces ordinary indexed geometry in data units. The function neither retains pointers nor allocates. Use distinct caller-owned output arrays. Keep them alive through every plot submission that references them. Reuse unchanged meshes across frames.
+
+Start with a zero-initialized `s_w95_solid3`. Set a positive finite `radius`, a finite `a` and at least three angular `slices`. All shapes use outward-facing triangle winding. Normals are optional, unit length, and discontinuous at cap rims.
+
+| Kind | Geometry and settings |
+| --- | --- |
+| `W95_SOLID_SPHERE` | Center `a`. Set `stacks` to at least two latitude intervals. Each pole uses a single vertex. |
+| `W95_SOLID_FRUSTUM` | Closed solid from base center `a` to distinct top center `b`. Set `top_radius` to zero for a cone, equal to `radius` for a cylinder, or another positive value for a truncated cone. The tip has one normal per slice. |
+| `W95_SOLID_DISC` | Disc centered on `a` with its positive normal pointing toward a distinct `b`. |
+
+Pass all three array pointers as `NULL` for a size query. Both size outputs are required and distinct. For generation, supply `capacity` elements in `points` and in `normals` if present. Reserve **three** `uint32_t` elements per unit of `triangle_capacity`. Both calls return true on success. Invalid parameters, counts outside index or size limits, insufficient capacity or nonfinite generated geometry cause failure. Insufficient capacity leaves the arrays unchanged and reports the required counts. Discard partial geometry after any generation error. Construct small objects near the origin when large offsets would round neighboring coordinates together.
+
+```c
+s_w95_solid3 cone = {
+    .kind = W95_SOLID_FRUSTUM, .a = {0, 0, 0}, .b = {0, 0, 2},
+    .radius = 0.5, .slices = 16
+};
+s_w95_point3 points[49], normals[49];
+uint32_t indices[3 * 32];
+size_t vertices, triangles;
+
+if(w95_revolve3(cone, points, normals, 49, indices, 32, &vertices, &triangles)){
+    w95_view3_fit(&view, points, vertices);
+}
+```

@@ -224,6 +224,79 @@ static void camera_navigation(void){
 
 /*========================================================================*/
 
+static void camera_solid(s_w95_solid3 solid, size_t vertices, size_t faces){
+    size_t count = 0, triangles = 0;
+    assert(w95_revolve3(solid, NULL, NULL, 0, NULL, 0, &count, &triangles));
+    assert(vertices == count && faces == triangles);
+    s_w95_point3 *points = calloc(count, sizeof(*points));
+    s_w95_point3 *normals = calloc(count, sizeof(*normals));
+    uint32_t *indices = calloc(3 * triangles, sizeof(*indices));
+    assert(points && normals && indices);
+    assert(!w95_revolve3(solid, points, normals, count - 1, indices, triangles, &count, &triangles));
+    assert(!w95_revolve3(solid, points, normals, count, indices, triangles - 1, &count, &triangles));
+    assert(w95_revolve3(solid, points, NULL, count, indices, triangles, &count, &triangles));
+    assert(w95_revolve3(solid, points, normals, count, indices, triangles, &count, &triangles));
+
+    for(size_t i = 0; i < count; ++i){
+        assert(fabs(w95_distance3((s_w95_point3){0}, normals[i], NULL) - 1) < 1e-12);
+
+        if(solid.kind == W95_SOLID_SPHERE){
+            assert(fabs(w95_distance3(solid.a, points[i], NULL) - solid.radius) < 1e-12);
+        }
+    }
+
+    for(size_t i = 0; i < triangles; ++i){
+        const uint32_t *face = &indices[3 * i];
+        assert(face[0] < count && face[1] < count && face[2] < count);
+        s_w95_point3 u, v;
+        w95_distance3(points[face[0]], points[face[1]], &u);
+        w95_distance3(points[face[0]], points[face[2]], &v);
+        s_w95_point3 normal = {u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+
+        for(int k = 0; k < 3; ++k){
+            s_w95_point3 n = normals[face[k]];
+            assert(n.x * normal.x + n.y * normal.y + n.z * normal.z > 0);
+        }
+    }
+
+    free(points);
+    free(normals);
+    free(indices);
+}
+
+/*========================================================================*/
+
+static void camera_solids(void){
+    s_w95_solid3 solid = {.a = {1, 2, 3}, .radius = 3, .slices = 7, .stacks = 2};
+    camera_solid(solid, 9, 14);
+    solid.slices = 256;
+    solid.stacks = 257;
+    camera_solid(solid, 65538, 131072);
+    solid.kind = W95_SOLID_FRUSTUM;
+    solid.slices = 12;
+    solid.b = (s_w95_point3){1, 5, 3};
+    camera_solid(solid, 37, 24);
+    solid.top_radius = 3;
+    camera_solid(solid, 50, 48);
+    solid.b = (s_w95_point3){7, -4, 1};
+    solid.top_radius = 5;
+    camera_solid(solid, 50, 48);
+    solid.kind = W95_SOLID_DISC;
+    camera_solid(solid, 13, 12);
+
+    size_t count, faces;
+    solid.b = solid.a;
+    assert(!w95_revolve3(solid, NULL, NULL, 0, NULL, 0, &count, &faces));
+    solid.kind = W95_SOLID_SPHERE;
+    solid.stacks = SIZE_MAX;
+    assert(!w95_revolve3(solid, NULL, NULL, 0, NULL, 0, &count, &faces));
+    solid.stacks = 2;
+    solid.radius = INFINITY;
+    assert(!w95_revolve3(solid, NULL, NULL, 0, NULL, 0, &count, &faces));
+}
+
+/*========================================================================*/
+
 static void camera_measurements(void){
     s_w95_point3 a = {1e15, -10, 1}, b = {1e15 + 3, -10, 5}, delta;
     assert(w95_distance3(a, b, &delta) == 5);
@@ -242,6 +315,7 @@ int main(void){
     camera_fit();
     camera_navigation();
     camera_measurements();
+    camera_solids();
 #endif
 
     return 0;
