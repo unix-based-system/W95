@@ -35,7 +35,41 @@ typedef struct{
     double volume;
 } s_gallery_quote;
 
+#ifndef W95_NO_SCENE3
 typedef struct{
+    bool initialized;
+    bool wire;
+    bool edges;
+    bool transparent;
+    bool section;
+    bool lighting;
+    int orientation;
+    int palette;
+    float cut;
+    s_w95_view3 view;
+    s_w95_scene3 scenes[2];
+    s_w95_hit3 previous;
+    s_w95_hit3 current;
+} s_gallery_camera;
+
+typedef struct{
+    s_w95_glfw *backend;
+    s_w95_texture texture;
+    s_gallery_camera *camera;
+} s_gallery_target;
+
+#endif
+
+typedef struct{
+#ifndef W95_NO_SCENE3
+    s_gallery_target target[2];
+    s_w95_point3 *cloud;
+#endif
+#ifndef W95_NO_IMAGES
+    int export_plot;
+    s_w95_rect bounds;
+    char status[128];
+#endif
     bool open;
     bool ready;
     bool pause;
@@ -125,7 +159,12 @@ static const s_gallery_examples gallery_examples[GALLERY_PAGES] = {
     {9, {"Stacked areas", "Streamgraph", "Event raster", "Broken horizontal bars", "Confidence ellipse", "Polar bars", "Nested donut", "Packed bubbles", "Sankey flows"}},
     {8, {"Equirectangular", "Aitoff", "Hammer", "Mollweide", "Lambert azimuthal", "Mercator", "Skew-T / log-P", "Curvilinear grid"}},
     {12, {"Contour lines", "Filled contour bands", "Triangular contours", "Triangular contour bands", "Variable-width quadmesh", "Curvilinear quadmesh", "Triangular mesh outlines", "Triangular mesh colors", "Quiver", "Wind barbs", "Streamlines", "Scalar color scales"}},
+#ifdef W95_NO_SCENE3
     {11, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain"}},
+#else
+    {16, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain",
+          "Surface survey", "Image and section planes", "Solid geometry", "Linked cameras", "100,000 samples"}},
+#endif
     {13, {"Violin density", "Hexagonal binning", "Empirical distribution", "Weighted histogram", "Spectrogram", "Magnitude spectrum", "Angle spectrum", "Unwrapped phase spectrum", "Power spectral density", "Cross spectral density", "Magnitude-squared coherence", "Autocorrelation", "Cross-correlation"}}
 };
 
@@ -262,7 +301,7 @@ static bool gallery_smoke_rendered(const s_demo_gallery *g){
         if(g->metrics.visible != visible || g->metrics.processed < visible || g->metrics.processed > visible + 4){
             return false;
         }
-    }else if(g->page == GALLERY_FINANCE){
+    }else if(g->page == GALLERY_FINANCE || (g->page == GALLERY_SPATIAL && g->example[g->page] == 14)){
         expected = 2;
     }else if(g->page == GALLERY_GRID){
         expected = 4;
@@ -283,6 +322,9 @@ static s_w95_series gallery_series(const char *label){
 /*========================================================================*/
 
 static void gallery_count(s_w95 *ctx, s_demo_gallery *g){
+#ifndef W95_NO_IMAGES
+    g->bounds = w95_plot_bounds(ctx);
+#endif
     s_w95_plot_metrics m = w95_plot_metrics(ctx);
     g->metrics.processed += m.processed;
     g->metrics.visible += m.visible;
@@ -979,6 +1021,7 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
 
 #include "demo_plot_fields.h"
 #include "demo_plot_spatial.h"
+#include "demo_plot_scene.h"
 #include "demo_plot_analysis.h"
 #include "demo_plot_charts.h"
 
@@ -1007,9 +1050,24 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
         int page = g->page;
         const s_gallery_examples *examples = &gallery_examples[page];
 
-        if(examples->count > 1){
-            w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 240, .maximum = 240}});
-            w95_combo(ctx, "##example", examples->names, examples->count, &g->example[page]);
+        if((examples->count > 1 || workspace.h >= 420) && demo_row_begin(ctx, "examples")){
+            if(examples->count > 1){
+                w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 240, .maximum = 240}});
+                w95_combo(ctx, "##example", examples->names, examples->count, &g->example[page]);
+            }
+
+#ifndef W95_NO_IMAGES
+            if(w95_button(ctx, "Save PNG")){
+                g->export_plot = 1;
+            }
+
+            if(w95_button(ctx, "Save JPEG")){
+                g->export_plot = 2;
+            }
+
+            w95_label(ctx, g->status);
+#endif
+            w95_end_container(ctx);
         }
 
         int ex = g->example[page];
@@ -1060,6 +1118,12 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
                     gallery_fields(ctx, g, ex);
                     break;
                 case GALLERY_SPATIAL:
+#ifndef W95_NO_SCENE3
+                    if(ex >= 11){
+                        gallery_scene(ctx, g, ex - 11);
+                        break;
+                    }
+#endif
                     gallery_spatial(ctx, g, ex);
                     break;
                 case GALLERY_ANALYSIS:

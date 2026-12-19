@@ -1191,6 +1191,29 @@ static bool demo_step(s_demo_loop *loop){
     double rendered_at = glfwGetTime();
     w95_glfw_render(backend);
 #ifndef W95_NO_IMAGES
+    if(app->gallery.export_plot){
+        s_w95_bitmap frame = {0};
+        s_w95_image_buffer encoded = {0};
+        const char *error = NULL;
+        bool jpeg = app->gallery.export_plot == 2;
+        app->gallery.export_plot = 0;
+
+        if(app->gallery.emitted && w95_glfw_capture(backend, &frame, NULL, &error) &&
+           w95_plot_encode(&frame, app->gallery.bounds, app->scale, jpeg ? W95_IMAGE_JPEG : W95_IMAGE_PNG, &encoded, NULL, &error)){
+            s_demo_images download = {0};
+            demo_image_export(&download, &encoded, jpeg ? "w95-plot.jpg" : "w95-plot.png");
+            snprintf(app->gallery.status, sizeof(app->gallery.status), "%s", download.status);
+        }else{
+            snprintf(app->gallery.status, sizeof(app->gallery.status), "%s", error ? error : "No visible plot");
+        }
+
+        w95_image_buffer_free(&encoded);
+        w95_bitmap_free(&frame);
+#ifndef __EMSCRIPTEN__
+        loop->settle = true;
+#endif
+    }
+
     if(app->widgets.images.capture){
         demo_image_screenshot(&app->widgets.images);
 #ifndef __EMSCRIPTEN__
@@ -1260,6 +1283,11 @@ static void demo_cleanup(s_demo_loop *loop){
         demo_widget_hierarchy_destroy(&app->widgets.hierarchy);
         demo_widget_code_destroy(&app->widgets.code);
         w95_sheet_destroy(app->widgets.sheet.orders);
+#ifndef W95_NO_SCENE3
+        free(app->gallery.cloud);
+        w95_glfw_delete_texture(backend, app->gallery.target[0].texture);
+        w95_glfw_delete_texture(backend, app->gallery.target[1].texture);
+#endif
         free(app->gallery.large);
     }
 
@@ -1387,6 +1415,9 @@ static void demo_web_frame(void *user){
 
 static int demo_run(int argc, char **argv){
     static s_demo_loop loop;
+#ifndef W95_NO_SCENE3
+    int scene = 0;
+#endif
     bool gallery_open = false, widgets_open = false, sheet_open = false, dock_open = false;
     bool layouts_open = false;
     bool dark = false;
@@ -1404,6 +1435,11 @@ static int demo_run(int argc, char **argv){
             dark = true;
         }else if(!strcmp(argv[i], "--gallery")){
             gallery_open = true;
+#ifndef W95_NO_SCENE3
+        }else if(!strcmp(argv[i], "--scene")){
+            gallery_open = true;
+            scene = 11;
+#endif
         }else if(!strcmp(argv[i], "--sheet")){
             widgets_open = sheet_open = true;
         }else if(!strcmp(argv[i], "--widgets")){
@@ -1428,7 +1464,7 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
             loop.requested_scale = argv[++i][0] - '0';
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--gallery-smoke] [--widgets] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1521,6 +1557,14 @@ static int demo_run(int argc, char **argv){
     app->staged = app->applied;
     demo_files(app);
     app->gallery.open = gallery_open;
+#ifndef W95_NO_SCENE3
+    app->gallery.target[0].backend = app->gallery.target[1].backend = backend;
+
+    if(scene){
+        app->gallery.page = GALLERY_SPATIAL;
+        app->gallery.example[GALLERY_SPATIAL] = scene;
+    }
+#endif
     demo_widgets_init(&app->widgets);
     app->widgets.open = widgets_open;
 
