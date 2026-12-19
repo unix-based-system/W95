@@ -11,7 +11,7 @@ WEB_DIR = $(BUILD)/web
 WEB_FILES = $(addprefix $(WEB_DIR)/,index.html index.js index.wasm LICENSE.txt font-license.md)
 WEB_FLAGS = -sUSE_GLFW=3 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB -sENVIRONMENT=web
 
-.PHONY: all run web test test-images test-image-config test-image-interop test-gl smoke gallery-smoke widgets-smoke clean
+.PHONY: all run web test test-images test-image-config test-image-interop test-resample bench-resample bench-resample-large demo-resample test-gl smoke gallery-smoke widgets-smoke clean
 all: $(BUILD)/demo
 
 $(BUILD):
@@ -45,8 +45,26 @@ TEST_SOURCES = tests/layout.c tests/core.c tests/windows.c tests/widgets.c tests
 $(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-test: $(BUILD)/test-core test-images
+test: $(BUILD)/test-core test-images test-resample
 	$(BUILD)/test-core
+
+$(BUILD)/test-resample: tests/resample.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+test-resample: $(BUILD)/test-resample
+	$<
+
+bench-resample: $(BUILD)/test-resample
+	$< --bench
+
+bench-resample-large: $(BUILD)/test-resample
+	$< --bench-callback
+
+$(BUILD)/demo-resample: demo_resample.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+demo-resample: $(BUILD)/demo-resample
+	$< $(BUILD)/resample.png
 
 $(BUILD)/test-images: tests/images.c tests/png.c tests/jpeg_decode.c tests/jpeg_encode.c tests/image_picker.c demo_image_picker.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(filter %.c,$^) $(LDFLAGS) -lm $(LDLIBS) -o $@
@@ -81,5 +99,5 @@ widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
 
 clean:
-	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool
+	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)

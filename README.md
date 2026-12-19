@@ -33,6 +33,27 @@ Keep the returned `s_w95_image icon` for later frames, use it with `w95_image_bu
 
 [Formats, configuration, ownership and examples](docs/images.md) · [Image API](API.md#native-images) · [Benchmarks against stb](docs/image-benchmarks.md)
 
+## Resampling a viewport
+
+Run `make demo-resample` and open `build/resample.png` at 100%. The [CPU example](demo_resample.c) reduces one float image of closely spaced rings to a quarter of its original width and height. The three panels show nearest neighbor, automatic area averaging and Gaussian filtering, from left to right. Look for false rings near the edges and compare the width of the diagonal line.
+
+`w95_resample` works directly on native scalar samples, interleaved RGB/RGBA bytes or a scalar callback. Supply the viewport's top-left **edge** and the source distance covered by one output pixel along each axis. A zero-initialized filter selects automatic sampling. This example reads a 200 × 150 region of a 640 × 480 linear image at half size.
+
+```c
+s_w95_resampler cache = {0};
+s_w95_source source = {.width = 640, .height = 480, .data = intensity, .format = W95_SAMPLE_F32, .revision = 1};
+s_w95_sampling view = {.width = 100, .height = 75, .x = 21.25, .y = 6.5, .step_x = 2, .step_y = 2};
+double output[100 * 75];
+
+if(w95_resample(&cache, &source, &view, output)){
+    display_samples(output, view.width, view.height);
+}
+
+w95_resampler_free(&cache);
+```
+
+Keep the cache between frames and change the nonzero revision whenever source values change. Use revision zero for mutable sources without a change counter. Apply display windowing, gamma and palettes to the output. Read measurements from the original values. See the [resampling API](API.md#cpu-image-resampling) and [numerical checks and performance measurements](docs/resampling.md).
+
 ## Hierarchical layouts
 
 Run `build/demo --layouts` to open the layout showcase. Resize its window, add a channel, change its alignment, or switch to **Output** and drag the divider between the plot and table.
@@ -999,6 +1020,9 @@ The following names match the gallery's selectors.
 | --- | --- |
 | `make test` | Backend-independent image, GUI and plotting tests. Covers transforms, projection seams, 3D depth ordering, contour boundaries, spectral normalization, fitting, tick generation, clipping, histogram boundaries, strides, ring offsets, peak-preserving downsampling, subplot layout, input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
 | `make test-images` | Native PNG and JPEG tests, including malformed inputs, allocation failures, padded rows, transparency and file handling. |
+| `make test-resample` | Fractional coverage, reconstruction kernels, zoom and pan, format conversion, missing data, allocation recovery and residual aliasing. Included in `make test`. |
+| `make bench-resample` | Single-threaded viewport measurements from a 4300 × 4300 double image. |
+| `make bench-resample-large` | Compare area averaging with and without a cache for a value computed from multichannel samples. Requires about 1.2 GiB free memory. |
 | `make test-image-config` | Build and run 33 combinations with a C99 compiler, C++11 linker and Python 3. |
 | `make test-image-interop` | Independent decoding and encoding checks using Python and Pillow. Use `IMAGE_FILES="photo.png photo.jpg"` to include local inputs. |
 | `make test-gl` | Surfaceless Mesa/EGL framebuffer readback, texture upload, heatmap cells and thin-line coverage at two scales, and restoration of host OpenGL state. Also requires EGL development headers, available as `libegl-dev` on Debian and Ubuntu. |

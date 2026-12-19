@@ -83,6 +83,51 @@ The memory and file APIs operate without a GUI context. They detect PNG and JPEG
 
 Use fresh output structs. The output owns its allocation independently of the input and retains its allocator callbacks. Free the result once, including when a later operation fails. Successful upload allows immediate CPU bitmap release. Check for a zero texture and use `w95_error(ctx)` to diagnose upload errors. [Formats, feature switches, limits and examples](docs/images.md)
 
+## CPU image resampling
+
+`w95_resample(&cache, &source, &view, output)` reads native, top-down samples and writes a packed, top-down array of doubles. It needs no GUI, image codec or GPU. Keep a zero-initialized `s_w95_resampler` for repeated calls. Optionally supply its `allocator` before first use. Call `w95_resampler_free(&cache)` to release all retained memory, including after a failure. Never copy a live cache or use it concurrently. `w95_resampler_bytes(&cache)` counts retained allocation sizes excluding allocator overhead, the source and your output.
+
+### Input, output and coordinates
+
+- In `s_w95_source`, set `width`, `height`, `data`, `format` and optionally `stride` in bytes. Zero stride means packed. Scalar formats are `W95_SAMPLE_U8`, `W95_SAMPLE_U16`, `W95_SAMPLE_F32` and `W95_SAMPLE_F64`, in native byte order. `W95_SAMPLE_RGB8` and `W95_SAMPLE_RGBA8` have three and four interleaved components. Each component is filtered independently in its original units. For color-correct compositing, supply linear, premultiplied samples and handle display transfer and alpha conversion in the application.
+- Alternatively, set `read(x, y, user)` to provide one double per native pixel. This takes precedence over the buffer. Optional `release(first, end, user)` reports blocks of up to 64 rows read from the source, excluding `end`. It can advise the operating system to evict mapped pages. A later filter pass can request the same data again.
+- In `s_w95_sampling`, set `width` and `height` to the output dimensions. Supply space for `width * height * channels` doubles, disjoint from the input. All input and output axes must be in 1 through 16,777,216. The function returns false on invalid parameters, arithmetic size overflow or allocation failure.
+- The upper left source edge is (0, 0). The center of sample (i, j) is (i + ½, j + ½). Output column k covers the interval from `x + k * step_x` to `x + (k + 1) * step_x`. Rows use `y` and `step_y` independently. Origins must be finite and steps must be finite and positive. One horizontal profile uses a height of one, `y = 0` and `step_y = 1`.
+- Empty intersections return NaN. Area sampling clips the footprint at the source boundary. Center-based filters clamp the sampling center to the outermost source centers, truncate their support to available pixels and normalize. NaN and infinite input samples contribute neither intensity nor weight. A zero remaining weight produces NaN. The output preserves negative values and overshoot. Apply windowing, color mapping, quantization and display gamma afterward.
+
+### Filters
+
+| `view.filter` | Behavior and trade-offs |
+| --- | --- |
+| `W95_FILTER_AUTO` (zero) | Chooses per axis. Reduction uses area averaging. Aligned unit steps copy the native samples. Fractional unit steps and enlargement use linear interpolation. |
+| `W95_FILTER_NEAREST` | Copies the sample containing the footprint center. Useful for pixel inspection. Reduction can fold fine texture into false patterns. |
+| `W95_FILTER_AREA` | Weights finite samples by their exact rectangular overlap. Conserves the mean of fully covered regions to floating-point precision. A box filter has sidelobes, so some aliasing can remain. |
+| `W95_FILTER_BILINEAR` | Uses triangular weights. Smooth, with some loss of fine contrast. |
+| `W95_FILTER_BICUBIC` | Catmull–Rom cubic, radius two. Sharper edges can come with ringing and overshoot. |
+| `W95_FILTER_LANCZOS2`, `W95_FILTER_LANCZOS3`, `W95_FILTER_LANCZOS4` | Windowed sinc with the selected radius. Larger supports increase cost and can produce halos. |
+| `W95_FILTER_GAUSSIAN` | Gaussian low-pass sampled at the output centers, truncated at four standard deviations. Set `sigma` in 0.1 through 8, or zero for 0.6. Stronger smoothing suppresses more aliasing and more real texture. |
+
+During reduction, linear, cubic, Lanczos and Gaussian supports widen by the step along each axis. `disable_aa = true` disables widening and changes automatic reduction to direct bilinear sampling. Explicit area and nearest retain their definitions.
+
+### Caching and navigation
+
+Every call starts from source samples. Set `source.revision` to a nonzero generation and change it whenever the input or callback result changes, including when recycling a buffer address. Zero disables reuse of sample data across calls. Mapping and weight arrays can still be reused.
+
+Small sources use an 8 MiB allowance for scalar values and optional short prefix integrals. Large sources normally stream visible rows through a rolling buffer. Wide kernels reuse horizontally filtered rows up to a 4 MiB target, with room for at least one row. For expensive scalar callbacks, set `cache.sample_budget` to a byte budget covering `source.width * source.height * sizeof(double)` to retain the selected native scalar field. A stable revision is required. The allocation fills lazily as spans become visible. Zero disables this extra storage. Mapping tables, coverage metadata and scratch buffers are separate from that budget.
+
+Use `w95_image_fit(&t, source.width, source.height, width, height, W95_FIT_IMAGE)` to center an `s_w95_image_transform` within the viewport. Other modes are `W95_FIT_WIDTH`, `W95_FIT_HEIGHT` and pixel-aligned `W95_FIT_ACTUAL`. `w95_image_zoom(&t, cursor_x, cursor_y, new_scale)` holds the viewport-relative cursor location fixed. `w95_image_pan(&t, dx, dy)` translates by viewport pixels. Use pixel centers for mouse positions.
+
+```c
+s_w95_sampling view = {
+    .width = width, .height = height,
+    .x = -t.x / t.scale, .y = -t.y / t.scale,
+    .step_x = 1.0 / t.scale, .step_y = 1.0 / t.scale
+};
+bool ok = w95_resample(&cache, &source, &view, output);
+```
+
+See the [example](demo_resample.c) and [accuracy and performance checks](docs/resampling.md).
+
 ## MDI windows, menus and popups
 
 Call `w95_workspace(ctx, rect)` each frame before submitting child windows. Reserve space for application menus and status bars when choosing this rectangle. Hit testing starts with the preceding frame’s window geometry. Submit an externally opened modal before interactive siblings on the frame when it first appears so it can take ownership of that input sample. Use a unique full title for each window. A hidden suffix lets two windows share a caption.

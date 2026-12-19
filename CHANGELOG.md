@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added CPU resampling for linear scalar, RGB and RGBA data, with exact fractional area averages, selectable reconstruction filters and cursor-centered viewport transforms. [API](API.md#cpu-image-resampling) · [Example and benchmarks](docs/resampling.md)
+
 - Open local PNG and JPEG files from the demo's File menu, toolbar or image gallery. Desktop builds use a W95 file dialog and WebAssembly uses the browser's file chooser. A new PNG sheet provides eight desktop icons in three sizes.
 
 - Added native PNG and JPEG file and memory codecs, metadata probes, configurable limits, optional 16-bit PNG samples, texture upload and framebuffer capture. The [image gallery](https://unix-based-system.github.io/W95/?images) compares encoded previews and exports images and screenshots. [Guide](docs/images.md) · [Measurements](docs/image-benchmarks.md)

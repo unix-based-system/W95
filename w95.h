@@ -323,6 +323,24 @@ typedef struct{
     int wheel;
 } s_w95_viewport;
 
+typedef enum{
+    W95_FIT_IMAGE,
+    W95_FIT_WIDTH,
+    W95_FIT_HEIGHT,
+    W95_FIT_ACTUAL
+} e_w95_image_fit;
+
+typedef struct{
+    double scale;
+    double x;
+    double y;
+} s_w95_image_transform;
+
+//<----- map source edges to viewport coordinates as screen = origin + scale * source.
+bool w95_image_fit(s_w95_image_transform *t, int width, int height, int viewport_w, int viewport_h, e_w95_image_fit mode);
+bool w95_image_zoom(s_w95_image_transform *t, double x, double y, double scale);
+bool w95_image_pan(s_w95_image_transform *t, double dx, double dy);
+
 /*========================================================================*/
 
 //<----- contexts own their state and reusable draw buffers. pass NULL for the standard allocator.
@@ -536,6 +554,71 @@ typedef enum{
 bool w95_icon_atlas(uint8_t *rgba);
 void w95_bind_icon_atlas(s_w95 *ctx, s_w95_texture texture);
 s_w95_image w95_stock_icon(const s_w95 *ctx, e_w95_stock_icon icon, int size, int scale);
+
+typedef enum{
+    W95_FILTER_AUTO,
+    W95_FILTER_NEAREST,
+    W95_FILTER_BILINEAR,
+    W95_FILTER_BICUBIC,
+    W95_FILTER_LANCZOS2,
+    W95_FILTER_LANCZOS3,
+    W95_FILTER_LANCZOS4,
+    W95_FILTER_AREA,
+    W95_FILTER_GAUSSIAN
+} e_w95_filter;
+
+typedef enum{
+    W95_SAMPLE_U8,
+    W95_SAMPLE_U16,
+    W95_SAMPLE_F32,
+    W95_SAMPLE_F64,
+    W95_SAMPLE_RGB8,
+    W95_SAMPLE_RGBA8
+} e_w95_sample_format;
+
+typedef double (*w95_sample_fn)(int x, int y, void *user);
+
+typedef void (*w95_release_rows_fn)(int first, int end, void *user);
+
+//<----- read overrides the buffer with a scalar source. stride is in bytes, zero means packed.
+//<----- change revision when the samples change. zero disables reuse of samples across calls.
+typedef struct{
+    int width;
+    int height;
+    const void *data;
+    size_t stride;
+    e_w95_sample_format format;
+    w95_sample_fn read;
+    void *user;
+    uint64_t revision;
+    w95_release_rows_fn release;
+} s_w95_source;
+
+//<----- x and y locate the top left edge in source pixels. each step is source pixels per output pixel.
+typedef struct{
+    int width;
+    int height;
+    double x;
+    double y;
+    double step_x;
+    double step_y;
+    e_w95_filter filter;
+    double sigma;
+    bool disable_aa;
+} s_w95_sampling;
+
+//<----- zero initialize, optionally set an allocator before first use, then release with w95_resampler_free.
+//<----- sample_budget permits a large revisioned scalar callback cache, in bytes.
+typedef struct{
+    s_w95_allocator allocator;
+    struct s_w95_sampling_cache *state;
+    size_t sample_budget;
+} s_w95_resampler;
+
+//<----- packed doubles in native units, one per input channel. uncovered or missing values return NaN.
+bool w95_resample(s_w95_resampler *cache, const s_w95_source *src, const s_w95_sampling *view, double *out);
+size_t w95_resampler_bytes(const s_w95_resampler *cache);
+void w95_resampler_free(s_w95_resampler *cache);
 
 #ifndef W95_NO_IMAGES
 
@@ -7126,6 +7209,58 @@ s_w95_viewport w95_viewport(s_w95 *ctx, const char *label, bool take_wheel){
     }
 
     return view;
+}
+
+/*========================================================================*/
+
+bool w95_image_fit(s_w95_image_transform *t, int width, int height, int viewport_w, int viewport_h, e_w95_image_fit mode){
+    if(!t || width <= 0 || height <= 0 || viewport_w <= 0 || viewport_h <= 0 || mode < W95_FIT_IMAGE || mode > W95_FIT_ACTUAL){
+        return false;
+    }
+
+    const double sx = (double)viewport_w / width;
+    const double sy = (double)viewport_h / height;
+    const double scale = mode == W95_FIT_ACTUAL ? 1.0 : mode == W95_FIT_WIDTH ? sx : mode == W95_FIT_HEIGHT ? sy : fmin(sx, sy);
+    const double x = 0.5 * (viewport_w - scale * width);
+    const double y = 0.5 * (viewport_h - scale * height);
+
+    //<----- use whole pixels for actual size even if the image and viewport have different parity.
+    *t = (s_w95_image_transform){scale, mode == W95_FIT_ACTUAL ? floor(x) : x, mode == W95_FIT_ACTUAL ? floor(y) : y};
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_image_zoom(s_w95_image_transform *t, double x, double y, double scale){
+    if(!t || !(t->scale > 0.0) || !isfinite(t->scale) || !(scale > 0.0) || !isfinite(scale)){
+        return false;
+    }
+
+    const double ratio = scale / t->scale;
+    const double left = x + (t->x - x) * ratio;
+    const double top = y + (t->y - y) * ratio;
+
+    if(!(ratio > 0.0) || !isfinite(left) || !isfinite(top)){
+        return false;
+    }
+
+    *t = (s_w95_image_transform){scale, left, top};
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_image_pan(s_w95_image_transform *t, double dx, double dy){
+    if(!t || !(t->scale > 0.0) || !isfinite(t->scale) || !isfinite(t->x + dx) || !isfinite(t->y + dy)){
+        return false;
+    }
+
+    t->x += dx;
+    t->y += dy;
+
+    return true;
 }
 
 /*========================================================================*/
@@ -30658,6 +30793,744 @@ bool w95_sparkline(s_w95 *ctx, const char *label, s_w95_xy data, s_w95_color col
     w95_plot_end(ctx);
 
     return ok;
+}
+
+/*========================================================================*/
+
+//<----- separable filters carry finite support alongside the intensity integral.
+//<----- dividing only after both passes keeps missing pixels from biasing sparse rows.
+typedef struct{
+    double sum;
+    double mass;
+} s_w95_integral;
+
+enum{
+    W95_SAMPLE_MAX_AXIS = 1 << 24,
+    W95_PREFIX_BLOCK = 64,
+    W95_PROFILE_SAMPLES = 8 * 1024 * 1024 / (sizeof(s_w95_integral) + sizeof(double))
+};
+
+typedef struct{
+    int first;
+    int end;
+    bool indexed;
+} s_w95_coverage;
+
+typedef struct{
+    int first;
+    int count;
+    size_t index;
+} s_w95_taps;
+
+typedef struct{
+    void *ptr;
+    size_t bytes;
+} s_w95_sample_buffer;
+
+typedef struct{
+    s_w95_sample_buffer spans;
+    s_w95_sample_buffer weights;
+    int size;
+    int length;
+    double start;
+    double step;
+    double scale;
+    e_w95_filter filter;
+    int first;
+    int end;
+    int longest;
+} s_w95_sample_axis;
+
+typedef struct s_w95_sampling_cache{
+    s_w95_allocator allocator;
+    s_w95_sample_axis x;
+    s_w95_sample_axis y;
+    s_w95_sample_buffer values;
+    s_w95_sample_buffer prefix;
+    s_w95_sample_buffer valid;
+    s_w95_sample_buffer rows;
+    s_w95_sample_buffer tags;
+    s_w95_sample_buffer total;
+    s_w95_source source;
+    bool keep;
+    bool indexed;
+    int origin;
+    int pitch;
+} s_w95_sampling_cache;
+
+/*========================================================================*/
+
+static bool w95_sample_reserve(s_w95_sampling_cache *s, s_w95_sample_buffer *buffer, size_t count, size_t size){
+    if(count > SIZE_MAX / size){
+        return false;
+    }
+
+    size_t bytes = count * size;
+
+    if(bytes <= buffer->bytes){
+        return true;
+    }
+
+    void *ptr = s->allocator.alloc(s->allocator.user, bytes);
+
+    if(!ptr){
+        return false;
+    }
+
+    if(buffer->ptr){
+        s->allocator.free(s->allocator.user, buffer->ptr);
+    }
+
+    *buffer = (s_w95_sample_buffer){ptr, bytes};
+
+    return true;
+}
+
+/*========================================================================*/
+
+static size_t w95_sample_storage(s_w95_sampling_cache *s, bool release){
+    s_w95_sample_buffer buffers[] = {
+        s->x.spans, s->x.weights, s->y.spans, s->y.weights,
+        s->values, s->prefix, s->valid, s->rows, s->tags, s->total
+    };
+    size_t bytes = sizeof(*s);
+
+    for(size_t i = 0; i < sizeof(buffers) / sizeof(*buffers); ++i){
+        bytes += buffers[i].bytes;
+
+        if(release && buffers[i].ptr){
+            s->allocator.free(s->allocator.user, buffers[i].ptr);
+        }
+    }
+
+    return bytes;
+}
+
+/*========================================================================*/
+
+size_t w95_resampler_bytes(const s_w95_resampler *cache){
+    return cache && cache->state ? w95_sample_storage(cache->state, false) : 0u;
+}
+
+/*========================================================================*/
+
+void w95_resampler_free(s_w95_resampler *cache){
+    if(!cache || !cache->state){
+        return;
+    }
+
+    s_w95_sampling_cache *s = cache->state;
+    w95_sample_storage(s, true);
+    s->allocator.free(s->allocator.user, s);
+    cache->state = NULL;
+}
+
+/*========================================================================*/
+
+static double w95_kernel(e_w95_filter filter, double x){
+    x = fabs(x);
+
+    switch(filter){
+        case W95_FILTER_BILINEAR:
+            return fmax(0.0, 1.0 - x);
+        case W95_FILTER_BICUBIC:
+            if(x < 1.0){
+                return 1.0 + x * x * (1.5 * x - 2.5);
+            }
+
+            return x < 2.0 ? 0.5 * (x - 1.0) * (x - 2.0) * (2.0 - x) : 0.0;
+        case W95_FILTER_GAUSSIAN:
+            return exp(-0.5 * x * x);
+        default: {
+            const int a = 2 + filter - W95_FILTER_LANCZOS2;
+            const double t = 3.14159265358979323846 * x;
+
+            if(x == 0.0){
+                return 1.0;
+            }
+
+            return x >= a || floor(x) == x ? 0.0 : (sin(t) / t) * (sin(t / a) / (t / a));
+        }
+    }
+}
+
+/*========================================================================*/
+
+//<----- the footprint edges are evaluated from the origin every time. at extreme
+//<----- magnification a footprint narrower than one ulp falls in a single cell.
+static s_w95_taps w95_sample_span(const s_w95_sample_axis *a, int i, double *weights){
+    double left = a->start + i * a->step;
+    double right = a->start + (i + 1) * a->step;
+
+    if(left >= a->size || right < 0.0 || (right == 0.0 && left < 0.0)){
+        return (s_w95_taps){0};
+    }
+
+    double center = fmin(a->size - 1.0, fmax(0.0, left + 0.5 * a->step - 0.5));
+    int first = (int)floor(center + 0.5);
+    int end = first + 1;
+
+    if(a->filter == W95_FILTER_AREA && right > left){
+        left = fmax(0.0, left);
+        right = fmin(a->size, right);
+        first = (int)floor(left);
+        end = (int)ceil(right);
+    }else if(a->filter != W95_FILTER_NEAREST && a->filter != W95_FILTER_AREA){
+        double radius = a->filter == W95_FILTER_GAUSSIAN ? 4.0 : a->filter == W95_FILTER_BILINEAR ? 1.0 :
+                        a->filter == W95_FILTER_BICUBIC ? 2.0 : 2.0 + a->filter - W95_FILTER_LANCZOS2;
+        first = (int)fmax(0.0, ceil(center - radius * a->scale));
+        end = (int)fmin(a->size, floor(center + radius * a->scale) + 1.0);
+
+        if(end <= first){
+            first = (int)floor(center + 0.5);
+            end = first + 1;
+        }
+    }
+
+    if(weights){
+        if(end - first == 1){
+            weights[0] = 1.0;
+        }else{
+            //<----- a shared binary scale cancels in the final normalization.
+            //<----- bound the sum of absolute weights even for saturated doubles.
+            int divisor = 1;
+
+            while(divisor < end - first){
+                divisor *= 2;
+            }
+
+            double scale = 1.0 / divisor;
+
+            if(a->filter == W95_FILTER_AREA){
+                for(int j = first; j < end; ++j){
+                    weights[j - first] = scale * (fmin(j + 1.0, right) - fmax(j, left));
+                }
+            }else{
+                for(int j = first; j < end; ++j){
+                    weights[j - first] = scale * w95_kernel(a->filter, (j - center) / a->scale);
+                }
+            }
+        }
+    }
+
+    return (s_w95_taps){.first = first, .count = end - first};
+}
+
+/*========================================================================*/
+
+static bool w95_sample_plan(s_w95_sampling_cache *s, s_w95_sample_axis *a, int size, int length, double start, double step, const s_w95_sampling *v){
+    e_w95_filter filter = v->filter;
+    double scale = v->disable_aa ? 1.0 : fmax(1.0, step);
+
+    if(filter == W95_FILTER_AUTO){
+        if(step == 1.0 && start == floor(start)){
+            filter = W95_FILTER_NEAREST;
+        }else{
+            filter = scale > 1.0 ? W95_FILTER_AREA : W95_FILTER_BILINEAR;
+        }
+    }
+
+    if(filter == W95_FILTER_GAUSSIAN){
+        scale *= v->sigma ? v->sigma : 0.6;
+    }
+
+    if(a->length == length && a->size == size && a->start == start && a->step == step && a->scale == scale && a->filter == filter){
+        return true;
+    }
+
+    *a = (s_w95_sample_axis){
+        .spans = a->spans, .weights = a->weights, .size = size, .first = size,
+        .start = start, .step = step, .scale = scale, .filter = filter
+    };
+
+    if(!w95_sample_reserve(s, &a->spans, length, sizeof(s_w95_taps))){
+        return false;
+    }
+
+    s_w95_taps *spans = a->spans.ptr;
+    size_t count = 0;
+
+    for(int i = 0; i < length; ++i){
+        spans[i] = w95_sample_span(a, i, NULL);
+
+        if((size_t)spans[i].count > SIZE_MAX - count){
+            return false;
+        }
+
+        count += spans[i].count;
+    }
+
+    if(!w95_sample_reserve(s, &a->weights, count, sizeof(double))){
+        return false;
+    }
+
+    double *weights = a->weights.ptr;
+    count = 0;
+
+    for(int i = 0; i < length; ++i){
+        s_w95_taps *span = &spans[i];
+
+        if(!span->count){
+            continue;
+        }
+
+        w95_sample_span(a, i, weights + count);
+        span->index = count;
+        count += span->count;
+
+        while(span->count && weights[span->index] == 0.0){
+            ++span->index;
+            ++span->first;
+            --span->count;
+        }
+
+        while(span->count && weights[span->index + span->count - 1] == 0.0){
+            --span->count;
+        }
+
+        a->first = w95_min(a->first, span->first);
+        a->end = w95_max(a->end, span->first + span->count);
+        a->longest = w95_max(a->longest, span->count);
+    }
+
+    a->length = length;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static double w95_read_sample(const s_w95_source *src, int x, int y, int channel){
+    if(src->read){
+        return src->read(x, y, src->user);
+    }
+
+    const uint8_t *row = (const uint8_t *)src->data + (size_t)y * src->stride;
+
+    switch(src->format){
+        case W95_SAMPLE_U16: {
+            uint16_t u;
+            memcpy(&u, row + x * sizeof(u), sizeof(u));
+
+            return u;
+        }
+        case W95_SAMPLE_F32: {
+            float f;
+            memcpy(&f, row + x * sizeof(f), sizeof(f));
+
+            return f;
+        }
+        case W95_SAMPLE_F64: {
+            double d;
+            memcpy(&d, row + x * sizeof(d), sizeof(d));
+
+            return d;
+        }
+        case W95_SAMPLE_RGB8:
+            return row[3 * x + channel];
+        case W95_SAMPLE_RGBA8:
+            return row[4 * x + channel];
+        default:
+            return row[x];
+    }
+}
+
+/*========================================================================*/
+
+static void w95_sample_drop(s_w95_sampling_cache *s, s_w95_sample_buffer *buffer){
+    if(buffer->ptr){
+        s->allocator.free(s->allocator.user, buffer->ptr);
+        *buffer = (s_w95_sample_buffer){0};
+    }
+}
+
+/*========================================================================*/
+
+//<----- keep short profiles and their integrals within an 8 MiB working set.
+//<----- a mapped or expensive scalar provider may opt into a larger value cache.
+//<----- without that budget, large images need only a single visible scanline.
+static bool w95_sample_profiles(s_w95_sampling_cache *s, const s_w95_source *src, int channels, size_t budget){
+    size_t width = (size_t)src->width * channels;
+    bool small = width <= (size_t)W95_PROFILE_SAMPLES / src->height;
+    bool keep = src->revision && (small || (src->read && width <= budget / sizeof(double) / src->height));
+    const s_w95_source *old = &s->source;
+    bool reuse = keep && s->keep && src->revision == old->revision && src->read == old->read && src->user == old->user &&
+                 src->data == old->data && src->stride == old->stride && src->format == old->format &&
+                 src->width == old->width && src->height == old->height;
+
+    if(!reuse){
+        s->keep = false;
+
+        if(s->values.bytes > W95_PROFILE_SAMPLES * sizeof(double) && !keep && s->values.bytes > width * sizeof(double)){
+            w95_sample_drop(s, &s->values);
+        }
+
+        if(s->x.filter == W95_FILTER_NEAREST){
+            return true;
+        }
+    }
+
+    s->indexed = small && s->x.filter == W95_FILTER_AREA && s->x.longest > 3;
+    s->origin = keep ? 0 : s->x.first;
+
+    if(s->indexed){
+        s->origin -= s->origin % W95_PREFIX_BLOCK;
+    }
+
+    s->pitch = keep ? src->width : s->x.end - s->origin;
+    int rows = keep ? src->height : 1;
+    size_t count = (size_t)s->pitch * channels * rows;
+
+    if(!w95_sample_reserve(s, &s->values, count, sizeof(double)) ||
+       !w95_sample_reserve(s, &s->valid, rows, sizeof(s_w95_coverage)) ||
+       (s->indexed && !w95_sample_reserve(s, &s->prefix, count, sizeof(s_w95_integral)))){
+        if(keep && !small){
+            return w95_sample_profiles(s, src, channels, 0u);
+        }
+
+        return false;
+    }
+
+    if(!reuse){
+        memset(s->valid.ptr, 0, rows * sizeof(s_w95_coverage));
+    }
+
+    s->source = *src;
+    s->keep = keep;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_sample_fetch(const s_w95_source *src, int y, int c, int first, int end, double *dst){
+    if(src->read){
+        for(int x = first; x < end; ++x){
+            *dst++ = src->read(x, y, src->user);
+        }
+    }else if(src->format == W95_SAMPLE_F64){
+        const uint8_t *row = (const uint8_t *)src->data + (size_t)y * src->stride;
+        memcpy(dst, row + first * sizeof(double), (end - first) * sizeof(double));
+    }else{
+        for(int x = first; x < end; ++x){
+            *dst++ = w95_read_sample(src, x, y, c);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static inline void w95_sample_add(s_w95_integral *v, double sample, double weight){
+    if(isfinite(sample)){
+        v->sum += weight * sample;
+        v->mass += weight;
+    }
+}
+
+/*========================================================================*/
+
+//<----- fetch only missing columns of the current span. short prefix blocks
+//<----- bound cancellation, and endpoint values are retained at full precision.
+static bool w95_sample_profile(s_w95_sampling_cache *s, const s_w95_source *src, int channels, int y, double *values, s_w95_integral *prefix){
+    s_w95_coverage *valid = s->valid.ptr;
+    s_w95_coverage *range = valid + (s->keep ? y : 0);
+    int first = s->x.first;
+    int end = s->x.end;
+
+    //<----- a fixed block origin yields the same sum regardless of past pans.
+    if(prefix){
+        first -= first % W95_PREFIX_BLOCK;
+    }
+
+    if(!s->keep || range->end <= first || range->first >= end){
+        *range = (s_w95_coverage){.first = first, .end = first};
+    }
+
+    bool fetch = first < range->first || end > range->end;
+
+    if(fetch){
+        for(int c = 0; c < channels; ++c){
+            double *line = values + c * s->pitch;
+
+            if(first < range->first){
+                w95_sample_fetch(src, y, c, first, range->first, line + (first - s->origin));
+            }
+
+            if(end > range->end){
+                w95_sample_fetch(src, y, c, range->end, end, line + (range->end - s->origin));
+            }
+        }
+
+        range->first = w95_min(first, range->first);
+        range->end = w95_max(end, range->end);
+        range->indexed = false;
+    }
+
+    if(prefix && !range->indexed){
+        for(int c = 0; c < channels; ++c){
+            const double *line = values + c * s->pitch;
+            s_w95_integral *sums = prefix + c * s->pitch;
+            s_w95_integral sum = {0};
+
+            for(int i = range->first - s->origin; i < range->end - s->origin; ++i){
+                if(i % W95_PREFIX_BLOCK == 0){
+                    sum = (s_w95_integral){0};
+                }
+
+                w95_sample_add(&sum, line[i], 1.0 / W95_PREFIX_BLOCK);
+                sums[i] = sum;
+            }
+        }
+
+        range->indexed = true;
+    }
+
+    return fetch;
+}
+
+/*========================================================================*/
+
+static s_w95_integral w95_sample_interval(const double *line, const s_w95_integral *prefix, int first, int end, const double *weights){
+    s_w95_integral v = {0};
+    w95_sample_add(&v, line[first], weights[0]);
+    w95_sample_add(&v, line[end - 1], weights[end - first - 1]);
+
+    for(int i = first + 1; i < end - 1;){
+        int offset = i % W95_PREFIX_BLOCK;
+        int next = w95_min(end - 1, i + W95_PREFIX_BLOCK - offset);
+        s_w95_integral prev = offset ? prefix[i - 1] : (s_w95_integral){0};
+        double delta = prefix[next - 1].sum - prev.sum;
+
+        if(!isfinite(delta) || (prev.sum != 0.0 && fabs(delta) < 1e-3 * fabs(prev.sum))){
+            for(int j = i; j < next; ++j){
+                w95_sample_add(&v, line[j], weights[1]);
+            }
+        }else{
+            double scale = weights[1] * W95_PREFIX_BLOCK;
+            v.sum += scale * delta;
+            v.mass += scale * (prefix[next - 1].mass - prev.mass);
+        }
+
+        i = next;
+    }
+
+    return v;
+}
+
+/*========================================================================*/
+
+static bool w95_sample_horizontal(s_w95_sampling_cache *s, const s_w95_source *src, int channels, int y, s_w95_integral *row){
+    const s_w95_sample_axis *a = &s->x;
+    const s_w95_taps *spans = a->spans.ptr;
+    const double *weights = a->weights.ptr;
+
+    if(a->filter == W95_FILTER_NEAREST){
+        const s_w95_coverage *coverage = s->valid.ptr;
+
+        if(!s->keep || coverage[y].first > a->first || coverage[y].end < a->end){
+            for(int x = 0; x < a->length; ++x){
+                for(int c = 0; c < channels; ++c){
+                    double value = spans[x].count ? w95_read_sample(src, spans[x].first, y, c) : NAN;
+                    row[x * channels + c] = isfinite(value) ? (s_w95_integral){value, 1.0} : (s_w95_integral){0};
+                }
+            }
+
+            return true;
+        }
+    }
+
+    size_t offset = s->keep ? (size_t)y * s->pitch * channels : 0;
+    double *values = (double *)s->values.ptr + offset;
+    s_w95_integral *prefix = s->indexed ? (s_w95_integral *)s->prefix.ptr + offset : NULL;
+    bool fetch = w95_sample_profile(s, src, channels, y, values, prefix);
+
+    for(int c = 0; c < channels; ++c){
+        const double *line = values + c * s->pitch;
+
+        for(int x = 0; x < a->length; ++x){
+            s_w95_taps span = spans[x];
+            s_w95_integral v = {0};
+            const double *w = weights + span.index;
+            int first = span.first - s->origin;
+
+            if(prefix && span.count > 3){
+                v = w95_sample_interval(line, prefix + c * s->pitch, first, first + span.count, w);
+            }else{
+                for(int i = 0; i < span.count; ++i){
+                    w95_sample_add(&v, line[first + i], w[i]);
+                }
+            }
+
+            row[x * channels + c] = v;
+        }
+    }
+
+    return fetch;
+}
+
+/*========================================================================*/
+
+static bool w95_sample_render(s_w95_sampling_cache *s, const s_w95_source *src, int channels, double *out){
+    const int width = s->x.length * channels;
+    const s_w95_taps *spans = s->y.spans.ptr;
+    const double *weights = s->y.weights.ptr;
+    int slots = w95_max(1, (4u * 1024u * 1024u / sizeof(s_w95_integral)) / width);
+    slots = s->y.filter == W95_FILTER_AREA ? 1 : w95_min(slots, s->y.longest);
+
+    if(!w95_sample_reserve(s, &s->rows, (size_t)slots * width, sizeof(s_w95_integral)) ||
+       !w95_sample_reserve(s, &s->tags, slots, sizeof(int)) || !w95_sample_reserve(s, &s->total, width, sizeof(s_w95_integral))){
+        return false;
+    }
+
+    s_w95_integral *total = s->total.ptr;
+    s_w95_integral *rows = s->rows.ptr;
+    int *tags = s->tags.ptr;
+    int first = -1;
+    int end = -1;
+
+    for(int i = 0; i < slots; ++i){
+        tags[i] = -1;
+    }
+
+    for(int y = 0; y < s->y.length; ++y){
+        s_w95_taps span = spans[y];
+        memset(total, 0, width * sizeof(*total));
+
+        for(int j = 0; j < span.count; ++j){
+            int sy = span.first + j;
+            int slot = sy % slots;
+            s_w95_integral *row = rows + (size_t)slot * width;
+
+            if(tags[slot] != sy){
+                bool fetch = w95_sample_horizontal(s, src, channels, sy, row);
+
+                if(fetch && src->release){
+                    if(first >= 0 && (sy != end || end - first == 64)){
+                        src->release(first, end, src->user);
+                        first = -1;
+                    }
+
+                    if(first < 0){
+                        first = sy;
+                    }
+
+                    end = sy + 1;
+                }
+
+                tags[slot] = sy;
+            }
+
+            double w = weights[span.index + j];
+
+            for(int i = 0; i < width; ++i){
+                total[i].sum += w * row[i].sum;
+                total[i].mass += w * row[i].mass;
+            }
+        }
+
+        //<----- at the representation limit even a finite weighted mean can
+        //<----- round up to infinity when divided by fractional coverage.
+        for(int i = 0; i < width; ++i){
+            double value = total[i].mass ? total[i].sum / total[i].mass : NAN;
+            out[(size_t)y * width + i] = isinf(value) ? copysign(DBL_MAX, value) : value;
+        }
+    }
+
+    if(src->release && first >= 0){
+        src->release(first, end, src->user);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_resample(s_w95_resampler *cache, const s_w95_source *src, const s_w95_sampling *view, double *out){
+    if(!cache || !src || !view || !out || (!src->data && !src->read)){
+        return false;
+    }
+    if(src->width < 1 || src->height < 1 || view->width < 1 || view->height < 1 ||
+       src->width > W95_SAMPLE_MAX_AXIS || src->height > W95_SAMPLE_MAX_AXIS || view->width > W95_SAMPLE_MAX_AXIS || view->height > W95_SAMPLE_MAX_AXIS){
+        return false;
+    }
+    if(!isfinite(view->x) || !isfinite(view->y) || !isfinite(view->step_x) || !isfinite(view->step_y) || view->step_x <= 0.0 || view->step_y <= 0.0){
+        return false;
+    }
+    if((unsigned)view->filter > W95_FILTER_GAUSSIAN || (view->filter == W95_FILTER_GAUSSIAN && view->sigma && !(view->sigma >= 0.1 && view->sigma <= 8.0))){
+        return false;
+    }
+
+    s_w95_source input = *src;
+    int channels = 1;
+
+    if(!src->read){
+        static const size_t bytes[] = {1, sizeof(uint16_t), sizeof(float), sizeof(double), 3, 4};
+
+        if((unsigned)src->format > W95_SAMPLE_RGBA8){
+            return false;
+        }
+
+        size_t row = bytes[src->format] * src->width;
+        input.stride = src->stride ? src->stride : row;
+
+        if(input.stride < row || (size_t)(src->height - 1) > (SIZE_MAX - row) / input.stride){
+            return false;
+        }
+
+        channels = src->format == W95_SAMPLE_RGBA8 ? 4 : src->format == W95_SAMPLE_RGB8 ? 3 : 1;
+    }
+
+    if((size_t)view->height > SIZE_MAX / sizeof(double) / channels / view->width){
+        return false;
+    }
+
+    if(!cache->state){
+        s_w95_allocator a = cache->allocator;
+
+        if(!a.alloc && !a.free){
+            a = (s_w95_allocator){NULL, w95_default_alloc, w95_default_free};
+        }
+
+        if(!a.alloc || !a.free){
+            return false;
+        }
+
+        cache->state = a.alloc(a.user, sizeof(*cache->state));
+
+        if(!cache->state){
+            return false;
+        }
+
+        *cache->state = (s_w95_sampling_cache){.allocator = a};
+    }
+
+    s_w95_sampling_cache *s = cache->state;
+
+    if(s->keep && s->values.bytes > cache->sample_budget && s->values.bytes > W95_PROFILE_SAMPLES * sizeof(double)){
+        s->keep = false;
+        w95_sample_drop(s, &s->values);
+    }
+
+    if(!w95_sample_plan(s, &s->x, src->width, view->width, view->x, view->step_x, view) ||
+       !w95_sample_plan(s, &s->y, src->height, view->height, view->y, view->step_y, view)){
+        return false;
+    }
+
+    if(!s->x.longest || !s->y.longest){
+        size_t count = (size_t)view->width * view->height * channels;
+
+        for(size_t i = 0; i < count; ++i){
+            out[i] = NAN;
+        }
+
+        return true;
+    }
+
+    if(!w95_sample_profiles(s, &input, channels, cache->sample_budget)){
+        return false;
+    }
+
+    return w95_sample_render(s, &input, channels, out);
 }
 
 /*========================================================================*/
