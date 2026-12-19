@@ -555,6 +555,8 @@ bool w95_icon_atlas(uint8_t *rgba);
 void w95_bind_icon_atlas(s_w95 *ctx, s_w95_texture texture);
 s_w95_image w95_stock_icon(const s_w95 *ctx, e_w95_stock_icon icon, int size, int scale);
 
+#ifndef W95_NO_RESAMPLE
+
 typedef enum{
     W95_FILTER_AUTO,
     W95_FILTER_NEAREST,
@@ -619,6 +621,8 @@ typedef struct{
 bool w95_resample(s_w95_resampler *cache, const s_w95_source *src, const s_w95_sampling *view, double *out);
 size_t w95_resampler_bytes(const s_w95_resampler *cache);
 void w95_resampler_free(s_w95_resampler *cache);
+
+#endif
 
 #ifndef W95_NO_IMAGES
 
@@ -2048,6 +2052,8 @@ typedef struct{
 s_w95_summary w95_summarize(s_w95_values values);
 int w95_hist_bin(double value, s_w95_range domain, int bins);
 
+#ifndef W95_NO_NODES
+
 /*========================================================================*/
 
 //<----- retained graph data and presentation, immediate-mode canvas submission.
@@ -2242,6 +2248,8 @@ s_w95_point w95_nodes_screen(const s_w95_nodes *editor, s_w95_point point);
 s_w95_point w95_nodes_graph(const s_w95_nodes *editor, s_w95_point point);
 void w95_node_editor(s_w95 *ctx, const char *label, s_w95_nodes *editor);
 bool w95_nodes_export(s_w95_nodes *editor, const char *path, e_w95_nodes_format format, e_w95_nodes_scope scope, const char *caption);
+
+#endif
 
 /*========================================================================*/
 
@@ -31468,6 +31476,8 @@ bool w95_sparkline(s_w95 *ctx, const char *label, s_w95_xy data, s_w95_color col
     return ok;
 }
 
+#ifndef W95_NO_RESAMPLE
+
 /*========================================================================*/
 
 //<----- separable filters carry finite support alongside the intensity integral.
@@ -32205,6 +32215,8 @@ bool w95_resample(s_w95_resampler *cache, const s_w95_source *src, const s_w95_s
 
     return w95_sample_render(s, &input, channels, out);
 }
+
+#endif
 
 /*========================================================================*/
 
@@ -35140,6 +35152,8 @@ bool w95_image_save(const char *path, e_w95_image_format format, const s_w95_bit
 }
 #endif
 #endif
+
+#ifndef W95_NO_NODES
 
 typedef struct{
     s_w95_node node;
@@ -38177,6 +38191,8 @@ bool w95_nodes_export(s_w95_nodes *editor, const char *path, e_w95_nodes_format 
 
     return fclose(file) == 0 && ok;
 }
+
+#endif
 
 /*========================================================================*/
 
