@@ -29153,12 +29153,12 @@ bool w95_view3_turn(s_w95_view3 *view, s_w95_quat3 goal, double fraction){
 
 /*========================================================================*/
 
-static void w95_view3_include(const s_w95_view3 *view, s_w95_range bounds[3], s_w95_point3 point){
+static bool w95_view3_include(const s_w95_view3 *view, s_w95_range bounds[3], s_w95_point3 point){
     const double xyz[] = {point.x, point.y, point.z};
 
     for(int k = 0; k < 3; ++k){
         if(!isfinite(xyz[k]) || !isfinite(w95_axis_forward(&view->axes[k], xyz[k]))){
-            return;
+            return false;
         }
     }
 
@@ -29166,73 +29166,117 @@ static void w95_view3_include(const s_w95_view3 *view, s_w95_range bounds[3], s_
         bounds[k].min = fmin(bounds[k].min, xyz[k]);
         bounds[k].max = fmax(bounds[k].max, xyz[k]);
     }
+
+    return true;
 }
 
 /*========================================================================*/
 
-static bool w95_view3_fit_ranges(s_w95_view3 *view, s_w95_range bounds[3]){
+static s_w95_range w95_view3_fit_axis(const s_w95_axis *a, s_w95_range raw, double padding){
+    if(a->flags & (W95_AXIS_MANUAL | W95_AXIS_LOCK)){
+        return a->range;
+    }
+
+    s_w95_range r;
+
+    if(padding > 0){
+        r.min = fmax(-DBL_MAX, fmin(raw.min - padding, nextafter(raw.min, -INFINITY)));
+        r.max = fmin(DBL_MAX, fmax(raw.max + padding, nextafter(raw.max, INFINITY)));
+    }else{
+        r = w95_axis_expand(a, raw, true);
+    }
+
+    if(a->scale == W95_SCALE_LOG){
+        //<----- adjacent raw values can round to the same logarithm at large offsets.
+        s_w95_range scaled = w95_axis_scaled(a, r);
+
+        if(scaled.min == scaled.max){
+            double low = w95_axis_inverse(a, nextafter(scaled.min, -INFINITY));
+            double high = w95_axis_inverse(a, nextafter(scaled.max, INFINITY));
+            r.min = low > 0 ? low : raw.min;
+            r.max = isfinite(high) ? high : raw.max;
+        }
+
+        r.min = fmin(r.min, raw.min);
+        r.max = fmax(r.max, raw.max);
+    }
+
+    double lower = r.min;
+    r = w95_axis_constrain(a, r);
+
+    if(a->scale == W95_SCALE_LOG && r.min <= 0){
+        //<----- shift a minimum span crossing zero back into the positive domain.
+        double upper = w95_range_valid(a->limits) ? a->limits.max : DBL_MAX;
+        double span = r.max - r.min;
+        r.min = fmin(lower, fmax(nextafter(0, 1), upper - span));
+        r.max = fmin(upper, r.min + span);
+    }
+
+    if(a->flags & W95_AXIS_LOCK_MIN){
+        r.min = a->range.min;
+    }
+
+    if(a->flags & W95_AXIS_LOCK_MAX){
+        r.max = a->range.max;
+    }
+
+    return r;
+}
+
+/*========================================================================*/
+
+static bool w95_view3_fit_ranges(s_w95_view3 *view, const s_w95_range bounds[3]){
     if(bounds[0].min > bounds[0].max){
         return false;
     }
 
+    s_w95_view3 candidate = *view;
+    bool constant[3];
     double padding = 0.0;
 
+    //<----- size flat dimensions from the final spans of the other linear axes.
     for(int k = 0; k < 3; ++k){
-        if(view->axes[k].scale == W95_SCALE_LINEAR){
-            padding = fmax(padding, 0.035 * bounds[k].max - 0.035 * bounds[k].min);
+        s_w95_axis *a = &candidate.axes[k];
+        constant[k] = view->equal && a->scale == W95_SCALE_LINEAR && bounds[k].min == bounds[k].max && !(a->flags & (W95_AXIS_MANUAL | W95_AXIS_LOCK));
+
+        if(constant[k]){
+            continue;
+        }
+
+        a->range = w95_view3_fit_axis(a, bounds[k], 0);
+
+        if(view->equal && a->scale == W95_SCALE_LINEAR && w95_range_valid(a->range)){
+            double span = a->range.max - a->range.min;
+            double margin = isfinite(span) ? span * 0.035 : a->range.max * 0.035 - a->range.min * 0.035;
+            padding = fmax(padding, margin > 0 ? margin : nextafter(0, 1));
         }
     }
 
-    if(!padding){
-        padding = 0.5;
-    }
-
     for(int k = 0; k < 3; ++k){
-        const s_w95_axis *a = &view->axes[k];
-        s_w95_range r = bounds[k];
-
-        if(a->flags & (W95_AXIS_MANUAL | W95_AXIS_LOCK)){
-            r = a->range;
-        }else{
-            if(r.min == r.max && view->equal && a->scale == W95_SCALE_LINEAR){
-                //<----- avoid letting a large offset on a constant axis swamp the other dimensions.
-                r.min = fmax(-DBL_MAX, fmin(r.min - padding, nextafter(r.min, -INFINITY)));
-                r.max = fmin(DBL_MAX, fmax(r.max + padding, nextafter(r.max, INFINITY)));
-            }else{
-                r = w95_axis_expand(a, r, true);
-            }
-
-            r = w95_axis_constrain(a, r);
-
-            if(a->flags & W95_AXIS_LOCK_MIN){
-                r.min = a->range.min;
-            }
-
-            if(a->flags & W95_AXIS_LOCK_MAX){
-                r.max = a->range.max;
-            }
+        if(constant[k]){
+            s_w95_axis *a = &candidate.axes[k];
+            a->range = w95_view3_fit_axis(a, bounds[k], padding > 0 ? padding : 0.5);
         }
-
-        if(!w95_range_valid(w95_axis_scaled(a, r))){
-            return false;
-        }
-
-        bounds[k] = r;
     }
 
-    for(int k = 0; k < 3; ++k){
-        view->axes[k].range = bounds[k];
-    }
-
-    view->pan = (s_w95_point){0};
-    view->zoom = 1.0;
-    view->use_target = false;
+    candidate.pan = (s_w95_point){0};
+    candidate.zoom = 1.0;
+    candidate.use_target = false;
 
     //<----- fit the unit bounding sphere even under a narrow perspective lens.
-    if(view->perspective && view->distance > 1 && view->fov > 0 && view->fov < 3.141592653589793){
-        double tangent = sqrt(view->distance - 1) * sqrt(view->distance + 1);
-        view->zoom = fmin(1.0, 0.8 * tan(0.5 * view->fov) * tangent);
+    if(candidate.perspective && candidate.distance > 1 && candidate.fov > 0 && candidate.fov < 3.141592653589793){
+        double tangent = sqrt(candidate.distance - 1) * sqrt(candidate.distance + 1);
+        candidate.zoom = fmin(1.0, 0.8 * tan(0.5 * candidate.fov) * tangent);
     }
+
+    //<----- a ratio of otherwise valid spans can underflow to a zero camera extent.
+    s_w95_projection3 projection;
+
+    if(!w95_view3_prepare(&projection, &candidate, (s_w95_rect){0, 0, 1, 1})){
+        return false;
+    }
+
+    *view = candidate;
 
     return true;
 }
@@ -31558,9 +31602,30 @@ static bool w95_scene3_surface(e_w95_spatial_kind kind){
 
 /*========================================================================*/
 
+//<----- discard the whole face or segment if an invalid vertex prevents it from drawing.
+static void w95_scene3_fit_primitive(const s_w95_view3 *view, s_w95_range bounds[3], const s_w95_point3 *v, int count, bool clip){
+    s_w95_range candidate[] = {bounds[0], bounds[1], bounds[2]};
+
+    for(int k = 0; k < count; ++k){
+        if(!w95_spatial_finite(v[k])){
+            return;
+        }
+
+        //<----- data clipping can remove a finite vertex outside the logarithmic domain.
+        if(!w95_view3_include(view, candidate, v[k]) && !clip){
+            return;
+        }
+    }
+
+    memcpy(bounds, candidate, sizeof(candidate));
+}
+
+/*========================================================================*/
+
 static bool w95_scene3_fit_visible(s_w95_scene3 *scene, const s_w95_object3 *objects, size_t count, const s_w95_plot_item *items){
     s_w95_range bounds[3] = {{DBL_MAX, -DBL_MAX}, {DBL_MAX, -DBL_MAX}, {DBL_MAX, -DBL_MAX}};
     s_w95_view3 *view = scene->view;
+    bool clip = scene->clip_box || scene->plane_count;
 
     for(size_t i = 0; i < count; ++i){
         const s_w95_object3 *o = objects + i;
@@ -31571,25 +31636,29 @@ static bool w95_scene3_fit_visible(s_w95_scene3 *scene, const s_w95_object3 *obj
             continue;
         }
 
-        //<----- ignore unused vertices in indexed meshes, including malformed faces skipped by the renderer.
-        if(d->indices){
-            for(size_t j = 0; j < d->triangles; ++j){
+        size_t elements = w95_scene3_elements(d);
+
+        for(size_t j = 0; j < elements; ++j){
+            if(w95_scene3_surface(d->kind)){
                 size_t idx[3];
 
                 if(w95_scene3_indices(d, j, idx)){
-                    for(int k = 0; k < 3; ++k){
-                        w95_view3_include(view, bounds, w95_scene3_point(o, idx[k]));
-                    }
+                    s_w95_point3 tri[] = {w95_scene3_point(o, idx[0]), w95_scene3_point(o, idx[1]), w95_scene3_point(o, idx[2])};
+                    w95_scene3_fit_primitive(view, bounds, tri, 3, clip || d->kind == W95_3D_CONTOUR || d->kind == W95_3D_BANDS);
                 }
+
+                continue;
             }
 
-            continue;
-        }
-
-        for(size_t j = 0; j < d->count; ++j){
             s_w95_point3 point = w95_scene3_point(o, j);
 
             if(!w95_spatial_finite(point)){
+                continue;
+            }
+
+            if(d->kind == W95_3D_LINE || d->kind == W95_3D_ARROWS){
+                s_w95_point3 end = d->kind == W95_3D_LINE ? w95_scene3_point(o, j + 1) : w95_view3_add_scaled(point, 1, d->vectors[j]);
+                w95_scene3_fit_primitive(view, bounds, (s_w95_point3[]){point, end}, 2, clip);
                 continue;
             }
 
@@ -31609,8 +31678,6 @@ static bool w95_scene3_fit_visible(s_w95_scene3 *scene, const s_w95_object3 *obj
             if(d->kind == W95_3D_STEMS){
                 point.z = d->baseline;
                 w95_view3_include(view, bounds, point);
-            }else if(d->kind == W95_3D_ARROWS){
-                w95_view3_include(view, bounds, w95_view3_add_scaled(point, 1, d->vectors[j]));
             }
         }
     }
