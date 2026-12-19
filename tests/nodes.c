@@ -193,6 +193,17 @@ static void test_layout_and_trace(void){
         }
     }
 
+    w95_nodes_collapse(editor, true);
+    assert(w95_nodes_layout(editor, false, 52, 33));
+    w95_nodes_collapse(editor, false);
+    assert(w95_nodes_trace(editor, W95_NODES_NONE));
+
+    for(unsigned i = 1; i <= 8; ++i){
+        for(unsigned j = 1; j < i; ++j){
+            assert(!overlaps(*w95_nodes_state(editor, i), *w95_nodes_state(editor, j)));
+        }
+    }
+
     assert(w95_nodes_link_count(editor) == 7 && w95_nodes_link(editor, 7)->from == 17);
     w95_nodes_state(editor, 3)->selected = true;
     assert(w95_nodes_trace(editor, W95_NODES_INPUTS));
@@ -400,6 +411,12 @@ static void test_interaction(e_w95_nodes_mode mode){
     assert(w95_nodes_view(editor)->zoom > 1.0);
     assert(fabs(after.x - 253) < 0.01 && fabs(after.y - 183) < 0.01);
     assert(left->x == 40 && right->x == 355);
+    w95_nodes_reset(editor);
+    w95_nodes_clear_selection(editor);
+    w95_nodes_zoom(editor, 0.05);
+    p = w95_nodes_screen(editor, (s_w95_point){left->x + 80, left->y + 20});
+    drag(&f, (int)p.x, (int)p.y, (int)p.x, (int)p.y, false);
+    assert(left->selected && !left->collapsed);
     w95_nodes_reset(editor);
     w95_nodes_view(editor)->min_zoom = 0.5;
     w95_nodes_view(editor)->max_zoom = 1.5;
