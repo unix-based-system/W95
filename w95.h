@@ -2128,6 +2128,9 @@ typedef struct{
     s_w95_hit3 hovered;
     s_w95_hit3 selected;
     s_w95_rect area;
+    //<----- zero disables raster reuse. change the revision whenever borrowed data changes.
+    uint64_t revision;
+    bool cache_hit;
 } s_w95_scene3;
 
 //<----- submit once between plot begin and end. scene and all referenced data live through end.
@@ -3657,6 +3660,18 @@ typedef struct{
 
 typedef union { long double number; void *pointer; uint64_t integer; } u_w95_plot_align;
 
+#ifndef W95_NO_SCENE3
+typedef struct s_w95_scene_cache3{
+    struct s_w95_scene_cache3 *next;
+    s_w95_id id;
+    uint8_t *buffer;
+    size_t capacity;
+    size_t image_bytes;
+    size_t key_bytes;
+    size_t visible;
+} s_w95_scene_cache3;
+#endif
+
 typedef struct{
     s_w95_rect outer;
     s_w95_rect area;
@@ -3676,6 +3691,9 @@ typedef struct{
     uint8_t *arena;
     s_w95_id id;
     s_w95_id legend_hover;
+#ifndef W95_NO_SCENE3
+    s_w95_scene_cache3 *scenes;
+#endif
     int legend_entries;
     int legend_width;
     const char *title;
@@ -23820,6 +23838,16 @@ static void w95_subplot_setup(s_w95 *ctx);
 static s_w95_id w95_subplot_visibility(s_w95 *ctx, const char *label, s_w95_id fallback);
 static bool w95_subplot_crosshair(s_w95 *ctx, bool hovered, s_w95_point *data);
 
+#ifndef W95_NO_SCENE3
+
+/*========================================================================*/
+
+static void w95_scene3_release(s_w95 *ctx, s_w95_scene_cache3 *cache){
+    w95_release(ctx, cache->buffer, cache->capacity);
+    w95_release(ctx, cache, sizeof(*cache));
+}
+#endif
+
 /*========================================================================*/
 
 static void w95_plot_cleanup(s_w95 *ctx){
@@ -23828,6 +23856,14 @@ static void w95_plot_cleanup(s_w95 *ctx){
     w95_release(ctx, p->arena, p->arena_cap);
     w95_release(ctx, p->order, p->order_cap * sizeof(*p->order));
     w95_release(ctx, p->hist_bins, p->hist_cap * sizeof(*p->hist_bins));
+
+#ifndef W95_NO_SCENE3
+    while(p->scenes){
+        s_w95_scene_cache3 *cache = p->scenes;
+        p->scenes = cache->next;
+        w95_scene3_release(ctx, cache);
+    }
+#endif
 }
 
 /*========================================================================*/
@@ -31728,6 +31764,168 @@ typedef struct{
     size_t count;
 } s_w95_scene_item3;
 
+typedef struct{
+    uint8_t *bytes;
+    size_t size;
+    bool match;
+} s_w95_scene_key3;
+
+/*========================================================================*/
+
+//<----- measure first, then compare and replace the saved key without hashing or retaining borrowed pointers.
+static void w95_scene3_record(s_w95_scene_key3 *key, const void *value, size_t bytes){
+    if(bytes > SIZE_MAX - key->size){
+        key->size = SIZE_MAX;
+        return;
+    }
+
+    if(key->bytes){
+        uint8_t *dest = key->bytes + key->size;
+
+        if(!key->match || memcmp(dest, value, bytes)){
+            key->match = false;
+            memcpy(dest, value, bytes);
+        }
+    }
+
+    key->size += bytes;
+}
+
+/*========================================================================*/
+
+static void w95_scene3_key(s_w95_scene_key3 *key, const s_w95_plot_engine *plot, const s_w95_plot_style *style, const s_w95_scene_item3 *submission){
+    const s_w95_scene3 *scene = submission->scene;
+    const s_w95_view3 *v = scene->view;
+    const uint64_t header[] = {scene->revision, submission->count, scene->plane_count, scene->clip_box, plot->legend_hover,
+        style->legend_flags, style->axis, style->antialias, v->equal, v->perspective, v->use_target};
+    const double camera[] = {scene->area.w, scene->area.h, v->rotation.x, v->rotation.y, v->rotation.z, v->rotation.w,
+        v->target.x, v->target.y, v->target.z, v->pan.x, v->pan.y, v->zoom, v->distance, v->fov, v->near_clip, v->far_clip};
+    w95_scene3_record(key, header, sizeof(header));
+    w95_scene3_record(key, camera, sizeof(camera));
+
+    for(int k = 0; k < 3; ++k){
+        const s_w95_axis *a = &v->axes[k];
+        const double axis[] = {a->range.min, a->range.max, a->scale, a->flags & W95_AXIS_INVERT, v->aspect[k]};
+        w95_scene3_record(key, axis, sizeof(axis));
+    }
+
+    for(size_t i = 0; i < scene->plane_count; ++i){
+        const s_w95_plane3 *p = &scene->planes[i];
+        const double plane[] = {p->normal.x, p->normal.y, p->normal.z, p->offset};
+        w95_scene3_record(key, plane, sizeof(plane));
+    }
+
+    for(size_t i = 0; i < submission->count; ++i){
+        const s_w95_plot_item *item = &plot->items[i];
+        const s_w95_series *s = &item->series;
+        const s_w95_object3 *o = &submission->objects[i];
+        const s_w95_spatial_layer *d = &o->data;
+        const s_w95_color_scale *scale = s->scale;
+        const uint64_t object[] = {item->id, item->view->hidden, d->kind, d->count, d->rows, d->cols, d->triangles, o->scalar.count,
+            d->colors != NULL, o->faces != NULL, o->normals != NULL, o->uv != NULL, o->width, o->height, o->cull, o->wire, o->edges,
+            d->color, s->color, o->series.fill, s->marker, s->pattern, s->marker_fill, s->marker_outline, scale != NULL};
+        const double geometry[] = {s->thickness, s->marker_size, s->opacity, d->baseline, d->size.x, d->size.y, d->size.z,
+            o->light.x, o->light.y, o->light.z};
+        w95_scene3_record(key, object, sizeof(object));
+        w95_scene3_record(key, geometry, sizeof(geometry));
+
+        if(scale){
+            const uint64_t options[] = {scale->logarithmic, scale->reversed, scale->discard_outside, scale->invalid, scale->under,
+                scale->over, scale->map.discrete, scale->map.count, scale->map.colors != NULL};
+            const double range[] = {scale->range.min, scale->range.max};
+            w95_scene3_record(key, options, sizeof(options));
+            w95_scene3_record(key, range, sizeof(range));
+
+            if(scale->map.colors && scale->map.count && scale->map.count <= SIZE_MAX / sizeof(s_w95_color)){
+                w95_scene3_record(key, scale->map.colors, scale->map.count * sizeof(s_w95_color));
+            }
+        }
+    }
+}
+
+/*========================================================================*/
+
+static s_w95_scene_cache3 *w95_scene3_cache(s_w95 *ctx, const s_w95_scene_item3 *submission, size_t image_bytes){
+    s_w95_plot_engine *plot = &ctx->plot;
+    s_w95_scene3 *scene = submission->scene;
+    s_w95_scene_cache3 **slot = &plot->scenes;
+
+    if(!scene->revision && !*slot){
+        return NULL;
+    }
+
+    while(*slot && (*slot)->id != plot->id){
+        slot = &(*slot)->next;
+    }
+
+    s_w95_scene_cache3 *cache = *slot;
+    bool enabled = scene->revision != 0;
+
+    for(int i = 0; i < 3; ++i){
+        enabled &= scene->view->axes[i].scale != W95_SCALE_CUSTOM;
+    }
+
+    if(!enabled){
+        if(cache){
+            *slot = cache->next;
+            w95_scene3_release(ctx, cache);
+        }
+
+        return NULL;
+    }
+
+    s_w95_scene_key3 key = {0};
+    const s_w95_plot_style *style = w95_plot_style(ctx);
+    w95_scene3_key(&key, plot, style, submission);
+
+    if(key.size > SIZE_MAX - image_bytes){
+        return NULL;
+    }
+
+    size_t bytes = image_bytes + key.size;
+
+    if(!cache){
+        cache = w95_allocate(ctx, sizeof(*cache));
+
+        if(!cache){
+            return NULL;
+        }
+
+        *cache = (s_w95_scene_cache3){.id = plot->id};
+        *slot = cache;
+    }
+
+    if(bytes > cache->capacity){
+        //<----- image contents cannot survive a size change. avoid copying the old raster on growth.
+        uint8_t *buffer = w95_allocate(ctx, bytes);
+
+        if(!buffer){
+            if(!cache->buffer){
+                *slot = cache->next;
+                w95_scene3_release(ctx, cache);
+            }
+
+            return NULL;
+        }
+
+        w95_release(ctx, cache->buffer, cache->capacity);
+        cache->buffer = buffer;
+        cache->capacity = bytes;
+        cache->image_bytes = 0;
+    }
+
+    //<----- commit the image size only after successful projection and painting.
+    key.match = cache->image_bytes == image_bytes && cache->key_bytes == key.size;
+    key.bytes = cache->buffer + image_bytes;
+    key.size = 0;
+    w95_scene3_key(&key, plot, style, submission);
+    cache->key_bytes = key.size;
+    cache->image_bytes = 0;
+    scene->cache_hit = key.match;
+
+    return cache;
+}
+
 /*========================================================================*/
 
 static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *payload, bool fit){
@@ -31750,13 +31948,6 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
     const size_t pixel_bytes = sizeof(double) + sizeof(uint32_t) + 4;
 
     if(area.w <= 0 || area.h <= 0 || (size_t)area.w > SIZE_MAX / pixel_bytes / area.h){
-        return;
-    }
-
-    size_t pixels = (size_t)area.w * area.h;
-    double *depth = w95_plot_scratch(ctx, pixels * pixel_bytes);
-
-    if(!depth){
         return;
     }
 
@@ -31794,6 +31985,15 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
         scene->view->indicator = indicator;
     }
 
+    size_t pixels = (size_t)area.w * area.h;
+    size_t bytes = pixels * pixel_bytes;
+    s_w95_scene_cache3 *cache = w95_scene3_cache(ctx, submission, bytes);
+    double *depth = cache ? (void *)cache->buffer : w95_plot_scratch(ctx, bytes);
+
+    if(!depth){
+        return;
+    }
+
     s_w95_raster3 raster = {area.w, area.h, (uint8_t *)(depth + pixels), depth, (uint32_t *)((uint8_t *)(depth + pixels) + pixels * 4)};
     s_w95_scene_draw3 draw = {.raster = &raster};
     s_w95_projection3 projection;
@@ -31806,8 +32006,18 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
         w95_view3_axes(ctx, &projection);
     }
 
-    w95_raster3_clear(&raster, 0);
-    w95_scene3_paint(ctx, &draw, objects, count, items);
+    if(cache && scene->cache_hit){
+        draw.visible = cache->visible;
+    }else{
+        w95_raster3_clear(&raster, 0);
+        w95_scene3_paint(ctx, &draw, objects, count, items);
+    }
+
+    if(cache){
+        cache->image_bytes = bytes;
+        cache->visible = draw.visible;
+    }
+
     plot->metrics.processed += draw.processed;
     plot->metrics.visible += draw.visible;
     w95_scene3_present(ctx, scene, &raster);
@@ -31862,6 +32072,10 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
 /*========================================================================*/
 
 bool w95_plot_scene3(s_w95 *ctx, s_w95_scene3 *scene, const s_w95_object3 *objects, size_t count){
+    if(scene){
+        scene->cache_hit = false;
+    }
+
     if(!ctx || !ctx->plot.active || ctx->plot.replay || ctx->plot.count || !w95_scene3_valid(scene, objects, count)){
         return false;
     }
