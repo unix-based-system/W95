@@ -680,6 +680,7 @@ s_w95_image_options w95_image_defaults(void);
 bool w95_image_probe(const void *data, size_t size, s_w95_image_info *info, const s_w95_image_options *options, const char **error);
 bool w95_image_decode(const void *data, size_t size, s_w95_bitmap *out, const s_w95_image_options *options, const char **error);
 bool w95_image_encode(e_w95_image_format format, const s_w95_bitmap *src, s_w95_image_buffer *out, const s_w95_image_options *options, const char **error);
+bool w95_plot_encode(const s_w95_bitmap *frame, s_w95_rect bounds, int scale, e_w95_image_format format, s_w95_image_buffer *out, const s_w95_image_options *options, const char **error);
 void w95_bitmap_free(s_w95_bitmap *bitmap);
 void w95_image_buffer_free(s_w95_image_buffer *buffer);
 
@@ -30840,7 +30841,7 @@ static void w95_scene3_dot_draw(s_w95_scene_draw3 *draw, s_w95_corner3 v, const 
             double dx = x + 0.5 - v.p.x, dy = y + 0.5 - v.p.y;
 
             if(w95_scene3_marker(s->marker, dx, dy, radius)){
-                bool outline = s->marker_outline && !w95_scene3_marker(s->marker, dx, dy, radius - 1);
+                bool outline = s->marker_outline && (s->marker >= W95_MARKER_CROSS || !w95_scene3_marker(s->marker, dx, dy, radius - 1));
                 s_w95_color color = outline ? s->marker_outline : s->marker_fill ? s->marker_fill : ink;
                 w95_raster3_fragment(r, x, y, v.p.z, w95_spatial_opacity(color, s->opacity), id);
             }
@@ -31027,7 +31028,7 @@ static void w95_scene3_paint(s_w95 *ctx, s_w95_scene_draw3 *draw, const s_w95_ob
                 s->marker_size = items[i].series.marker_size;
                 s->thickness = items[i].series.thickness;
 
-                if(w95_plot_legend_hovered(ctx, items[i].series.key)){
+                if(!(w95_plot_style(ctx)->legend_flags & W95_LEGEND_NO_HIGHLIGHT) && items[i].id == ctx->plot.legend_hover){
                     s->marker_size += 2;
                     s->thickness += 1;
 
@@ -31036,6 +31037,10 @@ static void w95_scene3_paint(s_w95 *ctx, s_w95_scene_draw3 *draw, const s_w95_ob
                     }
                 }
             }else{
+                if(s->marker == W95_MARKER_AUTO){
+                    s->marker = W95_MARKER_CIRCLE + (int)(i % W95_MARKER_HORIZONTAL);
+                }
+
                 s->color = s->color ? s->color : w95_plot_palette(ctx, i);
                 s->marker_size = s->marker_size > 0 ? s->marker_size : w95_plot_style(ctx)->marker_size;
                 s->thickness = s->thickness > 0 ? s->thickness : w95_plot_style(ctx)->thickness;
@@ -31231,12 +31236,14 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
     scene->area = area;
     scene->hovered = (s_w95_hit3){0};
 
-    if(area.w <= 0 || area.h <= 0 || (size_t)area.w > SIZE_MAX / 16 / area.h){
+    const size_t pixel_bytes = sizeof(double) + sizeof(uint32_t) + 4;
+
+    if(area.w <= 0 || area.h <= 0 || (size_t)area.w > SIZE_MAX / pixel_bytes / area.h){
         return;
     }
 
     size_t pixels = (size_t)area.w * area.h;
-    double *depth = w95_plot_scratch(ctx, pixels * 16);
+    double *depth = w95_plot_scratch(ctx, pixels * pixel_bytes);
 
     if(!depth){
         return;
@@ -37059,6 +37066,33 @@ bool w95_image_probe(const void *data, size_t size, s_w95_image_info *info, cons
 
 bool w95_image_decode(const void *data, size_t size, s_w95_bitmap *out, const s_w95_image_options *options, const char **error){
     return w95_codec_load(NULL, data, size, out, NULL, options, error);
+}
+
+/*========================================================================*/
+
+//<----- encode a borrowed subrectangle, accounting for integer framebuffer scaling.
+bool w95_plot_encode(const s_w95_bitmap *frame, s_w95_rect bounds, int scale, e_w95_image_format format, s_w95_image_buffer *out, const s_w95_image_options *options, const char **error){
+    if(!frame || !frame->pixels || frame->channels != 4 || frame->depth != 8 || scale < 1 ||
+       bounds.x < 0 || bounds.y < 0 || bounds.w <= 0 || bounds.h <= 0 ||
+       (int64_t)bounds.x + bounds.w > frame->width / scale || (int64_t)bounds.y + bounds.h > frame->height / scale ||
+       (size_t)frame->width > frame->stride / 4 || frame->size > PTRDIFF_MAX || frame->size < (size_t)frame->width * 4 ||
+       (size_t)(frame->height - 1) > (frame->size - (size_t)frame->width * 4) / frame->stride){
+        if(error){
+            *error = "invalid plot bounds or RGBA8 framebuffer";
+        }
+
+        if(out){
+            *out = (s_w95_image_buffer){0};
+        }
+
+        return false;
+    }
+
+    size_t offset = (size_t)bounds.y * scale * frame->stride + (size_t)bounds.x * scale * 4;
+    s_w95_bitmap crop = {.pixels = frame->pixels + offset, .width = bounds.w * scale, .height = bounds.h * scale,
+                         .stride = frame->stride, .size = frame->size - offset, .channels = 4, .depth = 8};
+
+    return w95_image_encode(format, &crop, out, options, error);
 }
 
 /*========================================================================*/
