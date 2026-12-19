@@ -134,9 +134,10 @@ test-optional:
 $(BUILD)/plot_bench $(BUILD)/ui_bench: $(BUILD)/%: tests/%.c w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-bench-plots: $(BUILD)/plot_bench $(BUILD)/test-scene_cache
+bench-plots: $(BUILD)/plot_bench $(BUILD)/test-scene_cache $(BUILD)/test-axes3
 	$<
 	$(BUILD)/test-scene_cache --bench
+	$(BUILD)/test-axes3 --bench
 
 bench-ui: $(BUILD)/ui_bench
 	$<

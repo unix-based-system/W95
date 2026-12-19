@@ -1,6 +1,7 @@
 #define W95_IMPLEMENTATION
 #include "../w95.h"
 #include <assert.h>
+#include <time.h>
 
 #ifndef W95_NO_SCENE3
 
@@ -259,16 +260,64 @@ static void test_axis_sources(void){
     assert(frame.count == 1 && frame.used[0].w == w95_text_width(ctx, "Changed"));
     w95_destroy(ctx);
 }
+
+/*========================================================================*/
+
+//<----- keep the same text and geometry while forcing a fresh calculation in the first run.
+static void benchmark_labels(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_view3 view = w95_view3_default();
+    s_w95_projection3 p;
+    const int frames = 3000;
+
+    for(int i = 0; i < 3; ++i){
+        view.axes[i].flags = W95_AXIS_ENGINEERING;
+        view.axes[i].precision = 3;
+    }
+
+    assert(w95_view3_prepare(&p, &view, (s_w95_rect){0, 0, 800, 600}));
+    s_w95_view3_frame frame = test_axis_frame(ctx, &view, 800, 600);
+
+    for(int reuse = 0; reuse < 2; ++reuse){
+        clock_t start = clock();
+
+        for(int j = 0; j < frames; ++j){
+            if(!reuse){
+                for(int i = 0; i < 3; ++i){
+                    frame.ticks[i].valid = false;
+                }
+            }
+
+            w95_begin_frame(ctx, 800, 600, NULL);
+            w95_view3_axes(ctx, &p);
+            w95_end_frame(ctx);
+            assert(!w95_error(ctx));
+        }
+
+        double elapsed = (double)(clock() - start) / CLOCKS_PER_SEC;
+        printf("XYZ labels %s, %d frames, %.3f us/frame, %zu bytes of tick storage\n",
+            reuse ? "reused" : "regenerated", frames, 1e6 * elapsed / frames, 3 * sizeof(*frame.ticks));
+    }
+
+    w95_destroy(ctx);
+}
 #endif
 
 /*========================================================================*/
 
-int main(void){
+int main(int argc, char **argv){
+    (void)argc;
+    (void)argv;
+
 #ifndef W95_NO_SCENE3
     test_scene_fit();
     test_label_layout();
     test_axis_style();
     test_axis_sources();
+
+    if(argc == 2 && !strcmp(argv[1], "--bench")){
+        benchmark_labels();
+    }
 #endif
 
     return 0;

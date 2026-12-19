@@ -22,7 +22,17 @@ static void test_tick_intervals(void){
     count = w95_plot_ticks(axis, (s_w95_range){-10, 10}, 8, ticks, 64);
     assert(count == 9 && ticks[1] == -7.5 && ticks[4] == 0 && !signbit(ticks[4]) && ticks[8] == 10);
     count = w95_plot_ticks(axis, (s_w95_range){0, 0.001}, 5, ticks, 64);
-    assert(count == 6 && ticks[1] == 0.0002 && ticks[5] == 0.001);
+    assert(count == 6 && ticks[0] == 0 && ticks[5] == 0.001);
+
+    //<----- decimal powers can round one double either way across math libraries.
+    for(size_t i = 1; i < 5; ++i){
+        double expected = (double)i / 5000.0;
+        assert(ticks[i] >= nextafter(expected, 0) && ticks[i] <= nextafter(expected, 1));
+    }
+
+    char label[32];
+    assert(w95_plot_tick_label(&axis, (s_w95_range){0, 0.001}, ticks[1], label, sizeof(label)));
+    assert(!strcmp(label, "0.0002"));
     count = w95_plot_ticks(axis, (s_w95_range){-0.3, 0.3}, 6, ticks, 64);
     assert(count == 7 && ticks[0] == -0.3 && ticks[3] == 0 && ticks[6] == 0.3);
     assert(w95_plot_ticks(axis, (s_w95_range){2, 2}, 5, ticks, 64) == 0);
