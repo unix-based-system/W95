@@ -29,7 +29,8 @@ static s_w95_item_cell demo_project_cell(int node, int column, void *user){
         return (s_w95_item_cell){.check = g->built + node};
     }
 
-    return (s_w95_item_cell){.edit = g->notes[node], .capacity = sizeof(g->notes[node]), .background = node == 4 ? W95_COLOR_YELLOW : 0u};
+    return (s_w95_item_cell){.edit = g->notes[node], .capacity = sizeof(g->notes[node]),
+        .foreground = node == 4 ? 0x000000ffu : 0u, .background = node == 4 ? W95_COLOR_YELLOW : 0u};
 }
 
 /*========================================================================*/

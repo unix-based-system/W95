@@ -66,6 +66,10 @@ Click or drag in the text to place or extend a selection. Double-click selects a
 
 ## Highlighting and rendering
 
+The active [theme](themes.md) supplies plain text and the five syntax colors. Changing a palette redraws the same token classifications and preserves document selection, caret, folds and history.
+
+![Source editor under the classic and dark palettes](widgets/code-themes.png)
+
 A `w95_code_lexer_fn(text, bytes, state, token, user)` receives a borrowed span starting at the next token, bounded by the current physical line. It sets `*token` to an `e_w95_code_token` value and returns the length consumed in bytes. Return a positive length ending at a UTF-8 boundary. The widget falls back to one plain code point if the length is invalid. The text span can include punctuation or whitespace and ends before the newline. Treat the span as length-delimited. The callback may update `*state` to continue a construct across tokens or lines. The initial state is zero. Keep a given callback and user pointer’s tokenization deterministic across frames. Switching the callback or user pointer refreshes the cache.
 
 `e_w95_code_token` includes `W95_CODE_PLAIN` for ordinary text and structural delimiters, `W95_CODE_KEYWORD`, `W95_CODE_NUMBER`, `W95_CODE_STRING`, `W95_CODE_COMMENT` and `W95_CODE_DIRECTIVE`. The built-in `w95_code_c_token` implements this signature and accepts a null user pointer. It classifies C and C++ keywords, ordinary escaped string and character literals, numeric tokens, preprocessor directive names, line comments and multiline block comments. Full preprocessing, compiler diagnostics and C++ raw-string delimiter tracking are outside this lexical scanner. Applications can supply another lexer for a different language and use `w95_code_mark` for their own diagnostics.

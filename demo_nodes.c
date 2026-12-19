@@ -40,6 +40,7 @@ typedef struct{
     int copied;
     s_w95_id next_node;
     s_w95_id next_link;
+    bool dark;
     int mode;
     int trace;
     char search[64];
@@ -90,6 +91,7 @@ static bool demo_port(s_w95_nodes *editor, s_w95_id node, unsigned slot, const c
     s_w95_port port = {
         .id = node * 4 + slot, .node = node, .label = label, .type = type, .output = output, .multiple = output,
         .color = type == AUDIO ? 0x034f9effu : type == SYNC ? 0x964813ffu : 0x007161ffu,
+        .dark_color = type == AUDIO ? 0x76b8ffffu : type == SYNC ? 0xffb875ffu : 0x74e5ccffu,
         .shape = type == AUDIO ? W95_PORT_CIRCLE : type == SYNC ? W95_PORT_DIAMOND : W95_PORT_SQUARE,
         .tooltip = type == AUDIO ? "Stereo audio" : type == SYNC ? "Clock pulses" : "Audio file"
     };
@@ -169,7 +171,7 @@ static bool demo_connect(s_w95_nodes *editor, s_w95_id id, s_w95_id from, s_w95_
     }
 
     s_w95_link link = {
-        .id = id, .from = from, .to = to, .color = out->color, .arrow = true, .thickness = 2,
+        .id = id, .from = from, .to = to, .color = out->color, .dark_color = out->dark_color, .arrow = true, .thickness = 2,
         .label = out->type == SYNC ? "Sync" : out->type == AUDIO ? "Stereo" : "WAV",
         .kind = out->type == SYNC ? W95_LINK_ORTHOGONAL : out->type == AUDIO ? W95_LINK_BEZIER : W95_LINK_STRAIGHT,
         .dashed = out->type == SYNC
@@ -300,9 +302,6 @@ static bool demo_reference(s_w95 *ctx, s_w95_nodes *editor){
     static const char *const body[] = {"Concert.wav    48 kHz", "Peak ceiling    -1 dB", "44.1 kHz    16 bit", "Stereo.wav    32.6 MB"};
     static const e_w95_stock_icon icons[] = {W95_ICON_PAGE, W95_ICON_CHART, W95_ICON_COMPUTER, W95_ICON_DRIVE};
     s_w95_nodes_view *view = w95_nodes_view(editor);
-    view->background = 0xe7eeedffu;
-    view->minor_color = 0xdde6e5ffu;
-    view->major_color = 0xc3d1cfffu;
     view->minimap = false;
     view->labels = true;
     w95_nodes_mode(editor, W95_NODES_READ_ONLY);
@@ -450,6 +449,7 @@ static void demo_toolbar(s_w95 *ctx, s_demo *app){
     w95_set_disabled(ctx, false);
     w95_checkbox(ctx, "Labels", &view->labels);
     w95_checkbox(ctx, "Map", &view->minimap);
+    w95_checkbox(ctx, "Dark", &app->dark);
     w95_layout_spacer(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
     demo_width(ctx, 140);
 
@@ -468,6 +468,15 @@ static void demo_toolbar(s_w95 *ctx, s_demo *app){
 
 static void demo_frame(s_w95 *ctx, s_demo *app){
     s_w95_style *style = w95_style(ctx);
+
+    if(style->dark_palette != app->dark){
+        w95_theme_apply(ctx, app->dark ? W95_THEME_DARK : W95_THEME_CLASSIC);
+    }
+
+    s_w95_nodes_view *reference = w95_nodes_view(app->reference);
+    reference->background = app->dark ? 0x172324ffu : 0xe7eeedffu;
+    reference->minor_color = app->dark ? 0x213031ffu : 0xdde6e5ffu;
+    reference->major_color = app->dark ? 0x334547ffu : 0xc3d1cfffu;
     s_w95_rect area = w95_client_rect(ctx);
     w95_fill(ctx, area, style->face);
     w95_bevel(ctx, area, false);
@@ -539,14 +548,16 @@ static bool demo_run(GLFWwindow *window, s_w95 *ctx, s_w95_glfw *backend, s_demo
 /*========================================================================*/
 
 int main(int argc, char **argv){
-    bool smoke = argc == 2 && !strcmp(argv[1], "--smoke");
+    bool dark = argc > 1 && !strcmp(argv[1], "--dark");
+    int first = dark ? 2 : 1;
+    bool smoke = argc == first + 1 && !strcmp(argv[first], "--smoke");
     const char *shots[2] = {NULL, NULL};
 
-    if(argc == 4 && !strcmp(argv[1], "--capture")){
-        shots[0] = argv[2];
-        shots[1] = argv[3];
-    }else if(!smoke && argc != 1){
-        fprintf(stderr, "Usage: %s [--smoke | --capture editor.png trace.png]\n", argv[0]);
+    if(argc == first + 3 && !strcmp(argv[first], "--capture")){
+        shots[0] = argv[first + 1];
+        shots[1] = argv[first + 2];
+    }else if(!smoke && argc != first){
+        fprintf(stderr, "Usage: %s [--dark] [--smoke | --capture editor.png trace.png]\n", argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -571,7 +582,7 @@ int main(int argc, char **argv){
     glfwSetWindowSizeLimits(window, 760, 480, GLFW_DONT_CARE, GLFW_DONT_CARE);
     s_w95 *ctx = w95_create(NULL);
     s_w95_glfw *backend = w95_glfw_create(window, ctx);
-    s_demo app = {0};
+    s_demo app = {.dark = dark};
     bool ok = backend && demo_init(ctx, &app);
 
     if(ok){
