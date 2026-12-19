@@ -1514,6 +1514,43 @@ typedef struct{
     void *user;
 } s_w95_axis;
 
+enum{
+    W95_MAP_CATEGORICAL,
+    W95_MAP_SEQUENTIAL,
+    W95_MAP_DIVERGING,
+    W95_MAP_VIRIDIS,
+    W95_MAP_PLASMA,
+    W95_MAP_INFERNO,
+    W95_MAP_MAGMA,
+    W95_MAP_CIVIDIS,
+    W95_MAP_TURBO,
+    W95_MAP_JET,
+    W95_MAP_HOT,
+    W95_MAP_COOL,
+    W95_MAP_GRAYSCALE,
+    W95_MAP_BWR,
+    W95_MAP_CYCLIC,
+    W95_MAP_QUALITATIVE,
+    W95_MAP_COUNT
+};
+
+typedef struct{
+    const s_w95_color *colors;
+    size_t count;
+    bool discrete;
+} s_w95_colormap;
+
+typedef struct{
+    s_w95_colormap map;
+    s_w95_range range;
+    s_w95_color invalid;
+    s_w95_color under;
+    s_w95_color over;
+    bool logarithmic;
+    bool reversed;
+    bool discard_outside;
+} s_w95_color_scale;
+
 typedef struct{
     const char *label;
     s_w95_color color;
@@ -1528,6 +1565,9 @@ typedef struct{
     int order;
     unsigned flags;
     const char *key;
+    const s_w95_color_scale *scale;
+    s_w95_color marker_fill;
+    s_w95_color marker_outline;
 } s_w95_series;
 
 typedef struct{
@@ -1563,6 +1603,7 @@ void w95_plot_fit_point(s_w95 *ctx, s_w95_point p);
 //<----- query or change an already submitted item's visibility by its key (defaults to the full label).
 bool w95_plot_set_visible(s_w95 *ctx, const char *label, bool visible);
 bool w95_plot_is_visible(const s_w95 *ctx, const char *label);
+bool w95_plot_legend_hovered(const s_w95 *ctx, const char *key);
 //<----- nearest tracking uses a twelve-pixel picking radius and W95_PLOT_NEAREST or W95_PLOT_TOOLTIPS.
 //<----- read the result after plot end. the returned label is borrowed until the next plot begins.
 bool w95_plot_pick(const s_w95 *ctx, s_w95_point *point, const char **label);
@@ -1592,7 +1633,10 @@ enum{
     W95_MARKER_RIGHT,
     W95_MARKER_CROSS,
     W95_MARKER_PLUS,
-    W95_MARKER_ASTERISK
+    W95_MARKER_ASTERISK,
+    W95_MARKER_VERTICAL,
+    W95_MARKER_HORIZONTAL,
+    W95_MARKER_AUTO
 };
 
 enum{
@@ -1605,20 +1649,19 @@ enum{
     W95_LEGEND_TOP_RIGHT,
     W95_LEGEND_TOP_LEFT,
     W95_LEGEND_BOTTOM_RIGHT,
-    W95_LEGEND_BOTTOM_LEFT
+    W95_LEGEND_BOTTOM_LEFT,
+    W95_LEGEND_TOP,
+    W95_LEGEND_BOTTOM,
+    W95_LEGEND_LEFT,
+    W95_LEGEND_RIGHT
 };
 
 enum{
-    W95_MAP_CATEGORICAL,
-    W95_MAP_SEQUENTIAL,
-    W95_MAP_DIVERGING
+    W95_LEGEND_HORIZONTAL = 1u,
+    W95_LEGEND_OUTSIDE = 2u,
+    W95_LEGEND_NO_HIGHLIGHT = 4u,
+    W95_LEGEND_NO_BUTTONS = 8u
 };
-
-typedef struct{
-    const s_w95_color *colors;
-    size_t count;
-    bool discrete;
-} s_w95_colormap;
 
 typedef struct{
     s_w95_color background;
@@ -1633,10 +1676,16 @@ typedef struct{
     bool antialias;
     s_w95_colormap colormap;
     s_w95_colormap palette;
+    unsigned legend_flags;
+    s_w95_color legend_text;
+    s_w95_color legend_background;
+    s_w95_color legend_border;
 } s_w95_plot_style;
 
 s_w95_plot_style *w95_plot_style(s_w95 *ctx);
 s_w95_colormap w95_colormap(int kind);
+s_w95_color w95_color_value(const s_w95_color_scale *scale, double value);
+bool w95_colorbar(s_w95 *ctx, const char *label, s_w95_color_scale *scale, const char *units);
 s_w95_color w95_plot_color(s_w95 *ctx, double fraction);
 s_w95_color w95_plot_palette(s_w95 *ctx, size_t index);
 void *w95_plot_scratch(s_w95 *ctx, size_t size);
@@ -1695,6 +1744,7 @@ typedef struct{
 
 s_w95_values w95_values(const double *data, size_t count);
 double w95_value_at(s_w95_values view, size_t i);
+bool w95_color_range(s_w95_color_scale *scale, s_w95_values values);
 s_w95_xy w95_xy(const double *x, const double *y, size_t count);
 s_w95_point w95_xy_at(s_w95_xy data, size_t i);
 
@@ -22019,11 +22069,66 @@ s_w95_colormap w95_colormap(int kind){
     static const s_w95_color sequential[] = {0xf2f8ffff, 0xbadce8ff, 0x64aac4ff, 0x2879a2ff, 0x083668ff};
     static const s_w95_color diverging[] = {0x275398ff, 0x9dcae1ff, 0xf7f4e9ff, 0xedab84ff, 0xa7342bff};
 
-    switch(kind){
-        case W95_MAP_SEQUENTIAL: return (s_w95_colormap){sequential, 5, false};
-        case W95_MAP_DIVERGING: return (s_w95_colormap){diverging, 5, false};
-        default: return (s_w95_colormap){category, 8, true};
-    }
+    //<----- compact samples of the CC0 BIDS colormaps by smith, van der walt and firing.
+    static const s_w95_color viridis[] = {
+        0x440154ffu, 0x48186affu, 0x472d7bffu, 0x424086ffu, 0x3b528bffu, 0x33638dffu,
+        0x2c728effu, 0x26828effu, 0x21918cffu, 0x1f9f88ffu, 0x27ad81ffu, 0x3dbc74ffu,
+        0x5cc863ffu, 0x81d34dffu, 0xaadc32ffu, 0xd5e21affu, 0xfde725ffu
+    };
+    static const s_w95_color plasma[] = {
+        0x0d0887ffu, 0x310597ffu, 0x4c02a1ffu, 0x6600a7ffu, 0x7e03a8ffu, 0x9511a1ffu,
+        0xaa2395ffu, 0xbc3587ffu, 0xcc4778ffu, 0xd9586affu, 0xe56b5dffu, 0xf07f4fffu,
+        0xf89441ffu, 0xfdab33ffu, 0xfdc328ffu, 0xf9dd25ffu, 0xf0f921ffu
+    };
+    static const s_w95_color inferno[] = {
+        0x000004ffu, 0x0b0724ffu, 0x210c4affu, 0x3d0965ffu, 0x57106effu, 0x71196effu,
+        0x8a226affu, 0xa32c61ffu, 0xbc3754ffu, 0xd04545ffu, 0xe35933ffu, 0xf1711fffu,
+        0xf98c0affu, 0xfcaa0fffu, 0xf9c932ffu, 0xf2e865ffu, 0xfcffa4ffu
+    };
+    static const s_w95_color magma[] = {
+        0x000004ffu, 0x0a0822ffu, 0x1d1147ffu, 0x36106bffu, 0x51127cffu, 0x6a1c81ffu,
+        0x832681ffu, 0x9c2e7fffu, 0xb73779ffu, 0xcf4070ffu, 0xe55064ffu, 0xf4695cffu,
+        0xfb8761ffu, 0xfea571ffu, 0xfec287ffu, 0xfde0a1ffu, 0xfcfdbfffu
+    };
+
+    //<----- hand-tuned approximations of common scientific ramps, equally spaced in scalar coordinates.
+    static const s_w95_color cividis[] = {
+        0x00224effu, 0x002f6effu, 0x1a386bffu, 0x30436bffu, 0x424e6bffu, 0x51596dffu,
+        0x606470ffu, 0x707073ffu, 0x7d7c78ffu, 0x8c8778ffu, 0x9d9474ffu, 0xada16fffu,
+        0xbfae69ffu, 0xd0bc60ffu, 0xe1c954ffu, 0xf3d749ffu, 0xfee838ffu
+    };
+    static const s_w95_color turbo[] = {
+        0x30123bffu, 0x424198ffu, 0x4770e9ffu, 0x4099ffffu, 0x29bce9ffu, 0x16d9c6ffu,
+        0x30ef95ffu, 0x68fd62ffu, 0xa3fc3dffu, 0xcdf02bffu, 0xedd136ffu, 0xfeab32ffu,
+        0xfb8022ffu, 0xef5511ffu, 0xce3004ffu, 0xa81401ffu, 0x7a0403ffu
+    };
+    static const s_w95_color jet[] = {0x000080ffu, 0x0000ffffu, 0x0080ffffu, 0x00ffffffu, 0x80ff80ffu, 0xffff00ffu, 0xff8000ffu, 0xff0000ffu, 0x800000ffu};
+    static const s_w95_color hot[] = {0x000000ffu, 0xff0000ffu, 0xffff00ffu, 0xffffffffu};
+    static const s_w95_color cool[] = {0x00ffffffu, 0xff00ffffu};
+    static const s_w95_color grayscale[] = {0x000000ffu, 0xffffffffu};
+    static const s_w95_color bwr[] = {0x0000ffffu, 0xffffffffu, 0xff0000ffu};
+    static const s_w95_color cyclic[] = {0xb21d63ffu, 0x8e4ba2ffu, 0x4c79ccffu, 0x17a7b3ffu, 0x68bf75ffu, 0xe0ce50ffu, 0xf99542ffu, 0xdd453cffu, 0xb21d63ffu};
+    static const s_w95_color qualitative[] = {0x0072b2ffu, 0xe69f00ffu, 0x009e73ffu, 0xcc79a7ffu, 0x56b4e9ffu, 0xd55e00ffu, 0xf0e442ffu, 0x000000ffu};
+    static const s_w95_colormap maps[W95_MAP_COUNT] = {
+        [W95_MAP_CATEGORICAL] = {category, sizeof(category) / sizeof(category[0]), true},
+        [W95_MAP_SEQUENTIAL] = {sequential, sizeof(sequential) / sizeof(sequential[0]), false},
+        [W95_MAP_DIVERGING] = {diverging, sizeof(diverging) / sizeof(diverging[0]), false},
+        [W95_MAP_VIRIDIS] = {viridis, sizeof(viridis) / sizeof(viridis[0]), false},
+        [W95_MAP_PLASMA] = {plasma, sizeof(plasma) / sizeof(plasma[0]), false},
+        [W95_MAP_INFERNO] = {inferno, sizeof(inferno) / sizeof(inferno[0]), false},
+        [W95_MAP_MAGMA] = {magma, sizeof(magma) / sizeof(magma[0]), false},
+        [W95_MAP_CIVIDIS] = {cividis, sizeof(cividis) / sizeof(cividis[0]), false},
+        [W95_MAP_TURBO] = {turbo, sizeof(turbo) / sizeof(turbo[0]), false},
+        [W95_MAP_JET] = {jet, sizeof(jet) / sizeof(jet[0]), false},
+        [W95_MAP_HOT] = {hot, sizeof(hot) / sizeof(hot[0]), false},
+        [W95_MAP_COOL] = {cool, sizeof(cool) / sizeof(cool[0]), false},
+        [W95_MAP_GRAYSCALE] = {grayscale, sizeof(grayscale) / sizeof(grayscale[0]), false},
+        [W95_MAP_BWR] = {bwr, sizeof(bwr) / sizeof(bwr[0]), false},
+        [W95_MAP_CYCLIC] = {cyclic, sizeof(cyclic) / sizeof(cyclic[0]), false},
+        [W95_MAP_QUALITATIVE] = {qualitative, sizeof(qualitative) / sizeof(qualitative[0]), true},
+    };
+
+    return maps[(unsigned)kind < W95_MAP_COUNT ? kind : W95_MAP_CATEGORICAL];
 }
 
 /*========================================================================*/
@@ -22089,40 +22194,6 @@ s_w95_color w95_plot_color(s_w95 *ctx, double fraction){
 void *w95_plot_scratch(s_w95 *ctx, size_t size){
     ctx->plot_work = w95_grow(ctx, ctx->plot_work, size, &ctx->plot_work_cap, 1);
     return size <= ctx->plot_work_cap ? ctx->plot_work : NULL;
-}
-
-/*========================================================================*/
-
-void w95_color_scale(s_w95 *ctx, const char *label, double minimum, double maximum){
-    s_w95_rect r = w95_place(ctx, 0, W95_FONT_LINE + 16);
-
-    if(r.w < 4 || r.h < 4 || !w95_push_clip(ctx, r)){
-        return;
-    }
-
-    s_w95_rect bar = {r.x, r.y, r.w, w95_max(4, r.h - W95_FONT_LINE)};
-    w95_bevel(ctx, bar, true);
-    bar = w95_inset(bar, 2);
-    int steps = w95_min(bar.w, 128);
-
-    for(int i = 0; i < steps; ++i){
-        int x = (int)((int64_t)i * bar.w / steps);
-        int right = (int)((int64_t)(i + 1) * bar.w / steps);
-        w95_fill(ctx, (s_w95_rect){bar.x + x, bar.y, right - x, bar.h}, w95_plot_color(ctx, (double)i / w95_max(1, steps - 1)));
-    }
-
-    char left[40], right[40];
-    snprintf(left, sizeof(left), "%.5g", minimum);
-    snprintf(right, sizeof(right), "%.5g", maximum);
-    int y = bar.y + bar.h + 2;
-    w95_text(ctx, r.x, y, left, ctx->style.text);
-    w95_text(ctx, r.x + r.w - w95_text_width(ctx, right), y, right, ctx->style.text);
-
-    if(label && r.w > 2 * w95_max(w95_text_width(ctx, left), w95_text_width(ctx, right)) + w95_text_width(ctx, label) + 8){
-        w95_text(ctx, r.x + (r.w - w95_text_width(ctx, label)) / 2, y, label, ctx->style.text);
-    }
-
-    w95_pop_clip(ctx);
 }
 
 /*========================================================================*/
@@ -22712,8 +22783,8 @@ void w95_plot_triangle(s_w95 *ctx, s_w95_point a, s_w95_point b, s_w95_point c, 
 
 /*========================================================================*/
 
-static void w95_screen_marker(s_w95 *ctx, s_w95_point p, s_w95_color color, float size, int marker){
-    if(marker <= W95_MARKER_NONE || marker > W95_MARKER_ASTERISK){
+static void w95_screen_marker_ex(s_w95 *ctx, s_w95_point p, s_w95_color color, float size, int marker, s_w95_color outline){
+    if(marker <= W95_MARKER_NONE || marker > W95_MARKER_HORIZONTAL || !isfinite(p.x) || !isfinite(p.y)){
         return;
     }
 
@@ -22725,14 +22796,19 @@ static void w95_screen_marker(s_w95 *ctx, s_w95_point p, s_w95_color color, floa
     }
 
     if(marker >= W95_MARKER_CROSS){
-        if(marker != W95_MARKER_CROSS){
-            w95_screen_segment(ctx, (s_w95_point){p.x - r, p.y}, (s_w95_point){p.x + r, p.y}, color, 1, 0);
-            w95_screen_segment(ctx, (s_w95_point){p.x, p.y - r}, (s_w95_point){p.x, p.y + r}, color, 1, 0);
+        s_w95_color ink = outline ? outline : color;
+
+        if(marker == W95_MARKER_PLUS || marker == W95_MARKER_ASTERISK || marker == W95_MARKER_HORIZONTAL){
+            w95_screen_segment(ctx, (s_w95_point){p.x - r, p.y}, (s_w95_point){p.x + r, p.y}, ink, 1, 0);
         }
 
-        if(marker != W95_MARKER_PLUS){
-            w95_screen_segment(ctx, (s_w95_point){p.x - r, p.y - r}, (s_w95_point){p.x + r, p.y + r}, color, 1, 0);
-            w95_screen_segment(ctx, (s_w95_point){p.x - r, p.y + r}, (s_w95_point){p.x + r, p.y - r}, color, 1, 0);
+        if(marker == W95_MARKER_PLUS || marker == W95_MARKER_ASTERISK || marker == W95_MARKER_VERTICAL){
+            w95_screen_segment(ctx, (s_w95_point){p.x, p.y - r}, (s_w95_point){p.x, p.y + r}, ink, 1, 0);
+        }
+
+        if(marker == W95_MARKER_CROSS || marker == W95_MARKER_ASTERISK){
+            w95_screen_segment(ctx, (s_w95_point){p.x - r, p.y - r}, (s_w95_point){p.x + r, p.y + r}, ink, 1, 0);
+            w95_screen_segment(ctx, (s_w95_point){p.x - r, p.y + r}, (s_w95_point){p.x + r, p.y - r}, ink, 1, 0);
         }
 
         return;
@@ -22759,6 +22835,27 @@ static void w95_screen_marker(s_w95 *ctx, s_w95_point p, s_w95_color color, floa
             s_w95_point tri[] = {hull[0], hull[i], hull[i + 1]};
             w95_plot_face(ctx, tri, colors, false);
         }
+    }
+
+    if(outline){
+        for(int i = 0; i < count; ++i){
+            w95_screen_segment(ctx, hull[i], hull[(i + 1) % count], outline, 1, W95_PATTERN_SOLID);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void w95_screen_marker(s_w95 *ctx, s_w95_point p, s_w95_color color, float size, int marker){
+    w95_screen_marker_ex(ctx, p, color, size, marker, 0);
+}
+
+/*========================================================================*/
+
+static void w95_series_marker(s_w95 *ctx, const s_w95_series *series, s_w95_point p, s_w95_color color){
+    if(w95_plot_pixels(ctx, p, &p.x, &p.y)){
+        int marker = series->marker ? series->marker : W95_MARKER_CIRCLE;
+        w95_screen_marker_ex(ctx, p, series->marker_fill ? series->marker_fill : color, series->marker_size, marker, series->marker_outline);
     }
 }
 
@@ -23378,7 +23475,13 @@ bool w95_plot_register(s_w95 *ctx, s_w95_series series, w95_plot_item_fn callbac
     series.x_axis = w95_clamp(series.x_axis, 0, 2);
     series.y_axis = w95_clamp(series.y_axis, 0, 2);
     p->axes[series.x_axis].enabled = p->axes[series.y_axis + 3].enabled = true;
-    series.color = series.color ? series.color : w95_plot_palette(ctx, ctx->grid.view && (ctx->grid.flags & W95_SUBPLOT_LEGEND) ? (size_t)vis : p->count);
+    size_t index = ctx->grid.view && (ctx->grid.flags & W95_SUBPLOT_LEGEND) ? (size_t)vis : p->count;
+
+    if(series.marker == W95_MARKER_AUTO){
+        series.marker = W95_MARKER_CIRCLE + (int)(index % W95_MARKER_HORIZONTAL);
+    }
+
+    series.color = series.color ? series.color : w95_plot_palette(ctx, index);
     series.fill = series.fill ? series.fill : series.color;
     series.thickness = series.thickness > 0 ? series.thickness : style->thickness;
     series.marker_size = series.marker_size > 0 ? series.marker_size : style->marker_size;
@@ -23530,6 +23633,200 @@ static double w95_axis_lerp(s_w95_range r, double t){
     double span = r.max - r.min;
 
     return isfinite(span) ? r.min + t * span : (1.0 - t) * r.min + t * r.max;
+}
+
+/*========================================================================*/
+
+static bool w95_color_domain(const s_w95_color_scale *scale){
+    return scale && isfinite(scale->range.min) && isfinite(scale->range.max) && scale->range.min <= scale->range.max && (!scale->logarithmic || scale->range.min > 0);
+}
+
+/*========================================================================*/
+
+static bool w95_color_bounds(s_w95_color_scale *scale, s_w95_values values, size_t count){
+    if(!scale || count > values.count || (!values.data && !values.get) || (values.capacity && values.capacity < values.count)){
+        return false;
+    }
+
+    s_w95_range bounds = {INFINITY, -INFINITY};
+
+    for(size_t i = 0; i < count; ++i){
+        double value = w95_value_at(values, i);
+
+        if(isfinite(value) && (!scale->logarithmic || value > 0)){
+            bounds.min = fmin(bounds.min, value);
+            bounds.max = fmax(bounds.max, value);
+        }
+    }
+
+    if(bounds.min > bounds.max){
+        return false;
+    }
+
+    scale->range = bounds;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_color_range(s_w95_color_scale *scale, s_w95_values values){
+    return w95_color_bounds(scale, values, values.count);
+}
+
+/*========================================================================*/
+
+static s_w95_color w95_color_sample(const s_w95_color_scale *scale, double fraction){
+    return w95_map_sample(scale->map, scale->reversed ? 1 - fraction : fraction);
+}
+
+/*========================================================================*/
+
+s_w95_color w95_color_value(const s_w95_color_scale *scale, double value){
+    if(!scale){
+        return 0;
+    }
+    if(!w95_color_domain(scale) || !isfinite(value) || (scale->logarithmic && value <= 0) || !scale->map.colors || !scale->map.count){
+        return scale->invalid;
+    }
+
+    s_w95_range range = scale->range;
+
+    if(value < range.min || value > range.max){
+        if(scale->discard_outside){
+            return 0;
+        }
+
+        bool below = value < range.min;
+        s_w95_color ink = below ? scale->under : scale->over;
+
+        return ink ? ink : w95_color_sample(scale, below ? 0 : 1);
+    }
+
+    double t = .5;
+
+    if(range.max > range.min){
+        if(!scale->logarithmic){
+            t = w95_axis_fraction(range, value);
+        }else if(range.max - range.min < range.min){
+            //<----- closely spaced, large positive bounds can have identical rounded logarithms.
+            t = log1p((value - range.min) / range.min) / log1p((range.max - range.min) / range.min);
+        }else{
+            double lo = log(range.min);
+            t = (log(value) - lo) / (log(range.max) - lo);
+        }
+    }
+
+    return w95_color_sample(scale, t);
+}
+
+/*========================================================================*/
+
+static double w95_color_at_fraction(const s_w95_color_scale *scale, double fraction){
+    s_w95_range range = scale->range;
+
+    if(!scale->logarithmic || fraction == 0 || fraction == 1){
+        return w95_axis_lerp(range, fraction);
+    }
+    if(range.max - range.min < range.min){
+        return range.min + range.min * expm1(fraction * log1p((range.max - range.min) / range.min));
+    }
+
+    return exp(w95_axis_lerp((s_w95_range){log(range.min), log(range.max)}, fraction));
+}
+
+/*========================================================================*/
+
+static bool w95_color_strip(s_w95 *ctx, const char *label, s_w95_color_scale *scale, const char *units, bool interactive){
+    s_w95_rect r = w95_place(ctx, 0, W95_FONT_LINE + 16);
+
+    if(r.w < 5 || r.h < 5 || !w95_push_clip(ctx, r)){
+        return false;
+    }
+
+    s_w95_rect bar = {r.x, r.y, r.w, w95_max(5, r.h - W95_FONT_LINE)};
+    w95_bevel(ctx, bar, true);
+    bar = w95_inset(bar, 2);
+    bool changed = false;
+    char caption[128];
+    size_t visible = label ? w95_visible(label) : 0;
+    snprintf(caption, sizeof(caption), "%.*s%s%s%s", (int)(visible > 90 ? 90 : visible), label ? label : "", units && *units ? " (" : "", units ? units : "", units && *units ? ")" : "");
+
+    if(interactive){
+        s_w95_action action = w95_interact(ctx, w95_id(ctx, label), r, true);
+
+        if(action.clicked){
+            scale->reversed = !scale->reversed;
+            changed = true;
+        }
+
+        if(action.hovered){
+            double t = (double)w95_clamp(ctx->input.mx - bar.x, 0, bar.w - 1) / w95_max(1, bar.w - 1);
+
+            if(ctx->input.wheel_y && scale->range.min < scale->range.max){
+                double factor = pow(.8, w95_clamp(ctx->input.wheel_y, -20, 20));
+                s_w95_range zoom = {w95_color_at_fraction(scale, t * (1 - factor)), w95_color_at_fraction(scale, t + (1 - t) * factor)};
+                ctx->input.wheel_y = 0;
+
+                if(w95_range_valid(zoom) && (!scale->logarithmic || zoom.min > 0) && (zoom.min != scale->range.min || zoom.max != scale->range.max)){
+                    scale->range = zoom;
+                    changed = true;
+                }
+            }
+
+            snprintf(caption, sizeof(caption), "%.8g %s", w95_color_at_fraction(scale, t), units ? units : "");
+        }
+
+        if(action.focused){
+            w95_focus_ring(ctx, r);
+        }
+    }
+
+    int steps = w95_min(bar.w, 128);
+
+    for(int i = 0; i < steps; ++i){
+        int x = (int)((int64_t)i * bar.w / steps);
+        int right = (int)((int64_t)(i + 1) * bar.w / steps);
+        double t = interactive && scale->range.min == scale->range.max ? .5 : (double)i / w95_max(1, steps - 1);
+        w95_fill(ctx, (s_w95_rect){bar.x + x, bar.y, right - x, bar.h}, w95_color_sample(scale, t));
+    }
+
+    char left[40], right[40];
+    snprintf(left, sizeof(left), "%.5g", scale->range.min);
+    snprintf(right, sizeof(right), "%.5g", scale->range.max);
+    int y = bar.y + bar.h + 2;
+    int ends = w95_max(w95_text_width(ctx, left), w95_text_width(ctx, right));
+    int center = w95_text_width(ctx, caption);
+    w95_text(ctx, r.x, y, left, ctx->style.text);
+
+    if(r.w > 2 * ends + 4){
+        w95_text(ctx, r.x + r.w - w95_text_width(ctx, right), y, right, ctx->style.text);
+    }
+
+    if(r.w > 2 * ends + center + 8){
+        w95_text(ctx, r.x + (r.w - center) / 2, y, caption, ctx->style.text);
+    }
+
+    w95_pop_clip(ctx);
+
+    return changed;
+}
+
+/*========================================================================*/
+
+bool w95_colorbar(s_w95 *ctx, const char *label, s_w95_color_scale *scale, const char *units){
+    if(!ctx || !ctx->in_frame || !label || !w95_color_domain(scale) || !scale->map.colors || !scale->map.count){
+        return false;
+    }
+
+    return w95_color_strip(ctx, label, scale, units, true);
+}
+
+/*========================================================================*/
+
+void w95_color_scale(s_w95 *ctx, const char *label, double minimum, double maximum){
+    s_w95_color_scale scale = {.map = w95_plot_style(ctx)->colormap, .range = {minimum, maximum}};
+    w95_color_strip(ctx, label, &scale, NULL, false);
 }
 
 /*========================================================================*/
@@ -25298,7 +25595,7 @@ static void w95_data_marker(s_w95 *ctx, const s_w95_series *s, s_w95_point p, bo
         ctx->clip = ctx->clips[ctx->clip_depth - 1];
     }
 
-    w95_plot_marker(ctx, p, s->color, s->marker_size, s->marker ? s->marker : W95_MARKER_CIRCLE);
+    w95_series_marker(ctx, s, p, s->color);
     ctx->clip = saved;
 }
 
@@ -25829,7 +26126,7 @@ static void w95_data_glyphs(s_w95 *ctx, const s_w95_series *base, const s_w95_xy
                 w95_data_whisker(ctx, s, p.x, o->baseline, p.y, horizontal, fit, false);
 
                 if(!fit){
-                    w95_plot_marker(ctx, oriented, s->color, s->marker_size, s->marker ? s->marker : W95_MARKER_CIRCLE);
+                    w95_series_marker(ctx, s, oriented, s->color);
                 }
                 break;
             case W95_ERRORS: {
@@ -26773,22 +27070,15 @@ static void w95_data_grid(s_w95 *ctx, const s_w95_series *s, const void *payload
         return;
     }
 
-    s_w95_range scale = g->colors;
+    s_w95_color_scale scale = {.map = w95_plot_style(ctx)->colormap, .range = g->colors};
 
-    if(!(scale.max > scale.min)){
+    if(!s->scale && !w95_range_valid(scale.range)){
         size_t count = g->rows * g->cols;
-        scale = (s_w95_range){INFINITY, -INFINITY};
-
-        for(size_t i = 0; i < count; ++i){
-            double value = w95_value_at(g->cells, i);
-
-            if(isfinite(value)){
-                scale.min = fmin(scale.min, value);
-                scale.max = fmax(scale.max, value);
-            }
-        }
-
         ctx->plot.metrics.processed += count;
+
+        if(!w95_color_bounds(&scale, g->cells, count)){
+            return;
+        }
     }
 
     for(size_t row = first_row; row < end_row; ++row){
@@ -26803,10 +27093,12 @@ static void w95_data_grid(s_w95 *ctx, const s_w95_series *s, const void *payload
             double value = w95_value_at(g->cells, index);
             ++ctx->plot.metrics.processed;
 
-            if(isfinite(value)){
-                double fraction = scale.max > scale.min ? (double)(((long double)value - scale.min) / ((long double)scale.max - scale.min)) : 0.5;
-                w95_plot_rectangle(ctx, w95_data_point(left, bottom), w95_data_point(right, top), w95_plot_color(ctx, fraction));
-                if(g->labels.format){
+            s_w95_color ink = w95_color_value(s->scale ? s->scale : &scale, value);
+
+            if(ink & 255u){
+                w95_plot_rectangle(ctx, w95_data_point(left, bottom), w95_data_point(right, top), ink);
+
+                if(g->labels.format && isfinite(value)){
                     double x0, y0, x1, y1;
 
                     if(w95_plot_pixels(ctx, w95_data_point(left, bottom), &x0, &y0) && w95_plot_pixels(ctx, w95_data_point(right, top), &x1, &y1)){
@@ -27168,8 +27460,7 @@ static size_t w95_field_lower(s_w95_values levels, double z){
 
 /*========================================================================*/
 
-static s_w95_color w95_field_color(s_w95 *ctx, const s_w95_series *series, double t){
-    s_w95_color ink = w95_plot_color(ctx, fmin(1.0, fmax(0.0, t)));
+static s_w95_color w95_field_color(const s_w95_series *series, s_w95_color ink){
     double opacity = series->opacity > 0 ? fmin(1.0, series->opacity) : 1.0;
 
     return (ink & ~255u) | (uint32_t)((ink & 255u) * opacity);
@@ -27234,7 +27525,7 @@ static void w95_field_contour_tri(s_w95 *ctx, const s_w95_series *s, const s_w95
             int n = w95_field_clip(tri, 3, level, true, first);
             n = n >= 3 ? w95_field_clip(first, n, top, false, polygon) : 0;
             double t = levels.count == 2 ? .5 : (double)i / (double)(levels.count - 2);
-            s_w95_color ink = w95_field_color(ctx, s, t);
+            s_w95_color ink = w95_field_color(s, s->scale ? w95_color_value(s->scale, w95_data_lerp(level, top, .5)) : w95_plot_color(ctx, t));
 
             for(int j = 2; j < n; ++j){
                 w95_plot_triangle(ctx, polygon[0].p, polygon[j - 1].p, polygon[j].p, ink);
@@ -27252,7 +27543,11 @@ static void w95_field_contour_tri(s_w95 *ctx, const s_w95_series *s, const s_w95
             }
 
             if(n == 2 && (cross[0].x != cross[1].x || cross[0].y != cross[1].y)){
-                w95_data_stroke(ctx, s, cross[0], cross[1]);
+                if(s->scale){
+                    w95_plot_segment(ctx, cross[0], cross[1], w95_field_color(s, w95_color_value(s->scale, level)), s->thickness, s->pattern);
+                }else{
+                    w95_data_stroke(ctx, s, cross[0], cross[1]);
+                }
             }
         }
     }
@@ -27295,20 +27590,14 @@ static void w95_field_faces(s_w95 *ctx, const s_w95_series *s, const void *paylo
     bool indexed = item->mesh.indices != NULL;
     size_t count = indexed ? item->mesh.triangles : (grid.rows - 1) * (grid.cols - 1);
     int n = indexed ? 3 : 4;
-    s_w95_range colors = item->colors;
+    s_w95_color_scale colors = {.map = w95_plot_style(ctx)->colormap, .range = item->colors};
 
-    if(!fit && item->mode == W95_FIELD_FACES && !(isfinite(colors.min) && isfinite(colors.max) && colors.min < colors.max)){
+    if(!fit && item->mode == W95_FIELD_FACES && !s->scale && !w95_range_valid(colors.range)){
         size_t values = item->per_vertex ? item->mesh.vertices.y.count : count;
-        colors = (s_w95_range){DBL_MAX, -DBL_MAX};
         ctx->plot.metrics.processed += values;
 
-        for(size_t i = 0; i < values; ++i){
-            double v = w95_value_at(item->values, i);
-
-            if(isfinite(v)){
-                colors.min = fmin(colors.min, v);
-                colors.max = fmax(colors.max, v);
-            }
+        if(!w95_color_bounds(&colors, item->values, values)){
+            return;
         }
     }
 
@@ -27344,7 +27633,7 @@ static void w95_field_faces(s_w95 *ctx, const s_w95_series *s, const void *paylo
             p[k].p = indexed ? w95_xy_at(item->mesh.vertices, v) : w95_field_node(grid, v);
             p[k].z = item->per_vertex ? w95_value_at(item->values, v) : face;
 
-            if(!isfinite(p[k].p.x) || !isfinite(p[k].p.y) || !isfinite(p[k].z)){
+            if(!isfinite(p[k].p.x) || !isfinite(p[k].p.y) || (!isfinite(p[k].z) && !(item->mode == W95_FIELD_FACES && s->scale && s->scale->invalid))){
                 valid = false;
                 break;
             }
@@ -27398,8 +27687,7 @@ static void w95_field_faces(s_w95 *ctx, const s_w95_series *s, const void *paylo
                     face = w95_data_lerp(w95_data_lerp(p[0].z, p[1].z, .5), p[2].z, 1.0 / 3.0);
                 }
 
-                double t = colors.max > colors.min ? w95_axis_fraction(colors, face) : .5;
-                s_w95_color ink = w95_field_color(ctx, s, t);
+                s_w95_color ink = w95_field_color(s, w95_color_value(s->scale ? s->scale : &colors, face));
                 w95_plot_triangle(ctx, p[0].p, p[1].p, p[2].p, ink);
 
                 if(n == 4){
@@ -28238,7 +28526,7 @@ static void w95_spatial_paint_item(s_w95_spatial_draw *draw, const s_w95_spatial
 
     switch(item->kind){
         case W95_SPATIAL_DOT:
-            w95_plot_marker(ctx, p[0], item->color, s->marker_size, s->marker ? s->marker : W95_MARKER_CIRCLE);
+            w95_series_marker(ctx, s, p[0], item->color);
             break;
         case W95_SPATIAL_EDGE:
         case W95_SPATIAL_VECTOR:{
@@ -28502,6 +28790,9 @@ static s_w95_color w95_spatial_color(s_w95_spatial_draw *draw, const s_w95_spati
     if(layer->colors || layer->color){
         return w95_spatial_opacity(layer->colors ? layer->colors[index] : layer->color, draw->series->opacity);
     }
+    if(draw->series->scale){
+        return w95_spatial_opacity(w95_color_value(draw->series->scale, z), draw->series->opacity);
+    }
     if(layer->color_range.max > layer->color_range.min){
         double t = w95_axis_fraction(layer->color_range, z);
         return w95_spatial_opacity(w95_plot_color(draw->ctx, t), draw->series->opacity);
@@ -28661,7 +28952,9 @@ static void w95_spatial_triangle(s_w95_spatial_draw *draw, const s_w95_spatial_l
             poly = second;
         }
 
-        s_w95_color color = w95_spatial_opacity(w95_plot_color(draw->ctx, (double)k / count), draw->series->opacity);
+        double z = !k ? layer->levels[0] : k == count ? layer->levels[k - 1] : w95_data_lerp(layer->levels[k - 1], layer->levels[k], .5);
+        s_w95_color ink = draw->series->scale ? w95_color_value(draw->series->scale, z) : w95_plot_color(draw->ctx, (double)k / count);
+        s_w95_color color = w95_spatial_opacity(ink, draw->series->opacity);
 
         for(int j = 1; j + 1 < n; ++j){
             w95_spatial_emit(draw, W95_SPATIAL_TRIANGLE, (s_w95_point3[]){poly[0], poly[j], poly[j + 1]}, color);
@@ -29332,7 +29625,7 @@ static void w95_analysis_hexbin(s_w95 *ctx, const s_w95_series *series, const vo
                 continue;
             }
 
-            s_w95_color color = w95_plot_color(ctx, count / cache->peak);
+            s_w95_color color = series->scale ? w95_color_value(series->scale, count) : w95_plot_color(ctx, count / cache->peak);
 
             for(int j = 1; j < 5; ++j){
                 w95_plot_triangle(ctx, p[0], p[j], p[j + 1], color);
@@ -30745,7 +31038,7 @@ static void w95_data_projected(s_w95 *ctx, const s_w95_series *s, const void *pa
             w95_plot_nearest(ctx, p);
 
             if(item->scatter || s->marker){
-                w95_plot_marker(ctx, p, s->color, s->marker_size, s->marker ? s->marker : W95_MARKER_CIRCLE);
+                w95_series_marker(ctx, s, p, s->color);
             }
 
             ++ctx->plot.metrics.visible;
@@ -30951,7 +31244,7 @@ static void w95_data_pareto(s_w95 *ctx, const s_w95_series *s, const void *paylo
                 w95_data_stroke(ctx, s, previous, q);
             }
 
-            w95_plot_marker(ctx, q, s->color, s->marker_size, s->marker ? s->marker : W95_MARKER_CIRCLE);
+            w95_series_marker(ctx, s, q, s->color);
             previous = q;
         }else{
             w95_data_box(ctx, s, w95_data_point(x - 0.4, 0), w95_data_point(x + 0.4, q.y), false, s->fill);
