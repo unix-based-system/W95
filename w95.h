@@ -35138,34 +35138,45 @@ static bool w95_nodes_reserve(s_w95_nodes *e, int table, int count, size_t size,
 
 /*========================================================================*/
 
-static char *w95_nodes_strings(s_w95_nodes *e, const char ***fields, int count){
-    size_t size = 0;
+//<----- empty fields point to a shared literal, so unlabelled links need no string block.
+static bool w95_nodes_strings(s_w95_nodes *e, const char ***fields, int count, char **strings){
+    size_t size = 0u;
 
     for(int i = 0; i < count; ++i){
         size_t n = *fields[i] ? strlen(*fields[i]) : 0u;
 
-        if(n > 16777216u){
-            return NULL;
+        if(n > 16777216u || n >= SIZE_MAX - size){
+            return false;
         }
 
-        size += n + 1u;
-    }
-
-    char *block = e->allocator.alloc(e->allocator.user, size);
-
-    if(block){
-        char *dst = block;
-
-        for(int i = 0; i < count; ++i){
-            const char *src = *fields[i] ? *fields[i] : "";
-            size_t len = strlen(src) + 1u;
-            memcpy(dst, src, len);
-            *fields[i] = dst;
-            dst += len;
+        if(n){
+            size += n + 1u;
         }
     }
 
-    return block;
+    char *dst = size ? e->allocator.alloc(e->allocator.user, size) : NULL;
+
+    if(size && !dst){
+        return false;
+    }
+
+    *strings = dst;
+
+    for(int i = 0; i < count; ++i){
+        const char *src = *fields[i];
+
+        if(!src || !*src){
+            *fields[i] = "";
+            continue;
+        }
+
+        size_t len = strlen(src) + 1u;
+        memcpy(dst, src, len);
+        *fields[i] = dst;
+        dst += len;
+    }
+
+    return true;
 }
 
 /*========================================================================*/
@@ -35274,9 +35285,9 @@ bool w95_nodes_set_node(s_w95_nodes *e, s_w95_node node){
     }
 
     const char **fields[] = {&node.title, &node.subtitle, &node.body, &node.tooltip, &node.compact_title};
-    char *strings = w95_nodes_strings(e, fields, 5);
+    char *strings;
 
-    if(!strings){
+    if(!w95_nodes_strings(e, fields, 5, &strings)){
         return false;
     }
 
@@ -35325,9 +35336,9 @@ bool w95_nodes_set_port(s_w95_nodes *e, s_w95_port port){
     }
 
     const char **fields[] = {&port.label, &port.tooltip};
-    char *strings = w95_nodes_strings(e, fields, 2);
+    char *strings;
 
-    if(!strings){
+    if(!w95_nodes_strings(e, fields, 2, &strings)){
         return false;
     }
 
@@ -35394,9 +35405,9 @@ bool w95_nodes_set_link(s_w95_nodes *e, s_w95_link link){
     }
 
     const char **fields[] = {&link.label};
-    char *strings = w95_nodes_strings(e, fields, 1);
+    char *strings;
 
-    if(!strings){
+    if(!w95_nodes_strings(e, fields, 1, &strings)){
         return false;
     }
 
