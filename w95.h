@@ -31829,6 +31829,23 @@ static void w95_scene3_key(s_w95_scene_key3 *key, const s_w95_plot_engine *plot,
         w95_scene3_record(key, object, sizeof(object));
         w95_scene3_record(key, geometry, sizeof(geometry));
 
+        if(d->kind == W95_3D_CONTOUR || d->kind == W95_3D_BANDS){
+            const double range[] = {d->color_range.min, d->color_range.max};
+            w95_scene3_record(key, range, sizeof(range));
+            w95_scene3_record(key, &d->level_count, sizeof(d->level_count));
+            w95_scene3_record(key, d->levels, d->level_count * sizeof(double));
+
+            if(!scale){
+                const s_w95_colormap *map = &style->colormap;
+                w95_scene3_record(key, &map->discrete, sizeof(map->discrete));
+                w95_scene3_record(key, &map->count, sizeof(map->count));
+
+                if(map->colors && map->count && map->count <= SIZE_MAX / sizeof(s_w95_color)){
+                    w95_scene3_record(key, map->colors, map->count * sizeof(s_w95_color));
+                }
+            }
+        }
+
         if(scale){
             const uint64_t options[] = {scale->logarithmic, scale->reversed, scale->discard_outside, scale->invalid, scale->under,
                 scale->over, scale->map.discrete, scale->map.count, scale->map.colors != NULL};
@@ -31944,6 +31961,7 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
     s_w95_rect area = plot->area;
     scene->area = area;
     scene->hovered = (s_w95_hit3){0};
+    scene->cache_hit = false;
 
     const size_t pixel_bytes = sizeof(double) + sizeof(uint32_t) + 4;
 

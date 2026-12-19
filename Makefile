@@ -54,7 +54,7 @@ TEST_SOURCES = tests/layout.c tests/core.c tests/windows.c tests/widgets.c tests
 $(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-test: $(BUILD)/test-core test-images test-resample test-nodes
+test: $(BUILD)/test-core test-images test-resample test-nodes test-science
 	$(BUILD)/test-core
 
 $(BUILD)/test-nodes: tests/nodes.c tests/layout_fixture.h w95.h | $(BUILD)
@@ -115,7 +115,32 @@ gallery-smoke: $(BUILD)/demo
 widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
 
+SCENE_TESTS = themes colors camera scene3 scene_edges scene_cache
+SCENE_BINS = $(addprefix $(BUILD)/test-,$(SCENE_TESTS))
+
+.PHONY: test-science test-optional bench-plots bench-ui
+
+$(SCENE_BINS): $(BUILD)/test-%: tests/%.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+test-science: $(SCENE_BINS)
+	@set -e; for test in $^; do "$$test"; done
+
+test-optional:
+	CC="$(CC)" CXX="$(CXX)" python3 tests/optional.py
+
+$(BUILD)/plot_bench $(BUILD)/ui_bench: $(BUILD)/%: tests/%.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+bench-plots: $(BUILD)/plot_bench $(BUILD)/test-scene_cache
+	$<
+	$(BUILD)/test-scene_cache --bench
+
+bench-ui: $(BUILD)/ui_bench
+	$<
+
 clean:
+	$(RM) $(SCENE_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)

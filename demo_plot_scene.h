@@ -4,6 +4,11 @@
 
 static s_w95_texture gallery_upload(void *user, const s_w95_raster3 *raster){
     s_gallery_target *target = user;
+    if(target->texture && target->scene == target->owner && target->scene->cache_hit){
+        return target->texture;
+    }
+
+    target->owner = target->scene;
     w95_glfw_delete_texture(target->backend, target->texture);
     target->texture = w95_glfw_texture(target->backend, raster->width, raster->height, raster->rgba);
 
@@ -40,6 +45,7 @@ static void gallery_camera_controls(s_w95 *ctx, s_gallery_camera *state){
         if(w95_button(ctx, "Reset")){
             w95_view3_reset(view);
             state->orientation = 0;
+            state->view.zoom = 1.04;
         }
 
         w95_end_container(ctx);
@@ -84,7 +90,7 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
         PATH = 120
     };
 
-    static const char *const titles[] = {"Surface survey", "Image and section planes", "Solid geometry", "Linked cameras", "100,000 samples"};
+    static const char *const titles[] = {"Surface survey", "Image and section planes", "Solid geometry", "Linked cameras", "100,000 samples", "Elevation study"};
     static const int maps[] = {W95_MAP_VIRIDIS, W95_MAP_PLASMA, W95_MAP_INFERNO, W95_MAP_CIVIDIS, W95_MAP_TURBO, W95_MAP_BWR};
     static const s_w95_color custom[] = {0x17224cffu, 0x008f9cffu, 0xaff1b2ffu, 0xffc448ffu, 0xab2739ffu};
     s_gallery_camera *state = w95_state(ctx, w95_id(ctx, "inspection"), sizeof(*state));
@@ -101,9 +107,11 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
         state->view.axes[2].label = "Z (m)";
         state->view.axes[2].range = (s_w95_range){-0.8, 0.8};
         state->view.minor_ticks[0] = 2;
+        state->view.tick_step[0] = 0.5;
+        state->view.tick_step[1] = 0.5;
         state->view.tick_step[2] = 0.4;
         state->view.perspective = example == 2;
-        state->view.zoom = 1.13;
+        state->view.zoom = 1.04;
         state->palette = example == 0 ? 4 : 0;
         state->lighting = example == 2;
         state->cut = 0.35f;
@@ -123,16 +131,29 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
     s_w95_object3 objects[9] = {0};
     size_t count = 0;
 
-    for(int i = 0; i < CAPACITY; ++i){
+    for(int i = 0; i < CAPACITY && example != 2 && example != 4; ++i){
         double x = 2.0 * (i % SIDE) / (SIDE - 1) - 1;
         double y = 2.0 * (i / SIDE) / (SIDE - 1) - 1;
         double z = gallery_elevation(x, y);
         terrain[i] = (s_w95_point3){x, y, z};
+        if(example != 1){
+            continue;
+        }
+
         s_w95_color color = w95_color_value(&scale, gallery_elevation(x, -y));
 
         for(int k = 0; k < 4; ++k){
             image[4 * i + k] = (uint8_t)(color >> (24 - 8 * k));
         }
+    }
+
+    if(example == 5){
+        static const double levels[] = {-0.45, -0.3, -0.15, 0, 0.15, 0.3, 0.45};
+        s_w95_spatial_layer data = {.kind = W95_3D_BANDS, .points = terrain, .count = CAPACITY, .cols = SIDE, .rows = SIDE,
+            .levels = levels, .level_count = sizeof(levels) / sizeof(levels[0])};
+        objects[count++] = (s_w95_object3){.series = {.label = "Bands", .scale = &scale}, .data = data};
+        data.kind = W95_3D_CONTOUR;
+        objects[count++] = (s_w95_object3){.series = {.label = "Contours", .color = w95_plot_style(ctx)->axis, .thickness = 1}, .data = data};
     }
 
     if(example == 0 || example == 3){
@@ -154,7 +175,7 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
         objects[count++] = (s_w95_object3){.series = {.label = "Samples", .color = W95_COLOR_YELLOW, .marker = W95_MARKER_DIAMOND,
             .marker_outline = w95_plot_style(ctx)->axis, .marker_size = 5}, .data = {.kind = W95_3D_SCATTER, .points = probes, .count = 6}};
         objects[count++] = (s_w95_object3){.series = {.label = "Label", .flags = W95_SERIES_NO_LEGEND},
-            .data = {.kind = W95_3D_TEXT, .points = probes + 5, .count = 1}, .text = "  P6"};
+            .data = {.kind = W95_3D_TEXT, .points = probes, .count = 1}, .text = "  P1"};
     }
 
     if(example == 1){
@@ -233,6 +254,8 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
         if(w95_plot_begin(ctx, i ? "Shared view / wireframe" : titles[example], linked ? W95_PLOT_NO_LEGEND : 0)){
             s_w95_scene3 *scene = &state->scenes[i];
             g->target[i].camera = state;
+            g->target[i].scene = scene;
+            scene->revision = example == 4 ? 1u : 0u;
             scene->view = &state->view;
             scene->planes = &cut;
             scene->plane_count = state->section ? 1 : 0;

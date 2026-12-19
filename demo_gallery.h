@@ -56,6 +56,8 @@ typedef struct{
     s_w95_glfw *backend;
     s_w95_texture texture;
     s_gallery_camera *camera;
+    const s_w95_scene3 *owner;
+    const s_w95_scene3 *scene;
 } s_gallery_target;
 
 #endif
@@ -142,7 +144,7 @@ static const char *const gallery_titles[GALLERY_PAGES] = {
 
 typedef struct{
     int count;
-    const char *names[16];
+    const char *names[17];
 } s_gallery_examples;
 
 static const s_gallery_examples gallery_examples[GALLERY_PAGES] = {
@@ -162,8 +164,8 @@ static const s_gallery_examples gallery_examples[GALLERY_PAGES] = {
 #ifdef W95_NO_SCENE3
     {11, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain"}},
 #else
-    {16, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain",
-          "Surface survey", "Image and section planes", "Solid geometry", "Linked cameras", "100,000 samples"}},
+    {17, {"XYZ trajectory", "Point cloud", "3D columns", "3D stems", "Vector field", "Wireframe mesh", "Surface mesh", "Contour lines", "Filled contour bands", "Voxels", "Triangulated terrain",
+          "Surface survey", "Image and section planes", "Solid geometry", "Linked cameras", "100,000 samples", "Elevation study"}},
 #endif
     {13, {"Violin density", "Hexagonal binning", "Empirical distribution", "Weighted histogram", "Spectrogram", "Magnitude spectrum", "Angle spectrum", "Unwrapped phase spectrum", "Power spectral density", "Cross spectral density", "Magnitude-squared coherence", "Autocorrelation", "Cross-correlation"}}
 };
