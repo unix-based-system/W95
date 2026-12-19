@@ -31,11 +31,16 @@ static void test_tick_intervals(void){
     assert(w95_plot_ticks(axis, (s_w95_range){-1, 1}, 5, NULL, 64) == 0);
     assert(w95_plot_ticks(axis, (s_w95_range){-1, 1}, 5, ticks, 0) == 0);
 
+    count = w95_plot_ticks(axis, (s_w95_range){-1.5, 1.5}, 2, ticks, 64);
+    assert(count == 3 && ticks[0] == -1 && ticks[1] == 0 && ticks[2] == 1);
+
     axis.flags = W95_AXIS_INVERT;
     count = w95_plot_ticks(axis, (s_w95_range){0, 1000}, 5, ticks, 3);
     assert(count == 3 && ticks[0] == 0 && ticks[1] == 200 && ticks[2] == 400);
 
     axis.scale = W95_SCALE_LOG;
+    count = w95_plot_ticks(axis, (s_w95_range){2, 30}, 2, ticks, 64);
+    assert(count == 4 && ticks[0] == 2 && ticks[1] == 5 && ticks[2] == 10 && ticks[3] == 20);
     count = w95_plot_ticks(axis, (s_w95_range){0.01, 1000}, 5, ticks, 64);
     assert(count == 6 && ticks[0] == 0.01 && ticks[2] == 1 && ticks[5] == 1000);
     count = w95_plot_ticks(axis, (s_w95_range){0.1, 10}, 6, ticks, 64);
