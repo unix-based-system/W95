@@ -1,5 +1,7 @@
 # Scientific 3D plots
 
+[Axes and interaction](https://unix-based-system.github.io/W95/?axes) is a working [example of numerical axis controls](../demo_plot_axes.h). All 18 pages in the full 3D gallery share this camera. Each example retains its own view. **Linked cameras** deliberately shares one view between its two plots. The [migration guide](axes3.md) explains the original paths and how to move an application to the interactive API.
+
 Open **Plot Gallery → 3D → Surface survey** to orbit terrain, inspect a sampled path and pick points on an indexed sphere. **Image and section planes** combines a texture, a quad and a triangle. **Solid geometry**, **Linked cameras**, **100,000 samples** and **Elevation study** demonstrate generated meshes, two views of one dataset, a cached cloud and contour bands. The [interactive examples](../demo_plot_scene.h) use the same public header as applications.
 
 ## Choose a rendering path
@@ -85,11 +87,17 @@ To generate reusable meshes, call `w95_revolve3` with null arrays to query verte
 - Positive `series.opacity` multiplies alpha, capped at one. Zero selects the default full opacity multiplier. The raster uses a 4 × 4 stipple pattern. Uncovered pixels retain the object behind them, including its depth and ID. This is approximate transparency. Covered pixels are opaque and later submissions win exact depth ties.
 - Click a legend entry to toggle visibility, Ctrl-click to isolate or right-click for visibility commands. Use `w95_plot_set_visible(ctx, key, visible)` after submission and before plot end for programmatic changes. The [legend reference](colormaps.md#markers-and-legends) covers placement, highlighting, scrolling and persistence.
 
+Wireframe edges use the mean endpoint scalar for an active continuous map unless explicit edge ink, face colors or vertex colors take precedence.
+
 ## Camera, axes and sections
 
-Drag to rotate, Shift-drag to pan, roll the wheel to zoom around the pointer and double-click to reset. Set `view.indicator = true` for corner buttons. Click an axis to face its perpendicular plane or Shift-click for the opposite side. Select fixed views with `w95_view3_preset`. Share a camera pointer to link plots and retain separate scenes for their selections.
+Drag to rotate, Shift-drag to pan, roll the wheel to zoom around the pointer, drag the middle button vertically to zoom around the press position and double-click to reset. [Customize the bindings and sensitivities](camera.md#mouse-controls). Set `view.indicator = true` for corner buttons. Click an axis to face its perpendicular plane or Shift-click for the opposite side. Select fixed views with `w95_view3_preset`. Share a camera pointer to link plots and retain separate scenes for their selections.
 
-The default is an isometric orthographic camera with XYZ ranges of −1 to 1. Set each `view.axes[i].range` or call `w95_view3_fit` on a representative set of points. Scene submission leaves fitting under application control. Include arrow endpoints and box extents in the fit data when necessary. Equal scaling preserves proportions before projection for linear axes with unit aspect. Set `view.equal = false` for independent normalization. Changing widget width alone leaves the data proportions intact. The [camera reference](camera.md) describes logarithmic and custom transforms, engineering formatting, physical units, locks, adjustable aspect, focal points, field of view, clipping distances and screen conversion.
+The default is an isometric orthographic camera with XYZ ranges of −1 to 1. Set each `view.axes[i].range` or call `w95_view3_fit` on a representative set of points. For complete objects set `scene.fit = true` before submission. Plot end consumes it once before applying input, using current legend visibility. For immediate fitting, including outside a GUI frame, call `w95_scene3_fit(&scene, objects, count)`. This uses descriptor visibility, as does `w95_scene3_render`. Direct rendering does not consume `scene.fit`.
+
+Both scene fit paths scan the eligible source geometry, including arrow endpoints, column footprints, baselines and voxel corners. They skip hidden objects, `W95_SERIES_NO_FIT`, hidden text anchors and unused indexed vertices. Fit uses the source bounds before section cuts, occlusion or clipping to the previous view. It respects manual and locked ranges. An unusable fit leaves the camera unchanged. Refit on a data change or an explicit command so the user can navigate between updates.
+
+Equal scaling preserves proportions before projection for linear axes with unit aspect. Set `view.equal = false` for independent normalization. Changing widget width alone leaves the data proportions intact. The [camera reference](camera.md) describes logarithmic and custom transforms, engineering formatting, physical units, locks, adjustable aspect, focal points, field of view, clipping distances and screen conversion.
 
 Set `scene.clip_box` to clip data at the axis limits. Independently, `scene.planes` can point to up to six finite planes with nonzero normals. W95 keeps the intersection of the half-spaces where `dot(normal, point) + offset >= 0`. It clips in data space before applying axis transforms, then clips against near and far eye distances before perspective division. For example, a slider can move the upper boundary of a slab.
 

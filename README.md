@@ -161,7 +161,7 @@ A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W
 
 ## Run the demo in a browser
 
-The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?gallery`, `?scene`, `?widgets`, `?images` or `?sheet` to open a gallery directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
+The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?gallery`, `?scene`, `?axes`, `?widgets`, `?images` or `?sheet` to open a gallery directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
 
 To build locally, activate the Emscripten SDK (the Pages build uses 4.0.22), then run the following commands. [Emscripten installation guide](https://emscripten.org/docs/getting_started/downloads.html)
 
@@ -529,7 +529,13 @@ Drag to pan, turn the wheel to zoom at the pointer, Shift-drag to zoom to a rect
 
 ## Inspect a 3D dataset
 
-[Open the Surface survey](https://unix-based-system.github.io/W95/?scene) or run `build/demo --scene --dark`. Drag to orbit, Shift-drag to pan and turn the wheel to zoom around the pointer. Use the X, Y and Z buttons to face a plane, Shift-click for the opposite side and double-click to reset. Toggle perspective, equal scaling, lighting, wireframe or a moving section. Click two visible samples or faces to compare coordinates and distance. Turn lighting off to read unmodified scalar colors. When space is tight, choose **View**, **Surface** or **Section** from the control list. Enlarge the window to restore hidden labels, axes and frame statistics.
+[Try Axes and interaction](https://unix-based-system.github.io/W95/?axes) or run `build/demo --axes`. Every 3D example uses the same camera. **Drag** to rotate, **Shift-drag** to pan, and use the **wheel** or **middle drag** to zoom. **Fit** recenters the visible datasets at the current angle. **Reset** or double-click to return to the starting orientation and zoom. Click X, Y or Z to look along that axis. Shift-click looks from the other side.
+
+Choose **Data ranges** to switch between a 0–100 cube, signed coordinates, submillimeter dimensions, two mixed-scale datasets and a logarithmic surface. Choose **Visibility**, **Ticks**, **Limits**, **Format** or **Scale** and then X, Y or Z. To see the effect of physical proportions, select the 1000 × 100 × 0.01 example and toggle **Equal XYZ**. The shallow dimension almost disappears at equal scale. Switch it off to inspect variation along Z.
+
+![Axes and interaction with a 0–100 surface and numerical ticks](docs/plots/plot-13-17.png)
+
+[Open the Surface survey](https://unix-based-system.github.io/W95/?scene) or run `build/demo --scene --dark`. Toggle perspective, equal scaling, lighting, wireframe or a moving section. Click two visible samples or faces to compare coordinates and distance. Turn lighting off to read unmodified scalar colors. When space is tight, choose **View**, **Style** or **Section** from the control list. Enlarge the window for more tick labels and frame statistics.
 
 ![Survey terrain with samples, a path, a shaded reference sphere and an XYZ label](docs/plots/plot-13-11-dark.png)
 
@@ -537,10 +543,14 @@ Keep the camera and scene in application state. Initialize them once at their fi
 
 ```c
 s_w95_view3 view = w95_view3_default();
-s_w95_scene3 scene = {.view = &view};
+s_w95_scene3 scene = {.view = &view, .fit = true};
 view.indicator = true;
 view.equal = true;
 view.axes[2].label = "Height (m)";
+view.axes[2].flags = W95_AXIS_DECIMAL;
+view.axes[2].precision = 2;
+view.minor_ticks[2] = 3;
+view.minor_grid = 4u;
 ```
 
 In each frame, supply the objects before ending the plot. Each dataset gets its own legend entry. Borrowed arrays and descriptors must live through `w95_plot_end`.
@@ -560,7 +570,7 @@ if(w95_plot_begin(ctx, "Survey", 0)){
 }
 ```
 
-Each scene can share a view or keep an independent camera. The [camera guide](docs/camera.md) covers arcball controls, fitting, lenses, locks, scale transforms, label formats and measurement. Equal scaling preserves the relative lengths of equal data units on linear axes. Widget dimensions control the available screen space. A perspective lens still foreshortens distant objects.
+The scene consumes `fit` once during plot end. Set it again when the data changes or the user requests a fit. Each scene can share a view or keep an independent camera. See [tick intervals and formats](docs/ticks.md) for units, custom labels and precision. The [camera guide](docs/camera.md) covers arcball controls, fitting, lenses, locks, scale transforms, label formats and measurement. Equal scaling preserves the relative lengths of equal data units on linear axes. Widget dimensions control the available screen space. A perspective lens still foreshortens distant objects.
 
 ### Colors, legends and export
 
@@ -574,7 +584,7 @@ Each scene can share a view or keep an independent camera. The [camera guide](do
 
 ![3D surface plot in the Plot Gallery](docs/plots/plot-13-06.png)
 
-Open the gallery to explore **95 examples across 15 tabs**, from a simple trace to vector fields, spectral estimates, projected maps and mixed orthographic or perspective scenes.
+Open the gallery to explore **96 examples across 15 tabs**, from a simple trace to vector fields, spectral estimates, projected maps and mixed orthographic or perspective scenes.
 
 ```sh
 build/demo --gallery
@@ -585,7 +595,7 @@ Plots share the GUI's layout, clipping, textures, and triangle buffers. Mix them
 
 ### Screenshots of every plot
 
-All 95 examples below are rendered inside the Plot Gallery window. Expand a category to see each example with its axes, legends, controls, and window frame.
+All 96 examples below are rendered inside the Plot Gallery window. Expand a category to see each example with its axes, legends, controls, and window frame.
 
 | Filled contours | 3D surface |
 | --- | --- |
@@ -923,51 +933,73 @@ All 95 examples below are rendered inside the Plot Gallery window. Expand a cate
 </details>
 
 <details>
-<summary>3D — 17 examples</summary>
+<summary>3D — 18 examples</summary>
 
 #### XYZ trajectory
 
-![3D: XYZ trajectory in the Plot Gallery window](docs/plots/plot-13-00.png)
+| Classic | Dark |
+| --- | --- |
+| ![XYZ trajectory in classic](docs/plots/plot-13-00.png) | ![XYZ trajectory in dark](docs/plots/plot-13-00-dark.png) |
 
 #### Point cloud
 
-![3D: Point cloud in the Plot Gallery window](docs/plots/plot-13-01.png)
+| Classic | Dark |
+| --- | --- |
+| ![Point cloud in classic](docs/plots/plot-13-01.png) | ![Point cloud in dark](docs/plots/plot-13-01-dark.png) |
 
 #### 3D columns
 
-![3D: 3D columns in the Plot Gallery window](docs/plots/plot-13-02.png)
+| Classic | Dark |
+| --- | --- |
+| ![3D columns in classic](docs/plots/plot-13-02.png) | ![3D columns in dark](docs/plots/plot-13-02-dark.png) |
 
 #### 3D stems
 
-![3D: 3D stems in the Plot Gallery window](docs/plots/plot-13-03.png)
+| Classic | Dark |
+| --- | --- |
+| ![3D stems in classic](docs/plots/plot-13-03.png) | ![3D stems in dark](docs/plots/plot-13-03-dark.png) |
 
 #### Vector field
 
-![3D: Vector field in the Plot Gallery window](docs/plots/plot-13-04.png)
+| Classic | Dark |
+| --- | --- |
+| ![Vector field in classic](docs/plots/plot-13-04.png) | ![Vector field in dark](docs/plots/plot-13-04-dark.png) |
 
 #### Wireframe mesh
 
-![3D: Wireframe mesh in the Plot Gallery window](docs/plots/plot-13-05.png)
+| Classic | Dark |
+| --- | --- |
+| ![Wireframe mesh in classic](docs/plots/plot-13-05.png) | ![Wireframe mesh in dark](docs/plots/plot-13-05-dark.png) |
 
 #### Surface mesh
 
-![3D: Surface mesh in the Plot Gallery window](docs/plots/plot-13-06.png)
+| Classic | Dark |
+| --- | --- |
+| ![Surface mesh in classic](docs/plots/plot-13-06.png) | ![Surface mesh in dark](docs/plots/plot-13-06-dark.png) |
 
 #### Contour lines
 
-![3D: Contour lines in the Plot Gallery window](docs/plots/plot-13-07.png)
+| Classic | Dark |
+| --- | --- |
+| ![Contour lines in classic](docs/plots/plot-13-07.png) | ![Contour lines in dark](docs/plots/plot-13-07-dark.png) |
 
 #### Filled contour bands
 
-![3D: Filled contour bands in the Plot Gallery window](docs/plots/plot-13-08.png)
+| Classic | Dark |
+| --- | --- |
+| ![Filled contour bands in classic](docs/plots/plot-13-08.png) | ![Filled contour bands in dark](docs/plots/plot-13-08-dark.png) |
 
 #### Voxels
 
-![3D: Voxels in the Plot Gallery window](docs/plots/plot-13-09.png)
+| Classic | Dark |
+| --- | --- |
+| ![Voxels in classic](docs/plots/plot-13-09.png) | ![Voxels in dark](docs/plots/plot-13-09-dark.png) |
 
 #### Triangulated terrain
 
-![3D: Triangulated terrain in the Plot Gallery window](docs/plots/plot-13-10.png)
+| Classic | Dark |
+| --- | --- |
+| ![Triangulated terrain in classic](docs/plots/plot-13-10.png) | ![Triangulated terrain in dark](docs/plots/plot-13-10-dark.png) |
 
 #### Surface survey
 
@@ -1004,6 +1036,12 @@ All 95 examples below are rendered inside the Plot Gallery window. Expand a cate
 | Classic | Dark |
 | --- | --- |
 | ![Elevation study in classic](docs/plots/plot-13-16.png) | ![Elevation study in dark](docs/plots/plot-13-16-dark.png) |
+
+#### Axes and interaction
+
+| Classic | Dark |
+| --- | --- |
+| ![Axes and interaction in classic](docs/plots/plot-13-17.png) | ![Axes and interaction in dark](docs/plots/plot-13-17-dark.png) |
 
 </details>
 

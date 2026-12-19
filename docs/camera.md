@@ -48,7 +48,7 @@ The projection borrows the view, including its axis strings, tick arrays and cal
 | `w95_view3_orbit(&view, azimuth, elevation)` | Sets the orientation in radians with the same Z-up convention as `w95_project3`. Nonfinite angles are ignored. Returns void. |
 | `w95_view3_turn(&view, goal.rotation, 0.1)` | Moves a fraction of the remaining shortest arc toward a quaternion. Pass a preset view's rotation or an application quaternion in XYZW order. Returns false for a fraction outside [0,1] or invalid rotation. For time-based easing, use `1.0 - exp(-speed * elapsed)` with nonnegative speed and elapsed seconds. |
 | `w95_view3_reset(&view)` | Restores `home`, zero pan and unit zoom. To customize the initial orientation, save `view.home = view.rotation` after choosing a preset. Axis ranges, lens, aspect and target remain unchanged. Returns void. |
-| `w95_view3_fit(&view, points, count)` | Reads an array of `count` XYZ values during the call. Fits unlocked axes to jointly valid samples, expands constant ranges, recenters on the fitted box, clears pan and restores unit zoom. Retains rotation and lens. Returns false without changing the view when there is no usable data or the resulting ranges are invalid. Fit once on load or repeat after changing data. A narrow field of view or custom clip distances can still exclude part of the box. |
+| `w95_view3_fit(&view, points, count)` | Reads an array of `count` XYZ values during the call. Fits unlocked axes to jointly valid samples, expands constant ranges, recenters on the fitted box, clears pan and sets unit zoom or a smaller value to accommodate a narrow perspective lens. Retains rotation and lens. Returns false without changing the view when there is no usable data or the resulting ranges are invalid. Fit once on load or repeat after changing data. A camera inside the box or custom clip distances can still exclude part of the box. |
 | `w95_view3_viewport(ctx, label, &view)` | Takes one layout slot during a frame and returns an `s_w95_viewport` with the configured button capture and eligible wheel input. Borrows the label and view for the call. Returns an empty viewport for null arguments or outside a frame. Pass the result to `w95_view3_input`. |
 | `w95_view3_input(&view, ctx, canvas)` | Consumes the supplied viewport action and wheel value with the current frame's mouse state. Returns true when it handles a rotation, pan, reset, view switch or zoom change. Drag to rotate a virtual trackball, Shift-drag to pan and use the wheel to zoom around the cursor. Double-click to reset. With `indicator` enabled, click X/Y/Z for a perpendicular view and Shift-click for the opposite side. Buttons require 150 × 98 logical pixels. |
 | `w95_view3_prepare(&projection, &view, area)` | Caches the rotation matrix, transformed axis intervals, scale and viewport center. Returns false for empty bounds, invalid rotation, lens or range, and unrepresentable scale. Only use the output on success. |
@@ -110,6 +110,47 @@ view.planes = 4u;
 Automatic ticks use the common tick generator. Positive `tick_step[i]` specifies spacing in transformed units, with up to 64 generated major ticks. Explicit `ticks`, `tick_count` and optional `tick_labels` override that spacing. Minor ticks subdivide consecutive major ticks evenly in transformed space, up to 16 per interval. Hide individual decorations with `W95_AXIS_NO_GRID`, `W95_AXIS_NO_LABELS` or `W95_AXIS_NO_TICKS`. Set bits 1, 2 and 4 in `hidden_axes` to suppress the X, Y and Z decorations. The same bits in `planes` show the YZ, XZ and XY rear grids, respectively. `box` selects the remaining outline edges. Zero `box_color` uses the style's grid ink.
 
 Manual or locked axes retain their entire range on fit. Other axes use `min_span`, `max_span` and `limits` during fitting. `W95_AXIS_LOCK_MIN` and `W95_AXIS_LOCK_MAX` override the corresponding fitted endpoints. Panning and zooming move the camera without rewriting data limits. Use a shared view or copy axis ranges explicitly for synchronization. The 2D-specific `link`, opposite placement and orthogonal range fitting options do not control the camera.
+
+### Grid and label controls
+
+Numerical labels start enabled. Choose [intervals, precision and units](ticks.md) in data coordinates. A positive `tick_density[i]` multiplies the automatic interval target. Values above one ask for more ticks. Manual spacing and explicit positions override the density. A short projected axis can show fewer values than the generator returns. Reversing an axis changes its direction without changing tick values.
+
+| Field | How to use it |
+| --- | --- |
+| `hidden_axes` | Set bits X = 1, Y = 2 or Z = 4 to suppress that axis's title, line, ticks, values and associated gridlines. The other masks below use the same bit order unless noted. |
+| `hidden_major_ticks`, `hidden_minor_ticks`, `hidden_axis_lines` | Hide individual marks or the foreground line. An enabled box can still draw its own outline on the same edge. `W95_AXIS_NO_TICKS` suppresses both mark sizes. `W95_AXIS_NO_LABELS` leaves the title visible. |
+| `planes` | Select rear planes by their normals. The mask for YZ is 1, XZ is 2 and XY is 4. Set zero for no planes. In `axes[i].flags`, `W95_AXIS_NO_GRID` hides the gridlines generated by one scale on all planes. |
+| `minor_grid` | Enable subdivisions for the selected scales. Set `minor_ticks[i]` to the count between adjacent major positions. Minor gridlines can be visible even when the marks are hidden. |
+| `grid_pattern`, `minor_grid_pattern` | Use `W95_PATTERN_SOLID`, `W95_PATTERN_DASH` or `W95_PATTERN_DOT`. The defaults are solid major and dotted minor lines. |
+| `grid_color`, `minor_grid_color`, `grid_opacity`, `minor_grid_opacity` | Zero colors inherit plot grid ink. Opacities multiply alpha from 0 to 1 and default to 1 and 0.5. |
+| `highlight_origin`, `origin_color` | Draw solid lines at zero within each enabled range, including when no automatic tick falls at zero. Zero ink selects the theme accent. |
+| `box`, `box_color`, `hidden_box_edges` | Toggle the outline, override the grid color or hide particular edges. Bits 0–3 describe X-parallel edges, 4–7 Y-parallel, 8–11 Z-parallel. Within each group, order the other two dimensions by axis index. Add 1 for the first dimension at its maximum and 2 for the second at its maximum. Bit 9 is the Z edge at maximum X and minimum Y. |
+
+For a lightly annotated measurement view, keep the XY plane, give X three minor marks per interval and hide the Y marks while keeping its numbers.
+
+```c
+view.planes = 4u;
+view.minor_ticks[0] = 3;
+view.minor_grid = 1u;
+view.minor_grid_opacity = 0.35f;
+view.hidden_major_ticks = 2u;
+view.hidden_minor_ticks = 2u;
+view.hidden_box_edges = 1u << 9;
+view.highlight_origin = true;
+view.axes[0].label = "Travel (mm)";
+view.axes[0].flags |= W95_AXIS_DECIMAL;
+view.axes[0].precision = 2;
+```
+
+Set `scene.hide_axes = true` to skip all camera decorations including preset buttons. Use `hide_text` for XYZ text objects and `hide_tooltip` for inspection. Use `w95_scene3_render` when you only need geometry.
+
+### Placement and fitting
+
+The scene draws rear gridlines and the outline before the data. Axis lines, tick marks, horizontal glyphs, bold titles and preset buttons follow the raster. Each axis uses a visible outside edge of the projected box. The previous edge receives a small preference in near ties. Label placement measures the text in logical pixels and avoids earlier labels, the legend and preset buttons. If the axis points into the screen, leaves the plot or lacks space for its title, a compact range key can appear in the corner. With custom positions the key shows just the title. Very small panels can omit annotations. Zooming never reinterprets screen coordinates as data values.
+
+`w95_view3_axes` draws both passes together for custom drawing. Use distinct `w95_push_id` scopes for independent standalone views, matching each push with `w95_pop_id`. Scene plots already scope the [cached ticks and edge preference](scene-cache.md#axis-layout) by plot ID.
+
+Set `scene.fit = true` at initialization or when requested. A plot consumes the flag once and fits the eligible objects using their current legend visibility. Call `w95_scene3_fit(&scene, objects, count)` to use object flags immediately and get a success result. Both paths use [source bounds](plots3d.md#camera-axes-and-sections) including box widths and arrow tips, clear pan and `use_target`, and keep the orientation. Use `w95_view3_reset` to restore the saved orientation without changing data limits.
 
 ## Indexed solids of revolution
 
