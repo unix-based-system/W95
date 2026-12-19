@@ -1,3 +1,82 @@
+typedef struct{
+    int palette;
+    bool ready;
+    bool stepped;
+    s_w95_color_scale scale;
+} s_gallery_scale;
+
+/*========================================================================*/
+
+static void gallery_scales(s_w95 *ctx, s_demo_gallery *g){
+    enum{
+        COLS = 64,
+        ROWS = 36
+    };
+
+    static const char *const names[] = {
+        "Categorical", "Sequential", "Diverging", "Viridis", "Plasma", "Inferno", "Magma", "Cividis", "Turbo",
+        "Jet", "Hot", "Cool", "Grayscale", "Blue-white-red", "Cyclic", "Qualitative", "Custom"
+    };
+    static const s_w95_color custom[] = {0x172542ffu, 0x227e89ffu, 0x8dd898ffu, 0xffed94ffu};
+    s_gallery_scale *state = w95_state(ctx, w95_id(ctx, "color range"), sizeof(*state));
+
+    if(!state){
+        return;
+    }
+
+    s_w95_color_scale *scale = &state->scale;
+    bool reset = !state->ready;
+
+    if(!state->ready){
+        state->palette = W95_MAP_VIRIDIS;
+        scale->logarithmic = true;
+        scale->invalid = 0xff44c7ffu;
+        scale->under = 0x171627ffu;
+        scale->over = 0xfffce9ffu;
+        state->ready = true;
+    }
+
+    if(demo_row_begin(ctx, "color controls")){
+        w95_combo(ctx, "##palette", names, W95_MAP_COUNT + 1, &state->palette);
+        w95_checkbox(ctx, "Log", &scale->logarithmic);
+        w95_checkbox(ctx, "Steps", &state->stepped);
+
+        if(w95_button(ctx, "Fit range")){
+            reset = true;
+        }
+
+        w95_end_container(ctx);
+    }
+
+    scale->map = state->palette == W95_MAP_COUNT ? (s_w95_colormap){custom, 4, false} : w95_colormap(state->palette);
+    scale->map.discrete |= state->stepped;
+    double cells[ROWS * COLS];
+
+    for(int row = 0; row < ROWS; ++row){
+        for(int col = 0; col < COLS; ++col){
+            double x = 4.0 * col / (COLS - 1) - 2;
+            double y = 2.0 * row / (ROWS - 1) - 1;
+            double a = x + .62, b = y + .24, c = x - .75, d = y - .38;
+            cells[row * COLS + col] = .08 + 14 * exp(-4 * (a * a + b * b)) + 6 * exp(-8 * (c * c + d * d));
+        }
+    }
+
+    cells[3 * COLS + 2] = NAN;
+    s_w95_values samples = w95_values(cells, COLS * ROWS);
+
+    if(reset || (scale->logarithmic && scale->range.min <= 0)){
+        w95_color_range(scale, samples);
+    }
+
+    w95_colorbar(ctx, "Irradiance", scale, "W/m²");
+    w95_tooltip(ctx, "Click to reverse, wheel to zoom the range. Pink marks a missing reading.");
+
+    if(gallery_begin(ctx, "Two light sources", "Position (m)", "Height (m)", W95_PLOT_NO_LEGEND | W95_PLOT_EQUAL)){
+        s_w95_series series = {.label = "Irradiance", .scale = scale};
+        w95_plot_heatmap(ctx, series, samples, ROWS, COLS, (s_w95_point){-2, -1}, (s_w95_point){2, 1}, scale->range, false);
+        gallery_end(ctx, g);
+    }
+}
 
 /*========================================================================*/
 
@@ -8,6 +87,10 @@ static void gallery_fields(s_w95 *ctx, s_demo_gallery *g, int example){
         "Flow velocity", "Surface wind (knots)", "Flow streamlines"
     };
 
+    if(example == (int)(sizeof(titles) / sizeof(titles[0]))){
+        gallery_scales(ctx, g);
+        return;
+    }
     if(example < 0 || example >= (int)(sizeof(titles) / sizeof(titles[0])) || !gallery_begin(ctx, titles[example], "East (km)", "North (km)", W95_PLOT_CROSSHAIR)){
         return;
     }
