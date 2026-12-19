@@ -531,6 +531,8 @@ Drag to pan, turn the wheel to zoom at the pointer, Shift-drag to zoom to a rect
 
 [Try Axes and interaction](https://unix-based-system.github.io/W95/?axes) or run `build/demo --axes`. Every 3D example uses the same camera. **Drag** to rotate, **Shift-drag** to pan, and use the **wheel** or **middle drag** to zoom. **Fit** recenters the visible datasets at the current angle. **Reset** or double-click to return to the starting orientation and zoom. Click X, Y or Z to look along that axis. Shift-click looks from the other side.
 
+While you rotate the plot, each scale follows a visible edge of the box. If two numbers would overlap, their text can shift slightly while the tick marks stay at the projected values. An axis viewed end-on can show its range in the corner.
+
 Choose **Data ranges** to switch between a 0–100 cube, signed coordinates, submillimeter dimensions, two mixed-scale datasets and a logarithmic surface. Choose **Visibility**, **Ticks**, **Limits**, **Format** or **Scale** and then X, Y or Z. To see the effect of physical proportions, select the 1000 × 100 × 0.01 example and toggle **Equal XYZ**. The shallow dimension almost disappears at equal scale. Switch it off to inspect variation along Z.
 
 ![Axes and interaction with a 0–100 surface and numerical ticks](docs/plots/plot-13-17.png)
