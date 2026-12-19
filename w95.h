@@ -1940,7 +1940,9 @@ enum{
     W95_VIEW3_NO_ROTATE = 1u,
     W95_VIEW3_NO_PAN = 2u,
     W95_VIEW3_NO_ZOOM = 4u,
-    W95_VIEW3_NO_INPUT = 7u
+    W95_VIEW3_NO_INPUT = 7u,
+    W95_VIEW3_NO_RESET = 8u,
+    W95_VIEW3_NO_WHEEL = 16u
 };
 
 //<----- retain one view per camera, or share a view between linked plots.
@@ -1969,6 +1971,20 @@ typedef struct{
     bool use_target;
     bool indicator;
     s_w95_point drag;
+    double rotate_sensitivity;
+    double pan_sensitivity;
+    double zoom_sensitivity;
+    e_w95_mouse rotate_button;
+    e_w95_mouse pan_button;
+    e_w95_mouse zoom_button;
+    unsigned rotate_mod;
+    unsigned pan_mod;
+    unsigned zoom_mod;
+    unsigned wheel_mod;
+    //<----- gesture state maintained by w95_view3_input.
+    s_w95_point drag_origin;
+    e_w95_mouse drag_button;
+    bool dragged;
 } s_w95_view3;
 
 //<----- prepare again when the borrowed view or pixel rectangle changes.
@@ -2005,6 +2021,7 @@ void w95_view3_orbit(s_w95_view3 *view, double azimuth, double elevation);
 bool w95_view3_turn(s_w95_view3 *view, s_w95_quat3 goal, double fraction);
 void w95_view3_reset(s_w95_view3 *view);
 bool w95_view3_fit(s_w95_view3 *view, const s_w95_point3 *points, size_t count);
+s_w95_viewport w95_view3_viewport(s_w95 *ctx, const char *label, const s_w95_view3 *view);
 bool w95_view3_input(s_w95_view3 *view, const s_w95 *ctx, s_w95_viewport viewport);
 bool w95_view3_prepare(s_w95_projection3 *p, const s_w95_view3 *view, s_w95_rect area);
 //<----- pixel.z is negative eye distance for orthographic views and reciprocal distance for perspective.
@@ -25494,6 +25511,12 @@ static bool w95_plot_menu(s_w95 *ctx){
 
 /*========================================================================*/
 
+static unsigned w95_plot_modifiers(const s_w95_input *in){
+    return (in->shift ? W95_PLOT_SHIFT : 0u) | (in->ctrl ? W95_PLOT_CTRL : 0u) | (in->alt ? W95_PLOT_ALT : 0u);
+}
+
+/*========================================================================*/
+
 static void w95_plot_navigate(s_w95 *ctx){
     s_w95_plot_engine *p = &ctx->plot;
     s_w95_plot_view *v = p->view;
@@ -25501,7 +25524,7 @@ static void w95_plot_navigate(s_w95 *ctx){
     const s_w95_plot_bindings *bind = &p->bindings;
     int mx = in->mx, my = in->my;
     unsigned mask = w95_axis_hit(p, mx, my);
-    unsigned mod = (in->shift ? W95_PLOT_SHIFT : 0u) | (in->ctrl ? W95_PLOT_CTRL : 0u) | (in->alt ? W95_PLOT_ALT : 0u);
+    unsigned mod = w95_plot_modifiers(in);
     bool over = w95_plot_over(ctx, p->outer) && !w95_contains(p->legend, mx, my);
     bool available = over && mask;
     s_w95_id id = w95_mix(p->id ^ UINT64_C(0x4180b3));
@@ -29206,7 +29229,9 @@ s_w95_view3 w95_view3_default(void){
     s_w95_view3 view = {
         .axes = {{.label = "X", .range = {-1, 1}}, {.label = "Y", .range = {-1, 1}}, {.label = "Z", .range = {-1, 1}}},
         .aspect = {1, 1, 1}, .zoom = 1, .distance = 3.2, .fov = 0.7853981633974483,
-        .near_clip = 0.01, .far_clip = 100.0, .planes = 7u, .box = true, .equal = true
+        .near_clip = 0.01, .far_clip = 100.0, .planes = 7u, .box = true, .equal = true,
+        .rotate_sensitivity = 1.0, .pan_sensitivity = 1.0, .zoom_sensitivity = 1.0,
+        .rotate_button = W95_MOUSE_LEFT, .pan_button = W95_MOUSE_LEFT, .zoom_button = W95_MOUSE_MIDDLE, .pan_mod = W95_PLOT_SHIFT
     };
     w95_view3_preset(&view, W95_VIEW3_ISOMETRIC);
     view.home = view.rotation;
@@ -29531,11 +29556,32 @@ static s_w95_point3 w95_view3_arc(s_w95_rect area, s_w95_point cursor){
 
 /*========================================================================*/
 
+static double w95_view3_sensitivity(double value){
+    return isfinite(value) && value > 0.0 ? fmin(value, 16.0) : 1.0;
+}
+
+/*========================================================================*/
+
 static bool w95_view3_drag(s_w95_view3 *view, s_w95_rect area, s_w95_point cursor){
     s_w95_point3 a = w95_view3_arc(area, view->drag);
     s_w95_point3 b = w95_view3_arc(area, cursor);
     s_w95_quat3 q = view->rotation;
     s_w95_quat3 d = {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x, 1 + a.x * b.x + a.y * b.y + a.z * b.z};
+    double sensitivity = w95_view3_sensitivity(view->rotate_sensitivity);
+
+    //<----- scale the incremental angle around the trackball axis, preserving its direction.
+    if(sensitivity != 1.0){
+        double length = hypot(hypot(d.x, d.y), d.z);
+
+        if(!(length > 0.0)){
+            return false;
+        }
+
+        double half = sensitivity * atan2(length, d.w);
+        double factor = sin(half) / length;
+        d = (s_w95_quat3){d.x * factor, d.y * factor, d.z * factor, cos(half)};
+    }
+
     s_w95_quat3 result = {
         d.w * q.x + d.x * q.w + d.y * q.z - d.z * q.y,
         d.w * q.y - d.x * q.z + d.y * q.w + d.z * q.x,
@@ -29564,35 +29610,172 @@ static s_w95_rect w95_view3_button(s_w95_rect area, int i){
 
 /*========================================================================*/
 
+static int w95_view3_face(const s_w95_view3 *view, s_w95_rect area, int x, int y){
+    if(view->indicator && !(view->flags & W95_VIEW3_NO_ROTATE)){
+        for(int i = 0; i < 3; ++i){
+            if(w95_contains(w95_view3_button(area, i), x, y)){
+                return i;
+            }
+        }
+    }
+
+    return -1;
+}
+
+typedef enum{
+    W95_DRAG3_NONE,
+    W95_DRAG3_ROTATE,
+    W95_DRAG3_PAN,
+    W95_DRAG3_ZOOM
+} e_w95_drag3;
+
+/*========================================================================*/
+
+//<----- prefer a binding requiring modifiers over a plain drag on the same button.
+static e_w95_drag3 w95_view3_gesture(const s_w95_view3 *view, e_w95_mouse button, unsigned mod){
+    if((unsigned)button >= W95_MOUSE_COUNT){
+        return W95_DRAG3_NONE;
+    }
+
+    const e_w95_mouse buttons[] = {view->rotate_button, view->pan_button, view->zoom_button};
+    const unsigned mods[] = {view->rotate_mod, view->pan_mod, view->zoom_mod};
+    const unsigned locks[] = {W95_VIEW3_NO_ROTATE, W95_VIEW3_NO_PAN, W95_VIEW3_NO_ZOOM};
+    const e_w95_drag3 gestures[] = {W95_DRAG3_ROTATE, W95_DRAG3_PAN, W95_DRAG3_ZOOM};
+    int best = -1;
+
+    for(int i = 0; i < 3; ++i){
+        if(buttons[i] == button && (mods[i] & mod) == mods[i] && (best < 0 || (mods[i] & mods[best]) == mods[best])){
+            best = i;
+        }
+    }
+
+    return best < 0 || (view->flags & locks[best]) ? W95_DRAG3_NONE : gestures[best];
+}
+
+/*========================================================================*/
+
+static bool w95_view3_wheel(const s_w95_view3 *view, unsigned mod){
+    return !(view->flags & (W95_VIEW3_NO_ZOOM | W95_VIEW3_NO_WHEEL)) && (view->wheel_mod & mod) == view->wheel_mod;
+}
+
+/*========================================================================*/
+
+static s_w95_viewport w95_view3_pointer(s_w95 *ctx, s_w95_id id, const s_w95_view3 *view, s_w95_rect area, s_w95_rect hit){
+    s_w95_viewport viewport = {.bounds = area};
+    const s_w95_input *in = &ctx->input;
+    unsigned mod = w95_plot_modifiers(in);
+    e_w95_mouse button = W95_MOUSE_LEFT;
+
+    //<----- left clicks remain available for picking and presets. track the initiating button through release.
+    if(ctx->active == id){
+        button = ctx->active_button;
+    }else if(!in->pressed[W95_MOUSE_LEFT]){
+        for(int i = W95_MOUSE_RIGHT; i < W95_MOUSE_COUNT; ++i){
+            if(in->pressed[i] && w95_view3_gesture(view, (e_w95_mouse)i, mod) != W95_DRAG3_NONE){
+                button = (e_w95_mouse)i;
+                break;
+            }
+        }
+    }
+
+    viewport.action = w95_interact_button(ctx, id, hit, true, button);
+
+    if(w95_view3_face(view, area, in->mx, in->my) >= 0){
+        viewport.action.hovered = false;
+        viewport.action.clicked = false;
+    }
+
+    if(viewport.action.hovered && w95_view3_wheel(view, mod)){
+        viewport.wheel = in->wheel_y;
+        ctx->input.wheel_y = 0;
+    }
+
+    return viewport;
+}
+
+/*========================================================================*/
+
+s_w95_viewport w95_view3_viewport(s_w95 *ctx, const char *label, const s_w95_view3 *view){
+    if(!ctx || !ctx->in_frame || !label || !view){
+        return (s_w95_viewport){0};
+    }
+
+    s_w95_rect area = w95_layout_slot(ctx);
+
+    return w95_view3_pointer(ctx, w95_id(ctx, label), view, area, area);
+}
+
+/*========================================================================*/
+
+static bool w95_view3_zoom(s_w95_view3 *view, s_w95_rect area, s_w95_point anchor, double steps){
+    if(!steps || !(view->zoom > 0.0) || !isfinite(view->zoom)){
+        return false;
+    }
+
+    double exponent = fmax(-128.0, fmin(128.0, steps * w95_view3_sensitivity(view->zoom_sensitivity)));
+    double zoom = fmax(1.0e-5, fmin(1.0e5, view->zoom * pow(1.15, exponent)));
+
+    if(zoom == view->zoom){
+        return false;
+    }
+
+    if(!(view->flags & W95_VIEW3_NO_PAN)){
+        double size = w95_min(area.w, area.h);
+        double amount = 1.0 - zoom / view->zoom;
+        double x = view->pan.x + amount * ((anchor.x - area.x - area.w * 0.5) / size - view->pan.x);
+        double y = view->pan.y + amount * ((anchor.y - area.y - area.h * 0.5) / size - view->pan.y);
+
+        if(!isfinite(x) || !isfinite(y)){
+            return false;
+        }
+
+        view->pan = (s_w95_point){x, y};
+    }
+
+    view->zoom = zoom;
+
+    return true;
+}
+
+/*========================================================================*/
+
 bool w95_view3_input(s_w95_view3 *view, const s_w95 *ctx, s_w95_viewport viewport){
     s_w95_action action = viewport.action;
     s_w95_rect area = viewport.bounds;
 
-    if(!view || !ctx || action.disabled || area.w <= 0 || area.h <= 0 || (view->flags & W95_VIEW3_NO_INPUT) == W95_VIEW3_NO_INPUT){
+    if(!view || !ctx || action.disabled || area.w <= 0 || area.h <= 0){
         return false;
     }
 
     const s_w95_input *input = w95_input(ctx);
     s_w95_point cursor = {input->mx, input->my};
     double size = w95_min(area.w, area.h);
+    unsigned mod = w95_plot_modifiers(input);
     bool changed = false;
 
     if(action.pressed){
-        view->drag = cursor;
+        view->drag = view->drag_origin = cursor;
+        view->dragged = false;
+        view->drag_button = ctx->active_button;
+        int face = w95_view3_face(view, area, input->mx, input->my);
 
-        if(view->indicator && !(view->flags & W95_VIEW3_NO_ROTATE)){
-            for(int i = 0; i < 3; ++i){
-                if(w95_contains(w95_view3_button(area, i), input->mx, input->my)){
-                    static const e_w95_view3_preset faces[] = {W95_VIEW3_YZ, W95_VIEW3_XZ, W95_VIEW3_XY};
-                    static const e_w95_view3_preset opposite[] = {W95_VIEW3_LEFT, W95_VIEW3_REAR, W95_VIEW3_BOTTOM};
-                    w95_view3_preset(view, input->shift ? opposite[i] : faces[i]);
+        if(face >= 0){
+            static const e_w95_view3_preset faces[] = {W95_VIEW3_YZ, W95_VIEW3_XZ, W95_VIEW3_XY};
+            static const e_w95_view3_preset opposite[] = {W95_VIEW3_LEFT, W95_VIEW3_REAR, W95_VIEW3_BOTTOM};
+            view->drag_button = W95_MOUSE_COUNT;
 
-                    return true;
-                }
+            if(ctx->active_button != W95_MOUSE_LEFT){
+                return false;
             }
+
+            w95_view3_preset(view, input->shift ? opposite[face] : faces[face]);
+
+            return true;
         }
 
-        if(w95_double_clicked(ctx)){
+        if(view->drag_button == W95_MOUSE_LEFT && w95_double_clicked(ctx) && !(view->flags & W95_VIEW3_NO_RESET) && (view->flags & W95_VIEW3_NO_INPUT) != W95_VIEW3_NO_INPUT){
+            view->drag_button = W95_MOUSE_COUNT;
+
             if(!(view->flags & W95_VIEW3_NO_ROTATE)){
                 view->rotation = view->home;
             }
@@ -29610,30 +29793,25 @@ bool w95_view3_input(s_w95_view3 *view, const s_w95 *ctx, s_w95_viewport viewpor
     }
 
     if((action.held || action.released) && (cursor.x != view->drag.x || cursor.y != view->drag.y)){
-        if(input->shift){
-            if(!(view->flags & W95_VIEW3_NO_PAN)){
-                view->pan.x += (cursor.x - view->drag.x) / size;
-                view->pan.y += (cursor.y - view->drag.y) / size;
-                changed = true;
-            }
-        }else if(!(view->flags & W95_VIEW3_NO_ROTATE)){
+        view->dragged = view->dragged || hypot(cursor.x - view->drag_origin.x, cursor.y - view->drag_origin.y) > 2.0;
+        e_w95_drag3 gesture = w95_view3_gesture(view, view->drag_button, mod);
+
+        if(gesture == W95_DRAG3_PAN){
+            double rate = w95_view3_sensitivity(view->pan_sensitivity);
+            view->pan.x += (cursor.x - view->drag.x) * rate / size;
+            view->pan.y += (cursor.y - view->drag.y) * rate / size;
+            changed = true;
+        }else if(gesture == W95_DRAG3_ROTATE){
             changed = w95_view3_drag(view, area, cursor);
+        }else if(gesture == W95_DRAG3_ZOOM){
+            changed = w95_view3_zoom(view, area, view->drag_origin, 12.0 * (view->drag.y - cursor.y) / size);
         }
 
         view->drag = cursor;
     }
 
-    if(action.hovered && viewport.wheel && !(view->flags & W95_VIEW3_NO_ZOOM) && view->zoom > 0.0 && isfinite(view->zoom)){
-        double zoom = fmax(1.0e-5, fmin(1.0e5, view->zoom * pow(1.15, w95_clamp(viewport.wheel, -128, 128))));
-
-        if(!(view->flags & W95_VIEW3_NO_PAN)){
-            double amount = 1.0 - zoom / view->zoom;
-            view->pan.x += amount * ((cursor.x - area.x - area.w * 0.5) / size - view->pan.x);
-            view->pan.y += amount * ((cursor.y - area.y - area.h * 0.5) / size - view->pan.y);
-        }
-
-        changed |= zoom != view->zoom;
-        view->zoom = zoom;
+    if(action.hovered && viewport.wheel && w95_view3_wheel(view, mod)){
+        changed |= w95_view3_zoom(view, area, cursor, viewport.wheel);
     }
 
     return changed;
@@ -32256,31 +32434,9 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
 
     if(!(plot->flags & W95_PLOT_NO_INPUT)){
         s_w95_rect hit = w95_contains(plot->legend, mx, my) ? (s_w95_rect){0} : area;
-        viewport.action = w95_interact(ctx, w95_mix(plot->id ^ UINT64_C(0x390e5)), hit, true);
-
-        if(viewport.action.pressed){
-            plot->view->drag_x = mx;
-            plot->view->drag_y = my;
-        }
-
-        if(viewport.action.hovered && !(scene->view->flags & W95_VIEW3_NO_ZOOM)){
-            viewport.wheel = ctx->input.wheel_y;
-            ctx->input.wheel_y = 0;
-        }
-
         bool indicator = scene->view->indicator;
         scene->view->indicator = indicator && !scene->hide_axes;
-
-        if(scene->view->indicator && !(scene->view->flags & W95_VIEW3_NO_ROTATE)){
-            for(int i = 0; i < 3; ++i){
-                if(w95_contains(w95_view3_button(area, i), mx, my)){
-                    viewport.action.clicked = false;
-                    viewport.action.hovered = false;
-                    break;
-                }
-            }
-        }
-
+        viewport = w95_view3_pointer(ctx, w95_mix(plot->id ^ UINT64_C(0x390e5)), scene->view, area, hit);
         w95_view3_input(scene->view, ctx, viewport);
         scene->view->indicator = indicator;
     }
@@ -32326,7 +32482,7 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
         w95_scene3_pick(scene, objects, count, &raster, mx - area.x, my - area.y, &scene->hovered);
     }
 
-    if(viewport.action.clicked && viewport.action.released && hypot((double)mx - plot->view->drag_x, (double)my - plot->view->drag_y) <= 2){
+    if(viewport.action.clicked && viewport.action.released && scene->view->drag_button == W95_MOUSE_LEFT && !scene->view->dragged){
         scene->selected = scene->hovered;
 
         if(scene->select){

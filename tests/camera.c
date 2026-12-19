@@ -224,6 +224,103 @@ static void camera_navigation(void){
 
 /*========================================================================*/
 
+static bool camera_input(s_w95 *ctx, s_w95_view3 *view, s_w95_input input, bool takes_wheel){
+    w95_begin_frame(ctx, 800, 500, &input);
+    test_layout_fixture(ctx, camera_bounds);
+    s_w95_viewport viewport = w95_view3_viewport(ctx, "bindings", view);
+    assert(viewport.wheel == (takes_wheel ? input.wheel_y : 0));
+    assert(w95_input(ctx)->wheel_y == (takes_wheel ? 0 : input.wheel_y));
+    bool changed = w95_view3_input(view, ctx, viewport);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+
+    return changed;
+}
+
+/*========================================================================*/
+
+static void camera_bindings(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_view3 view = w95_view3_default();
+    view.rotate_button = W95_MOUSE_RIGHT;
+    view.pan_mod = 0;
+    view.pan_sensitivity = 2;
+    view.rotate_sensitivity = 0.5;
+    view.zoom_sensitivity = 2;
+    view.wheel_mod = W95_PLOT_CTRL;
+    view.perspective = true;
+    w95_view3_preset(&view, W95_VIEW3_TOP);
+    s_w95_input press = {.mx = 340, .my = 190, .time = 1};
+    press.pressed[W95_MOUSE_RIGHT] = press.down[W95_MOUSE_RIGHT] = true;
+    s_w95_input move = {.mx = 394, .my = 190};
+    move.down[W95_MOUSE_RIGHT] = true;
+    s_w95_input release = {.mx = 394, .my = 190};
+    release.released[W95_MOUSE_RIGHT] = true;
+    assert(!camera_input(ctx, &view, press, false));
+    assert(camera_input(ctx, &view, move, false));
+    assert(!camera_input(ctx, &view, release, false));
+    double angle = 2 * acos(view.rotation.w);
+    assert(fabs(angle - 0.5 * asin(1.0 / 3.0)) < 1e-12);
+    assert(view.pan.x == 0 && view.pan.y == 0);
+    view.flags = W95_VIEW3_NO_ROTATE;
+    assert(!camera_input(ctx, &view, press, false));
+    assert(!camera_input(ctx, &view, move, false));
+    assert(!camera_input(ctx, &view, release, false));
+    assert(!camera_input(ctx, &view, (s_w95_input){.mx = 300, .my = 150, .time = 2, .pressed = {true}, .down = {true}}, false));
+    assert(camera_input(ctx, &view, (s_w95_input){.mx = 318, .my = 186, .released = {true}}, false));
+    assert(view.pan.x == 0.1 && view.pan.y == 0.2);
+
+    s_w95_projection3 p;
+    s_w95_point3 a, b;
+    assert(w95_view3_prepare(&p, &view, camera_bounds));
+    assert(w95_view3_unproject(&p, (s_w95_point3){345, 160, 1.0 / view.distance}, &a));
+    s_w95_input middle = {.mx = 345, .my = 160, .time = 3};
+    middle.down[W95_MOUSE_MIDDLE] = middle.pressed[W95_MOUSE_MIDDLE] = true;
+    view.flags = W95_VIEW3_NO_WHEEL;
+    assert(!camera_input(ctx, &view, middle, false));
+    middle.down[W95_MOUSE_MIDDLE] = middle.pressed[W95_MOUSE_MIDDLE] = false;
+    middle.released[W95_MOUSE_MIDDLE] = true;
+    middle.my -= 30;
+    assert(camera_input(ctx, &view, middle, false));
+    assert(fabs(view.zoom - 1.15 * 1.15) < 1e-12);
+    assert(w95_view3_prepare(&p, &view, camera_bounds));
+    assert(w95_view3_project(&p, a, &b));
+    assert(fabs(b.x - 345) < 1e-9 && fabs(b.y - 160) < 1e-9);
+    s_w95_input wheel = {.mx = 345, .my = 160, .wheel_y = -1, .ctrl = true};
+    assert(!camera_input(ctx, &view, wheel, false));
+    view.flags = 0;
+    wheel.ctrl = false;
+    assert(!camera_input(ctx, &view, wheel, false));
+    wheel.ctrl = true;
+    assert(camera_input(ctx, &view, wheel, true));
+    assert(fabs(view.zoom - 1.0) < 1e-12);
+    assert(fabs(view.pan.x - 0.1) < 1e-12 && fabs(view.pan.y - 0.2) < 1e-12);
+
+    view.flags = W95_VIEW3_NO_RESET;
+    s_w95_input click = {.mx = 300, .my = 150, .time = 4, .pressed = {true}, .released = {true}};
+    assert(!camera_input(ctx, &view, click, false));
+    click.time += 0.2;
+    assert(!camera_input(ctx, &view, click, false));
+    assert(fabs(view.pan.x - 0.1) < 1e-12);
+    view.flags = W95_VIEW3_NO_PAN;
+    s_w95_point prior = view.pan;
+    assert(camera_input(ctx, &view, wheel, true));
+    assert(view.pan.x == prior.x && view.pan.y == prior.y);
+    view.flags = W95_VIEW3_NO_ZOOM;
+    assert(!camera_input(ctx, &view, wheel, false));
+
+    view.flags = 0;
+    view.pan_button = W95_MOUSE_COUNT;
+    view.rotate_button = W95_MOUSE_COUNT;
+    view.zoom_button = W95_MOUSE_COUNT;
+    assert(!camera_input(ctx, &view, press, false));
+    assert(!camera_input(ctx, &view, move, false));
+    assert(!camera_input(ctx, &view, release, false));
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 static void camera_solid(s_w95_solid3 solid, size_t vertices, size_t faces){
     size_t count = 0, triangles = 0;
     assert(w95_revolve3(solid, NULL, NULL, 0, NULL, 0, &count, &triangles));
@@ -314,6 +411,7 @@ int main(void){
     camera_scales();
     camera_fit();
     camera_navigation();
+    camera_bindings();
     camera_measurements();
     camera_solids();
 #endif

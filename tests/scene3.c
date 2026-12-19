@@ -1,6 +1,6 @@
 #define W95_IMPLEMENTATION
 #include "../w95.h"
-#include <assert.h>
+#include "layout_fixture.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -153,6 +153,72 @@ static void on_select(void *user, s_w95_hit3 hit){
 
 /*========================================================================*/
 
+static void test_pair_frame(s_w95 *ctx, s_w95_scene3 scenes[2], s_w95_input input){
+    const s_w95_object3 objects[] = {
+        {.series = {.label = "Cloud"}, .data = {.kind = W95_3D_SCATTER, .points = origin, .count = 1}},
+        {.series = {.label = "Surface"}, .data = {.kind = W95_3D_QUADS, .points = square, .count = 4}}
+    };
+
+    w95_begin_frame(ctx, 900, 400, &input);
+
+    for(int i = 0; i < 2; ++i){
+        test_layout_fixture(ctx, (s_w95_rect){450 * i, 0, 445, 390});
+        assert(w95_plot_begin(ctx, i ? "Second" : "First", W95_PLOT_NO_LEGEND));
+        assert(w95_plot_scene3(ctx, &scenes[i], &objects[i], 1));
+        w95_plot_end(ctx);
+    }
+
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+}
+
+/*========================================================================*/
+
+static void test_pair(s_w95 *ctx){
+    s_w95_view3 cameras[] = {w95_view3_default(), w95_view3_default()};
+    s_w95_scene3 scenes[] = {{.view = &cameras[0]}, {.view = &cameras[1]}};
+    cameras[0].rotate_button = cameras[1].rotate_button = W95_MOUSE_RIGHT;
+    cameras[0].indicator = true;
+    test_pair_frame(ctx, scenes, (s_w95_input){0});
+    test_pair_frame(ctx, scenes, (s_w95_input){0});
+    s_w95_rect left = scenes[0].area, right = scenes[1].area;
+    assert(left.x + left.w <= right.x && left.w >= 200 && right.w >= 200);
+
+    s_w95_input input = {.mx = left.x + left.w / 2, .my = left.y + left.h / 2};
+    input.down[W95_MOUSE_RIGHT] = input.pressed[W95_MOUSE_RIGHT] = true;
+    test_pair_frame(ctx, scenes, input);
+    input.pressed[W95_MOUSE_RIGHT] = false;
+    input.mx = right.x + right.w / 2;
+    test_pair_frame(ctx, scenes, input);
+    assert(cameras[0].rotation.x != cameras[0].home.x && cameras[1].rotation.x == cameras[1].home.x);
+    assert(!scenes[1].hovered.valid);
+    input.down[W95_MOUSE_RIGHT] = false;
+    input.released[W95_MOUSE_RIGHT] = true;
+    test_pair_frame(ctx, scenes, input);
+    input.released[W95_MOUSE_RIGHT] = false;
+    input.wheel_y = 2;
+    test_pair_frame(ctx, scenes, input);
+    assert(cameras[0].zoom == 1 && cameras[1].zoom > 1);
+    input.wheel_y = 0;
+    input.down[W95_MOUSE_RIGHT] = input.pressed[W95_MOUSE_RIGHT] = true;
+    test_pair_frame(ctx, scenes, input);
+    input.down[W95_MOUSE_RIGHT] = input.pressed[W95_MOUSE_RIGHT] = false;
+    input.released[W95_MOUSE_RIGHT] = true;
+    test_pair_frame(ctx, scenes, input);
+    assert(scenes[1].hovered.valid && !scenes[1].selected.valid);
+
+    input = (s_w95_input){.mx = left.x + left.w - 14, .my = left.y + left.h - 12, .time = 12};
+    input.down[W95_MOUSE_LEFT] = input.pressed[W95_MOUSE_LEFT] = true;
+    test_pair_frame(ctx, scenes, input);
+    input.down[W95_MOUSE_LEFT] = input.pressed[W95_MOUSE_LEFT] = false;
+    input.released[W95_MOUSE_LEFT] = true;
+    input.mx -= 40;
+    test_pair_frame(ctx, scenes, input);
+    assert(cameras[0].rotation.w == 1 && !scenes[0].selected.valid);
+}
+
+/*========================================================================*/
+
 static void test_frames(s_w95 *ctx, s_w95_scene3 *scene){
     int selected = 0;
     scene->user = &selected;
@@ -198,6 +264,7 @@ int main(void){
     test_mesh(ctx, &scene);
     test_export();
     test_frames(ctx, &scene);
+    test_pair(ctx);
     w95_destroy(ctx);
     puts("Scene geometry, clipping, inspection, selection and plot exports passed.");
 
