@@ -30705,6 +30705,9 @@ static void w95_spatial_layer_draw(s_w95_spatial_draw *draw, const s_w95_spatial
         w95_spatial_indexed(draw, layer);
         return;
     }
+    if(!layer->cols && layer->kind >= W95_3D_WIREFRAME && layer->kind <= W95_3D_BANDS){
+        return;
+    }
 
     for(size_t i = 0; i < layer->count && !draw->failed; ++i){
         if(!draw->fit){
@@ -31109,7 +31112,7 @@ static int w95_scene3_clip(const s_w95_scene_draw3 *draw, s_w95_corner3 *v, int 
         if(!inside){
             return 0;
         }
-        if(inside == n){
+        if(n == 1 || inside == n){
             continue;
         }
 
@@ -36080,7 +36083,7 @@ static bool w95_png_row(s_w95_codec *c, const s_w95_png *png, const uint8_t *p, 
             }
 
             const uint8_t *rgb = png->palette + 3 * r;
-            a = r < png->alpha_size ? png->alpha[r] * 257u : 65535u;
+            a = png->alpha && r < png->alpha_size ? png->alpha[r] * 257u : 65535u;
             w95_codec_pixel(out, x, y, rgb[0] * 257u, rgb[1] * 257u, rgb[2] * 257u, a);
         }else{
             bool gray = png->type == 0 || png->type == 4;
@@ -37253,7 +37256,8 @@ static inline int w95_jd_color(int value){
 /*========================================================================*/
 
 static bool w95_jd_render(s_w95_jd *j, s_w95_bitmap *out, const s_w95_image_info *info){
-    if(!j->count || (j->count == 3 && j->adobe > 1) || (j->count == 4 && j->adobe > 0 && j->adobe != 2)){
+    if(!out || (j->count != 1 && j->count != 3 && j->count != 4) ||
+       (j->count == 3 && j->adobe > 1) || (j->count == 4 && j->adobe > 0 && j->adobe != 2)){
         return w95_codec_fail(j->c, "missing JPEG frame or unsupported color transform");
     }
 
@@ -38293,7 +38297,7 @@ static bool w95_nodes_strings(s_w95_nodes *e, const char ***fields, int count, c
     for(int i = 0; i < count; ++i){
         const char *src = *fields[i];
 
-        if(!src || !*src){
+        if(!dst || !src || !*src){
             *fields[i] = "";
             continue;
         }
@@ -39340,7 +39344,7 @@ static void w95_nodes_activate(s_w95 *ctx, s_w95_nodes *e, s_w95_nodes_hit hit, 
         e->drag = right ? 0 : W95_NODES_MAP;
         return;
     }
-    if(!right && hit.fold){
+    if(!right && n && hit.fold){
         n->state.collapsed = !n->state.collapsed;
         w95_nodes_measure(e);
         return;
