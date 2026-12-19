@@ -27929,6 +27929,9 @@ typedef struct{
     bool columns;
     bool fit;
     bool failed;
+    bool cull;
+    s_w95_point low;
+    s_w95_point high;
 } s_w95_spatial_draw;
 
 /*========================================================================*/
@@ -28183,6 +28186,19 @@ static void w95_spatial_emit(s_w95_spatial_draw *draw, e_w95_spatial_primitive k
         }
 
         return;
+    }
+
+    if(draw->cull && (kind == W95_SPATIAL_DOT || kind == W95_SPATIAL_TRIANGLE)){
+        unsigned outside = 15u;
+
+        for(int k = 0; k < n && outside; ++k){
+            outside &= (xy[k].x < draw->low.x ? 1u : xy[k].x > draw->high.x ? 2u : 0u) |
+                       (xy[k].y < draw->low.y ? 4u : xy[k].y > draw->high.y ? 8u : 0u);
+        }
+
+        if(outside){
+            return;
+        }
     }
 
     if(kind == W95_SPATIAL_VECTOR || kind == W95_SPATIAL_EDGE){
@@ -28821,6 +28837,23 @@ static void w95_spatial_item(s_w95 *ctx, const s_w95_series *series, const void 
         .edges = (void *)(ctx->plot.arena + scene->edge_offset), .columns = scene->columns, .fit = fit};
 
     const s_w95_spatial_layer *layers = (const void *)(ctx->plot.arena + scene->layer_offset);
+
+    //<----- reject only primitives entirely beyond a common edge before growing the sort buffer.
+    //<----- preserve marker overhang, fit samples and the partition planes used for columns.
+    const s_w95_plot_engine *plot = &ctx->plot;
+
+    if(!fit && !draw.columns && plot->area.w > 1 && plot->area.h > 1 &&
+       plot->axes[plot->x_axis].spec.scale == W95_SCALE_LINEAR && plot->axes[plot->y_axis].spec.scale == W95_SCALE_LINEAR){
+        double pad = 2.0 + fmin(256, fmax(0.5, series->marker_size));
+        s_w95_point a, b;
+        s_w95_rect clip = ctx->clip;
+
+        if(w95_plot_coords(ctx, clip.x - pad, clip.y - pad, &a) && w95_plot_coords(ctx, clip.x + pad + clip.w, clip.y + pad + clip.h, &b)){
+            draw.low = (s_w95_point){fmin(a.x, b.x), fmin(a.y, b.y)};
+            draw.high = (s_w95_point){fmax(a.x, b.x), fmax(a.y, b.y)};
+            draw.cull = true;
+        }
+    }
 
     for(size_t i = 0; i < scene->count && !draw.failed; ++i){
         w95_spatial_layer_draw(&draw, &layers[i]);
