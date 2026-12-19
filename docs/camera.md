@@ -20,7 +20,7 @@ w95_view3_fit(&view, points, count);
 Inside a frame, pass logical pixels directly to W95 drawing functions. To draw into a local image, prepare the projection with an origin of `{0, 0}` and the image dimensions instead. Use the same origin when unprojecting.
 
 ```c
-s_w95_viewport canvas = w95_viewport(ctx, "Inspection", true);
+s_w95_viewport canvas = w95_view3_viewport(ctx, "Inspection", &view);
 w95_view3_input(&view, ctx, canvas);
 s_w95_projection3 projection;
 s_w95_point3 pixel;
@@ -49,6 +49,7 @@ The projection borrows the view, including its axis strings, tick arrays and cal
 | `w95_view3_turn(&view, goal.rotation, 0.1)` | Moves a fraction of the remaining shortest arc toward a quaternion. Pass a preset view's rotation or an application quaternion in XYZW order. Returns false for a fraction outside [0,1] or invalid rotation. For time-based easing, use `1.0 - exp(-speed * elapsed)` with nonnegative speed and elapsed seconds. |
 | `w95_view3_reset(&view)` | Restores `home`, zero pan and unit zoom. To customize the initial orientation, save `view.home = view.rotation` after choosing a preset. Axis ranges, lens, aspect and target remain unchanged. Returns void. |
 | `w95_view3_fit(&view, points, count)` | Reads an array of `count` XYZ values during the call. Fits unlocked axes to jointly valid samples, expands constant ranges, recenters on the fitted box, clears pan and restores unit zoom. Retains rotation and lens. Returns false without changing the view when there is no usable data or the resulting ranges are invalid. Fit once on load or repeat after changing data. A narrow field of view or custom clip distances can still exclude part of the box. |
+| `w95_view3_viewport(ctx, label, &view)` | Takes one layout slot during a frame and returns an `s_w95_viewport` with the configured button capture and eligible wheel input. Borrows the label and view for the call. Returns an empty viewport for null arguments or outside a frame. Pass the result to `w95_view3_input`. |
 | `w95_view3_input(&view, ctx, canvas)` | Consumes the supplied viewport action and wheel value with the current frame's mouse state. Returns true when it handles a rotation, pan, reset, view switch or zoom change. Drag to rotate a virtual trackball, Shift-drag to pan and use the wheel to zoom around the cursor. Double-click to reset. With `indicator` enabled, click X/Y/Z for a perpendicular view and Shift-click for the opposite side. Buttons require 150 × 98 logical pixels. |
 | `w95_view3_prepare(&projection, &view, area)` | Caches the rotation matrix, transformed axis intervals, scale and viewport center. Returns false for empty bounds, invalid rotation, lens or range, and unrepresentable scale. Only use the output on success. |
 | `w95_view3_project(&projection, world, &pixel)` | Projects one data point, returning false for invalid transforms, nonfinite results or clipping in depth. XY can lie outside the viewport. Pixel Z is negative eye distance for orthographic projection and reciprocal eye distance for perspective. Larger means closer. |
@@ -63,7 +64,34 @@ The default `equal = true` gives identical units the same length along X, Y and 
 
 The half-diagonal of the scaled box is one camera unit. By default the target is its center. Set `use_target = true` and `target` to orbit a particular data point. The normalized quaternion `rotation` maps scaled data to camera right, up and toward the eye. Pan is in fractions of the shorter viewport side, positive right and down. Zoom multiplies the projected scale. The default eye distance is 3.2 and the near/far distances are 0.01 and 100. Use positive `distance`, `near_clip` and `far_clip` with near less than far. Perspective `fov` covers the shorter viewport dimension in radians and defaults to π/4. Use a value strictly between zero and π.
 
-Set `flags` to any combination of `W95_VIEW3_NO_ROTATE`, `W95_VIEW3_NO_PAN`, `W95_VIEW3_NO_ZOOM` or to `W95_VIEW3_NO_INPUT`. With panning locked, zoom retains the projected target. These restrictions apply to view input only. Programmatic setters remain available.
+## Mouse controls
+
+Scene plots handle camera input internally. For custom drawing use the viewport pair shown above. The generic `w95_viewport` captures only the left button. Give each independent plot a distinct ID and its own view. A drag stays with the plot where it began through release, even outside the plot.
+
+| Gesture | Default | Settings on `s_w95_view3` |
+| --- | --- | --- |
+| Rotate the trackball | Left drag | `rotate_button`, `rotate_mod`, `rotate_sensitivity` |
+| Pan in screen space | Shift + left drag | `pan_button`, `pan_mod`, `pan_sensitivity` |
+| Zoom around the press position | Middle drag up to zoom in, down to zoom out | `zoom_button`, `zoom_mod`, `zoom_sensitivity` |
+| Zoom around the cursor | Wheel | `wheel_mod`, `zoom_sensitivity` |
+
+Choose `W95_MOUSE_LEFT`, `W95_MOUSE_MIDDLE` or `W95_MOUSE_RIGHT` for each drag, or `W95_MOUSE_COUNT` to disable it. Combine required modifiers with `|` using `W95_PLOT_SHIFT`, `W95_PLOT_CTRL` and `W95_PLOT_ALT`. Zero requires no modifiers. Extra modifiers are allowed. A binding requiring a superset of the keys takes precedence on the same button. Avoid identical combinations, which favor zoom, then pan, then rotation. Changing modifiers during a drag switches gestures.
+
+Sensitivities multiply the incremental rotation angle, screen displacement or zoom steps. All default to 1, use 1 for nonpositive or nonfinite values, and cap at 16. One wheel step multiplies zoom by 1.15 at the default speed. Dragging the shorter viewport dimension corresponds to 12 steps. Interactive zoom stays between 0.00001 and 100000.
+
+The [ImPlot3D input handler](https://github.com/brenocq/implot3d/blob/c54525f8d46cece384cc2618761a2c55016b06db/implot3d.cpp#L2388-L2840) uses separate buttons for pan, rotation and zoom, and can constrain interaction to hovered axes or planes. W95 keeps its free quaternion trackball and screen-space pan. To use the same three buttons, slow rotation and reserve unmodified wheel scrolling for the parent, set these fields after initialization.
+
+```c
+view.rotate_button = W95_MOUSE_RIGHT;
+view.pan_button = W95_MOUSE_LEFT;
+view.pan_mod = 0;
+view.rotate_sensitivity = 0.75;
+view.wheel_mod = W95_PLOT_CTRL;
+```
+
+Combine `W95_VIEW3_NO_ROTATE`, `W95_VIEW3_NO_PAN`, `W95_VIEW3_NO_ZOOM`, `W95_VIEW3_NO_WHEEL` and `W95_VIEW3_NO_RESET` in `flags`. Locking pan fixes the projected target during zoom. Locking zoom disables both drag and wheel. Double-left-click resets only unlocked components. The indicator requires rotation to be enabled. Programmatic setters remain available.
+
+Left clicks pick scene data. Indicator presses, resets and drags that move more than two logical pixels suppress picking. `W95_VIEW3_NO_INPUT` locks the camera while retaining scene picking. Use `W95_PLOT_NO_INPUT` on the plot to disable both.
 
 ## Axes
 
