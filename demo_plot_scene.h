@@ -209,9 +209,17 @@ static s_w95_colormap gallery_camera_controls(s_w95 *ctx, s_gallery_camera *stat
 /*========================================================================*/
 
 static void gallery_draw_scene(s_w95 *ctx, s_demo_gallery *g, s_gallery_camera *state, int example, const char *title, s_w95_object3 *objects, size_t count){
+    bool boxes = example == W95_3D_VOXELS || example == W95_3D_BARS;
+
     for(size_t i = 0; i < count; ++i){
         objects[i].wire = state->wire;
         objects[i].edges = state->edges ? w95_plot_style(ctx)->axis : 0;
+
+        //<----- only the closed, solid boxes in these orthographic examples have
+        //<----- fully hidden rear faces. cuts and outlines need the original geometry.
+        if(boxes && !state->view.perspective && !state->section && !state->wire && !state->edges && !state->transparent){
+            objects[i].cull = true;
+        }
 
         if(state->lighting){
             objects[i].light = (s_w95_point3){0.35, -0.52, 0.9};
@@ -241,7 +249,9 @@ static void gallery_draw_scene(s_w95 *ctx, s_demo_gallery *g, s_gallery_camera *
             s_w95_scene3 *scene = &state->scenes[i];
             g->target[i].camera = state;
             g->target[i].scene = scene;
-            scene->revision = example == GALLERY_CLOUD ? 1u : 0u;
+            //<----- these three datasets are fixed. reuse the raster and its texture
+            //<----- when the camera, clipping planes and material have stopped changing.
+            scene->revision = boxes || example == GALLERY_CLOUD ? 1u : 0u;
             scene->view = &state->view;
             scene->hide_text = w95_window_client(ctx).h < 240;
             scene->planes = &cut;

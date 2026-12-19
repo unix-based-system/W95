@@ -18,6 +18,7 @@
 
 ### Scientific plotting
 
+- Reduced [zoomed 3D rendering cost](docs/scene-cache.md#zoom-and-redraw-cost) by skipping empty and hidden pixels and shading uniform faces once. The voxel and column examples skip hidden rear faces in solid orthographic views and reuse unchanged images after zooming.
 - Added [interactive XYZ scenes](docs/plots3d.md) with independent legend keys, typed and strided data, paths, point clouds, regular and indexed surfaces, contours, independent triangles and quads, image planes, anchored text, bars, stems, vectors and voxels. Existing orthographic submissions remain available.
 - Added [arcball cameras](docs/camera.md), orthographic and perspective lenses, preset and linked views, XYZ ticks and scales, physical aspect controls, projection and inverse conversion, visible object and face inspection, selection callbacks, distance and vector angle helpers.
 - Added indexed solids of revolution, per-vertex and per-face styling, flat and smooth directional lighting, wire overlays, backface culling, a clip box and multiple planes. Opaque samples use a CPU depth test. Translucent samples use approximate stippled coverage.

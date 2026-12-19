@@ -33,6 +33,25 @@ if(w95_plot_begin(ctx, "Survey", 0)){
 - **Cost.** Each opted-in plot retains one raster, typically 16 bytes per pixel, plus a small key proportional to the object count and palette sizes. The buffer grows to the largest required size and is reused when possible. The total is included in `w95_memory_used`. Separate plot IDs retain separate buffers. To release one, replay that plot with `revision = 0`. The ordinary shared scratch buffer can then grow as needed. Context destruction releases all buffers. Check `w95_error` after the frame for allocation failures.
 - **Metrics.** On a hit, the scene contributes zero newly processed primitives to `w95_plot_metrics` and preserves the visible count. Draw buffer metrics still reflect the work of presenting the scene.
 
+## Zoom and redraw cost
+
+Zooming keeps the raster dimensions fixed. A larger projected face covers more pixels, and several faces at different depths can cover the same pixel. At 4× zoom, the original 150-voxel gallery example tested about 7.1 million pixel positions on an 800 × 480 raster. Only 370,110 pixels showed geometry. At still higher magnification more of the model can leave the viewport, so the cost can fall again.
+
+The triangle renderer limits long rows to the projected triangle, skips pixels hidden by nearer geometry and computes uniform face lighting once where the result is constant. It keeps the pixel-center coverage test and full-resolution depth and picking buffers. Mapped surfaces, smooth normals and textures still need per-pixel interpolation. Points and wireframes use separate drawing paths.
+
+**Voxels** and **3D columns** also skip rear faces for solid, uncut boxes in the gallery's orthographic view. Slicing, wireframes, edges, stippling and perspective keep both sides. Applications still control `object.cull` explicitly. These two examples and **100,000 samples** reuse their raster and texture when unchanged. A zero processed count with visible geometry is expected on a cache hit.
+
+### Measuring a moving view
+
+Run `make bench-plots` or `build/test-scene_cache --bench` after `make test-science`. The [voxel benchmark](../tests/scene_cache.c) forces a fresh render at each zoom level. For comparison with an older header, compile the same test source against that header. The table shows CPU milliseconds per redraw on Linux x86-64 with GCC 13.3 at `-O2`. Each entry is the median of three runs of six frames after a warm-up, excluding the widget, texture upload and GPU rendering.
+
+| Zoom relative to fit | Previous two-sided rendering (`0a1938d`) | Updated two-sided rendering | Updated gallery with culling |
+| --- | ---: | ---: | ---: |
+| 1× | 11.78 | 3.76 | 2.57 |
+| 2× | 41.01 | 8.07 | 5.05 |
+| 4× | 70.74 | 17.01 | 11.17 |
+| 8× | 48.83 | 10.92 | 6.46 |
+
 ## Axis layout
 
 Each plot drawing XYZ axes retains a separate, bounded block of tick values, built-in strings, widths, range keys, the previous edge and its outward direction, and one placement byte per generated tick. W95 rechecks each saved text position against the current clip and occupied rectangles before using it. It works with or without a scene revision. On the tested 64-bit build the three axes take 15,816 bytes plus the context storage entry. They are allocated on first use and released with the context. Reuse plot IDs across frames.

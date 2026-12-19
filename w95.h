@@ -30720,6 +30720,24 @@ typedef s_w95_color (*w95_raster3_shader)(const void *user, double w, double u, 
 
 /*========================================================================*/
 
+//<----- bound a row by one barycentric half-plane. the sign of the area
+//<----- determines which side of the crossing belongs to the triangle.
+static inline void w95_raster3_bound(double origin, double slope, double limit, double bias, double *left, double *right){
+    if(slope != 0){
+        double x = origin + (limit - bias) / slope;
+
+        if((slope > 0) == (bias > 0)){
+            if(x > *left){
+                *left = x;
+            }
+        }else if(x < *right){
+            *right = x;
+        }
+    }
+}
+
+/*========================================================================*/
+
 static void w95_raster3_face(s_w95_raster3 *r, s_w95_point3 a, s_w95_point3 b, s_w95_point3 c, s_w95_color color, uint32_t id, w95_raster3_shader shader, const void *user){
     if(!w95_raster3_valid(r) || !w95_raster3_finite(a) || !w95_raster3_finite(b) || !w95_raster3_finite(c)){
         return;
@@ -30738,14 +30756,44 @@ static void w95_raster3_face(s_w95_raster3 *r, s_w95_point3 a, s_w95_point3 b, s
     double right = fmin(r->width, fmax(a.x, fmax(b.x, c.x)));
     double bottom = fmin(r->height, fmax(a.y, fmax(b.y, c.y)));
 
-    if(left >= right || top >= bottom){
+    if(left >= right || top >= bottom || (!shader && (color & 255u) < 8u)){
         return;
     }
 
+    //<----- on long rows, skip empty parts of the bounding rectangle. expand
+    //<----- the three bounds for coverage tolerance and cancellation, then use
+    //<----- the original pixel-center test for exact depth, shading and ties.
+    double products = (fabs(ux) + fabs(vx)) * (fabs(uy) + fabs(vy));
+    double bias = copysign(fabs(area) * 1e-12 + products * (32 * DBL_EPSILON) + DBL_MIN, area);
+    bool spans = right - left > 16 && isfinite(bias);
+    bool opaque = !shader && (color & 255u) == 255u;
+
+    //<----- a nearer surface can hide the entire depth range of this face.
+    //<----- allow for two slightly negative weights along inclusive edges.
+    double nearest = fmax(a.z, fmax(b.z, c.z));
+    double ceiling = nearest + 4e-12 * (fabs(a.z) + fabs(b.z) + fabs(c.z)) + DBL_MIN;
+
     for(int y = (int)top; y < bottom; ++y){
         double dy = y + 0.5 - a.y;
+        double begin = left, end = right;
 
-        for(int x = (int)left; x < right; ++x){
+        if(spans){
+            w95_raster3_bound(a.x, vy, dy * vx, bias, &begin, &end);
+            w95_raster3_bound(a.x, -uy, -dy * ux, bias, &begin, &end);
+            w95_raster3_bound(a.x, uy - vy, dy * (ux - vx) - area, bias, &begin, &end);
+
+            if(begin > end){
+                continue;
+            }
+        }
+
+        size_t row = (size_t)y * r->width;
+
+        for(int x = (int)begin; x < end; ++x){
+            if(r->depth[row + x] > ceiling){
+                continue;
+            }
+
             double dx = x + 0.5 - a.x;
             double u = (dx * vy - dy * vx) / area;
             double v = (dy * ux - dx * uy) / area;
@@ -30754,8 +30802,12 @@ static void w95_raster3_face(s_w95_raster3 *r, s_w95_point3 a, s_w95_point3 b, s
             if(u >= -1e-12 && v >= -1e-12 && w >= -1e-12){
                 double z = w * a.z + u * b.z + v * c.z;
 
-                if(z >= r->depth[(size_t)y * r->width + x]){
-                    w95_raster3_fragment(r, x, y, z, shader ? shader(user, w, u, v) : color, id);
+                if(z >= r->depth[row + x] && isfinite(z)){
+                    if(opaque){
+                        w95_raster3_store(r, row + x, z, color, id);
+                    }else{
+                        w95_raster3_fragment(r, x, y, z, shader ? shader(user, w, u, v) : color, id);
+                    }
                 }
             }
         }
@@ -32264,9 +32316,24 @@ static void w95_scene3_triangle(s_w95_scene_draw3 *draw, const s_w95_object3 *o,
     ++draw->visible;
 
     if(!wire){
+        s_w95_color fill = w95_spatial_opacity(ink, s->opacity);
+
+        //<----- boxes and other flat faces have a single material and light intensity.
+        //<----- keep the interpolator at half-percent rounding boundaries where even
+        //<----- a last-bit difference in the weights can change the stored color.
+        if(lit && !o->normals && !mapped && (!d->colors || o->faces) && d->kind != W95_3D_IMAGE){
+            double level = v[0].light * 100;
+
+            if(fabs(level - floor(level) - 0.5) > 1e-10){
+                s_w95_shader3 flat = {o, {v, v + 1, v + 2}, false, false};
+                fill = w95_scene3_sample(&flat, 1, 0, 0);
+                shaded = false;
+            }
+        }
+
         for(int k = 1; k < n - 1; ++k){
             s_w95_shader3 shader = {o, {v, v + k, v + k + 1}, draw->projection.view->perspective, mapped};
-            w95_raster3_face(draw->raster, v[0].p, v[k].p, v[k + 1].p, w95_spatial_opacity(ink, s->opacity), id, shaded ? w95_scene3_sample : NULL, &shader);
+            w95_raster3_face(draw->raster, v[0].p, v[k].p, v[k + 1].p, fill, id, shaded ? w95_scene3_sample : NULL, &shader);
         }
     }
 
