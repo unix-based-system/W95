@@ -64,6 +64,8 @@ Use `w95_fill`, `w95_outline` and `w95_triangle` for solid geometry. A filled re
 
 `w95_picture(ctx, rect, texture, u0, v0, u1, v1, tint)` draws a textured quad. UVs run from 0 through 1 across an entire texture, with `(0, 0)` at the upper left. Opaque white preserves the image colors. All primitives use the current clip and draw layer.
 
+Use `w95_stock_icon(ctx, icon, size, scale)` to borrow one of the eight built-in desktop icons. Pass the logical size and integer display scale. The OpenGL and GLFW/OpenGL renderers register the atlas during creation. For a custom renderer, allocate `W95_ICON_ATLAS_WIDTH * W95_ICON_ATLAS_HEIGHT * 4` bytes, fill them with `w95_icon_atlas(rgba)`, upload the RGBA pixels and call `w95_bind_icon_atlas(ctx, texture)`. The renderer owns the texture.
+
 ## Native images
 
 The memory and file APIs operate without a GUI context. They detect PNG and JPEG from their signatures. Pass `NULL` for defaults or customize a copy of `w95_image_defaults()`. The optional last argument receives a static error message on failure and `NULL` on success.
@@ -80,6 +82,51 @@ The memory and file APIs operate without a GUI context. They detect PNG and JPEG
 `s_w95_bitmap` stores top-down gray, gray-alpha, RGB or straight RGBA samples, with `stride` and `size` in bytes. Decoding returns packed 8-bit pixels by default. Set `keep_16` to retain native-endian 16-bit PNG samples. Encoding accepts padded rows. JPEG composites alpha onto `background`, white by default. File operations are synchronous. Probing skips pixel decoding and cannot detect every corrupt stream.
 
 Use fresh output structs. The output owns its allocation independently of the input and retains its allocator callbacks. Free the result once, including when a later operation fails. Successful upload allows immediate CPU bitmap release. Check for a zero texture and use `w95_error(ctx)` to diagnose upload errors. [Formats, feature switches, limits and examples](docs/images.md)
+
+## CPU image resampling
+
+`w95_resample(&cache, &source, &view, output)` reads native, top-down samples and writes a packed, top-down array of doubles. It needs no GUI, image codec or GPU. Keep a zero-initialized `s_w95_resampler` for repeated calls. Optionally supply its `allocator` before first use. Call `w95_resampler_free(&cache)` to release all retained memory, including after a failure. Never copy a live cache or use it concurrently. `w95_resampler_bytes(&cache)` counts retained allocation sizes excluding allocator overhead, the source and your output.
+
+### Input, output and coordinates
+
+- In `s_w95_source`, set `width`, `height`, `data`, `format` and optionally `stride` in bytes. Zero stride means packed. Scalar formats are `W95_SAMPLE_U8`, `W95_SAMPLE_U16`, `W95_SAMPLE_F32` and `W95_SAMPLE_F64`, in native byte order. `W95_SAMPLE_RGB8` and `W95_SAMPLE_RGBA8` have three and four interleaved components. Each component is filtered independently in its original units. For color-correct compositing, supply linear, premultiplied samples and handle display transfer and alpha conversion in the application.
+- Alternatively, set `read(x, y, user)` to provide one double per native pixel. This takes precedence over the buffer. Optional `release(first, end, user)` reports blocks of up to 64 rows read from the source, excluding `end`. It can advise the operating system to evict mapped pages. A later filter pass can request the same data again.
+- In `s_w95_sampling`, set `width` and `height` to the output dimensions. Supply space for `width * height * channels` doubles, disjoint from the input. All input and output axes must be in 1 through 16,777,216. The function returns false on invalid parameters, arithmetic size overflow or allocation failure.
+- The upper left source edge is (0, 0). The center of sample (i, j) is (i + ½, j + ½). Output column k covers the interval from `x + k * step_x` to `x + (k + 1) * step_x`. Rows use `y` and `step_y` independently. Origins must be finite and steps must be finite and positive. One horizontal profile uses a height of one, `y = 0` and `step_y = 1`.
+- Empty intersections return NaN. Area sampling clips the footprint at the source boundary. Center-based filters clamp the sampling center to the outermost source centers, truncate their support to available pixels and normalize. NaN and infinite input samples contribute neither intensity nor weight. A zero remaining weight produces NaN. The output preserves negative values and overshoot. Apply windowing, color mapping, quantization and display gamma afterward.
+
+### Filters
+
+| `view.filter` | Behavior and trade-offs |
+| --- | --- |
+| `W95_FILTER_AUTO` (zero) | Chooses per axis. Reduction uses area averaging. Aligned unit steps copy the native samples. Fractional unit steps and enlargement use linear interpolation. |
+| `W95_FILTER_NEAREST` | Copies the sample containing the footprint center. Useful for pixel inspection. Reduction can fold fine texture into false patterns. |
+| `W95_FILTER_AREA` | Weights finite samples by their exact rectangular overlap. Conserves the mean of fully covered regions to floating-point precision. A box filter has sidelobes, so some aliasing can remain. |
+| `W95_FILTER_BILINEAR` | Uses triangular weights. Smooth, with some loss of fine contrast. |
+| `W95_FILTER_BICUBIC` | Catmull–Rom cubic, radius two. Sharper edges can come with ringing and overshoot. |
+| `W95_FILTER_LANCZOS2`, `W95_FILTER_LANCZOS3`, `W95_FILTER_LANCZOS4` | Windowed sinc with the selected radius. Larger supports increase cost and can produce halos. |
+| `W95_FILTER_GAUSSIAN` | Gaussian low-pass sampled at the output centers, truncated at four standard deviations. Set `sigma` in 0.1 through 8, or zero for 0.6. Stronger smoothing suppresses more aliasing and more real texture. |
+
+During reduction, linear, cubic, Lanczos and Gaussian supports widen by the step along each axis. `disable_aa = true` disables widening and changes automatic reduction to direct bilinear sampling. Explicit area and nearest retain their definitions.
+
+### Caching and navigation
+
+Every call starts from source samples. Set `source.revision` to a nonzero generation and change it whenever the input or callback result changes, including when recycling a buffer address. Zero disables reuse of sample data across calls. Mapping and weight arrays can still be reused.
+
+Small sources use an 8 MiB allowance for scalar values and optional short prefix integrals. Large sources normally stream visible rows through a rolling buffer. Wide kernels reuse horizontally filtered rows up to a 4 MiB target, with room for at least one row. For expensive scalar callbacks, set `cache.sample_budget` to a byte budget covering `source.width * source.height * sizeof(double)` to retain the selected native scalar field. A stable revision is required. The allocation fills lazily as spans become visible. Zero disables this extra storage. Mapping tables, coverage metadata and scratch buffers are separate from that budget.
+
+Use `w95_image_fit(&t, source.width, source.height, width, height, W95_FIT_IMAGE)` to center an `s_w95_image_transform` within the viewport. Other modes are `W95_FIT_WIDTH`, `W95_FIT_HEIGHT` and pixel-aligned `W95_FIT_ACTUAL`. `w95_image_zoom(&t, cursor_x, cursor_y, new_scale)` holds the viewport-relative cursor location fixed. `w95_image_pan(&t, dx, dy)` translates by viewport pixels. Use pixel centers for mouse positions.
+
+```c
+s_w95_sampling view = {
+    .width = width, .height = height,
+    .x = -t.x / t.scale, .y = -t.y / t.scale,
+    .step_x = 1.0 / t.scale, .step_y = 1.0 / t.scale
+};
+bool ok = w95_resample(&cache, &source, &view, output);
+```
+
+See the [example](demo_resample.c) and [accuracy and performance checks](docs/resampling.md).
 
 ## MDI windows, menus and popups
 
@@ -148,7 +195,7 @@ Controls consume a slot in the active layout when submitted. Give ID-only contro
 
 Submit `w95_file_dialog` as a modal window each frame while its open flag is set. Pass `W95_FILE_OPEN` or `W95_FILE_SAVE`, a writable directory ID and a null-terminated filename buffer with its capacity. These are working values while the dialog is open. Act on them when the function returns `W95_DIALOG_YES`. Cancel, Escape and the title-bar close button return `W95_DIALOG_CANCEL`. The dialog clears the open flag on either result.
 
-The provider callback takes a directory ID and fills an `s_w95_file_listing` with the location label, parent ID, count and array of unique nonempty entry names. The optional parallel `directories` array maps each folder to a nonnegative ID and each file to a negative value. Leave that array null for a directory containing only files. Set `parent` to `-1` at the root. Optional folder and file images appear in icon view. Supply `breadcrumbs` and `breadcrumb_count` for a navigable location bar. Keep the listing data valid until the next provider call and return false for an unreadable directory.
+The provider callback takes a directory ID and fills an `s_w95_file_listing` with the location label, parent ID, count and array of unique nonempty entry names. The optional parallel `directories` array maps each folder to a nonnegative ID and each file to a negative value. Leave that array null for a directory containing only files. Set `parent` to `-1` at the root. Icon view and Details use the stock folder and document icons. Set `folder_image` or `file_image` to override either image. Supply `breadcrumbs` and `breadcrumb_count` for a navigable location bar. Keep the listing data valid until the next provider call and return false for an unreadable directory.
 
 Users can browse icons or details, enter folders, go up, or type a filename. Open accepts an existing file. Save accepts a new name and asks for confirmation before returning an existing file. Name matching is case-sensitive and names are single components. The host performs the actual read or write. The Widget Gallery's **Open and save files** page demonstrates the full flow with in-memory documents.
 
@@ -307,6 +354,31 @@ For a triangular mesh, provide `indices` and `triangles` in place of grid dimens
 Optional `colors[count]` overrides the layer's `color`. Otherwise a nonempty `color_range` maps Z to the plot colormap. Omit both to use series colors. Grid surfaces and contours use the cell's top-left color for explicit per-sample colors. Indexed faces use the first vertex's color and indexed wireframe edges use the lower-indexed endpoint's color. Color-mapped surfaces sample triangle mean height. Filled contour bands use the interval colormap. Boxes show their camera-facing sides with distinct shading. Fitting includes projected geometry, including box footprints, vector endpoints, and stem baselines. Missing coordinates are skipped.
 
 Rendering uses the existing 2D triangle backend. In scenes with 3D bars, the renderer uses the planes of the visible column faces to order overlapping geometry from back to front. For heavily intersecting scenes, each scene has a subdivision work and memory limit. Remaining pieces use approximate depth order when the limit is reached. In other scenes it sorts primitives by mean camera depth, preserving input order for ties. Intersecting surfaces can require subdivision for exact occlusion. Separate series keep the plot's ordinary series order. The metrics count source points or indexed faces visited during drawing and primitives that emitted visible geometry.
+
+#### Per-pixel depth and picking
+
+For intersecting meshes, `s_w95_raster3` is an alternative drawing target with a depth test at each pixel. This API also works without a GUI context or image codecs. The caller supplies tightly packed row-major arrays of `width * height` elements. Each color element occupies four RGBA bytes, each depth one double, and each optional picking ID one `uint32_t`. Ensure the dimensions fit all buffers. No pointers are retained after a call.
+
+1. Initialize the arrays with `w95_raster3_clear(&raster, background)`. This sets the background RGBA, depth to negative infinity and IDs to zero. A missing required array or invalid dimensions return false.
+2. Use `w95_project3` for the camera transform. Map its XY output to local top-down pixels and keep the returned depth as Z. Submit `w95_raster3_triangle` and `w95_raster3_line` with these screen-space points, a color and an object ID. Faces accept either winding and sample at pixel centers. Single-pixel lines sample along their major axis. Both are clipped to the buffer and interpolate depth linearly. Nonfinite coordinates and zero-area triangles are skipped. The nearest fragment wins, with later submissions winning exact depth ties.
+3. Use `w95_raster3_pick(&raster, x, y)` with local integer pixel coordinates. It returns zero outside the target or when the ID array is omitted. Reserve ID zero for the background and unselectable shapes. Partial alpha uses 16-level screen-door coverage phased by ID. Covered pixels become opaque and gaps preserve underlying color, depth and picking. This makes coverage independent of draw order for distinct depths. It does not simulate optical blending.
+4. Display using `w95_viewport` and `w95_picture` with a texture uploaded from `raster.rgba`. See [custom views](docs/layout.md#custom-views) for input routing and texture lifetime.
+
+For example, the following fills a depth-tested target with crossing faces. The sloping surface is visible on the right, the flat surface on the left.
+
+```c
+uint8_t rgba[64 * 64 * 4];
+double depth[64 * 64];
+uint32_t ids[64 * 64];
+s_w95_raster3 buffer = {64, 64, rgba, depth, ids};
+
+if(w95_raster3_clear(&buffer, W95_RGBA(0, 0, 0, 255))){
+    w95_raster3_triangle(&buffer, (s_w95_point3){0, 0, -1}, (s_w95_point3){64, 0, 1}, (s_w95_point3){32, 64, 0}, W95_COLOR_RED, 1u);
+    w95_raster3_triangle(&buffer, (s_w95_point3){0, 0, 0}, (s_w95_point3){64, 0, 0}, (s_w95_point3){32, 64, 0}, W95_COLOR_BLUE, 2u);
+    uint32_t picked = w95_raster3_pick(&buffer, 40, 12);
+    assert(picked == 1u);
+}
+```
 
 ### Distributions and binned observations
 

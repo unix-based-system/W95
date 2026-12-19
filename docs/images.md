@@ -17,7 +17,7 @@ Use **Open image…** in the toolbar or File menu, or **Load PNG/JPEG…** in th
 
 In the browser, the system file chooser passes the selected bytes to the same W95 decoder entirely on your device. Canceling or choosing a corrupt image preserves the previous preview. The selected filename appears next to the load button. **Output format** controls the preview and export independently of the input format.
 
-The demo embeds the [PNG icon sheet](../assets/demo-icons.png) in both Makefile builds using `od` and `awk`. Its rows hold 32, 24 and 16 pixel icons. W95 decodes and uploads a single texture. A manual build of `demo.c` without `DEMO_EMBED_ICONS` reads the PNG relative to the working directory. Builds without PNG decoding keep the small indexed icons.
+W95 embeds the [desktop icon sheet](../assets/demo-icons.png) in its single header. The OpenGL renderer uploads it once and the demo shares that texture with file dialogs. Its rows hold 32, 24 and 16 pixel icons. Builds without PNG decoding use the indexed artwork at the same atlas coordinates.
 
 ## Load and display an icon or photo
 

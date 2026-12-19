@@ -79,6 +79,26 @@ void test_file_dialog(void){
     s_w95_input enter = {.key = {[W95_KEY_ENTER] = true}};
     s_w95_input escape = {.key = {[W95_KEY_ESCAPE] = true}};
     assert(file_frame(ctx, &t, (s_w95_input){0}) == W95_DIALOG_NONE);
+    w95_bind_icon_atlas(ctx, 19);
+    assert(file_frame(ctx, &t, (s_w95_input){0}) == W95_DIALOG_NONE);
+    s_w95_draw_data draw = w95_draw_data(ctx);
+    s_w95_image folder = w95_stock_icon(ctx, W95_ICON_FOLDER, 24, 1);
+    s_w95_image page = w95_stock_icon(ctx, W95_ICON_PAGE, 24, 1);
+    int folders = 0, pages = 0;
+
+    for(size_t i = 0; i < draw.command_count; ++i){
+        const s_w95_command *cmd = &draw.commands[i];
+
+        if(cmd->texture == 19){
+            for(size_t j = 0; j < cmd->count; j += 6){
+                const s_w95_vertex *v = &draw.vertices[draw.indices[cmd->first + j]];
+                folders += v->u == folder.u0 && v->v == folder.v0;
+                pages += v->u == page.u0 && v->v == page.v0;
+            }
+        }
+    }
+
+    assert(folders == 2 && pages == 2);
     file_type(ctx, &t, "Missing.txt");
     assert(file_frame(ctx, &t, enter) == W95_DIALOG_NONE && t.open);
     file_type_match(ctx, &t, "Notes.txt");

@@ -348,6 +348,102 @@ static void spatial_indexed(s_w95 *ctx){
 
 /*========================================================================*/
 
+static void spatial_raster(void){
+    enum{
+        SIDE = 16,
+        N = SIDE * SIDE
+    };
+
+    double depth[N];
+    uint8_t rgba[N * 4];
+    uint32_t ids[N];
+    s_w95_raster3 raster = {SIDE, SIDE, rgba, depth, ids};
+    const s_w95_point3 a = {-8, -8, -16}, b = {32, -8, 24}, c = {-8, 32, -16};
+    const s_w95_point3 d = {-8, -8, 0}, e = {32, -8, 0}, f = {-8, 32, 0};
+
+    for(int reverse = 0; reverse < 2; ++reverse){
+        assert(w95_raster3_clear(&raster, W95_RGBA(1, 2, 3, 4)));
+
+        if(reverse){
+            w95_raster3_triangle(&raster, d, e, f, W95_COLOR_RED, 1u);
+        }
+
+        w95_raster3_triangle(&raster, a, c, b, W95_COLOR_BLUE, 2u);
+
+        if(!reverse){
+            w95_raster3_triangle(&raster, d, e, f, W95_COLOR_RED, 1u);
+        }
+
+        for(int x = 0; x < SIDE; ++x){
+            assert(w95_raster3_pick(&raster, x, 2) == (x < 8 ? 1u : 2u));
+            assert(fabs(depth[2 * SIDE + x] - fmax(0.0, x - 7.5)) < 1e-10);
+        }
+
+        assert(rgba[0] == (W95_COLOR_RED >> 24) && rgba[4 * 13 + 2] == ((W95_COLOR_BLUE >> 8) & 255u));
+        assert(!w95_raster3_pick(&raster, 15, 15));
+        assert(!w95_raster3_pick(&raster, 16, 0));
+        assert(!w95_raster3_pick(&raster, 0, -1));
+        w95_raster3_line(&raster, (s_w95_point3){-1e9, 2, 2}, (s_w95_point3){1e9, 2, 2}, W95_COLOR_YELLOW, 3u);
+        assert(w95_raster3_pick(&raster, 0, 2) == 3u && w95_raster3_pick(&raster, 11, 2) == 2u);
+        w95_raster3_line(&raster, (s_w95_point3){11, 2, 4}, (s_w95_point3){11, 2, 10}, W95_COLOR_YELLOW, 4u);
+        assert(w95_raster3_pick(&raster, 11, 2) == 4u && depth[2 * SIDE + 11] == 10.0);
+    }
+
+    assert(w95_raster3_clear(&raster, 0u));
+    w95_raster3_triangle(&raster, a, a, b, W95_COLOR_YELLOW, 1u);
+    w95_raster3_triangle(&raster, (s_w95_point3){NAN, 1, 2}, b, c, W95_COLOR_YELLOW, 1u);
+    w95_raster3_line(&raster, (s_w95_point3){0, INFINITY, 0}, c, W95_COLOR_BLUE, 1u);
+    w95_raster3_triangle(&raster, a, b, c, W95_RGBA(10, 20, 30, 128), 2u);
+    int covered = 0;
+
+    for(int i = 0; i < SIDE; ++i){
+        assert(ids[i] != 1u);
+        covered += ids[i] == 2u;
+    }
+
+    assert(covered == SIDE / 2);
+    raster.ids = NULL;
+    assert(w95_raster3_clear(&raster, 0u));
+    w95_raster3_triangle(&raster, a, b, c, W95_COLOR_GREEN, 1u);
+    assert(!w95_raster3_pick(&raster, 0, 0));
+    raster.width = -1;
+    assert(!w95_raster3_clear(&raster, 0u));
+}
+
+/*========================================================================*/
+
+static void spatial_viewport(s_w95 *ctx){
+    for(int frame = 0; frame < 5; ++frame){
+        s_w95_input input = {.mx = frame == 3 ? 280 : 120, .my = 110, .wheel_y = 2};
+        input.pressed[0] = frame == 2;
+        input.down[0] = frame == 2 || frame == 3;
+        input.released[0] = frame == 4;
+        w95_begin_frame(ctx, 360, 240, &input);
+
+        for(int i = 0; i < 2; ++i){
+            bool open = true;
+            const char *title = i ? "Front" : "Back";
+            assert(w95_begin_window(ctx, title, (s_w95_rect){20 + 40 * i, 20, 180, 160}, &open, W95_WINDOW_DEFAULT));
+            s_w95_viewport view = w95_viewport(ctx, "Scene", true);
+
+            if(frame >= 2){
+                assert(view.action.hovered == (i && frame != 3));
+                assert(view.wheel == (i && frame != 3 ? 2 : 0));
+                assert(view.action.held == (i && frame < 4));
+                assert(view.action.released == (i && frame == 4));
+            }
+
+            w95_end_window(ctx);
+        }
+
+        assert(w95_input(ctx)->wheel_y == (frame == 3 ? 2 : 0) || frame < 2);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+}
+
+/*========================================================================*/
+
 void test_plot_spatial(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
@@ -363,5 +459,7 @@ void test_plot_spatial(void){
     spatial_partitioned_arrow(ctx);
     spatial_grid(ctx);
     spatial_indexed(ctx);
+    spatial_raster();
+    spatial_viewport(ctx);
     w95_destroy(ctx);
 }
