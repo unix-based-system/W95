@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Appearance and widgets
+
+- Added [per-context themes](docs/themes.md) with built-in classic and dark colors, custom registration, runtime switching and nested style scopes. Classic remains the default. Appearance previews the built-ins and Spruce on desktop and WebAssembly. The View menu also toggles dark mode.
+- Integrated editor tokens, links, focus and disabled ink, table selections, plot decorations, node grids and optional dark socket and link colors. Overflowing tab strips reveal a newly selected page.
+- Documented the retained [node editor](API.md#node-editor) and its standalone two-canvas example, including typed connections, grouping, layout-only and read-only interaction, dependency tracing, minimap and selected diagram export. The standalone viewport raster supports depth testing and object IDs.
+
+### Scientific plotting
+
+- Added [interactive XYZ scenes](docs/plots3d.md) with independent legend keys, typed and strided data, paths, point clouds, regular and indexed surfaces, contours, independent triangles and quads, image planes, anchored text, bars, stems, vectors and voxels. Existing orthographic submissions remain available.
+- Added [arcball cameras](docs/camera.md), orthographic and perspective lenses, preset and linked views, XYZ ticks and scales, physical aspect controls, projection and inverse conversion, visible object and face inspection, selection callbacks, distance and vector angle helpers.
+- Added indexed solids of revolution, per-vertex and per-face styling, flat and smooth directional lighting, wire overlays, backface culling, a clip box and multiple planes. Opaque samples use a CPU depth test. Translucent samples use approximate stippled coverage.
+- Expanded [scalar colors and legends](docs/colormaps.md) with 16 built-in palettes, custom ramps, reusable linear and log scales, invalid and out-of-range policies, interactive colorbars, marker outlines, directional symbols, outside legends, isolation and visibility menus.
+- Added [PNG and JPEG plot capture](docs/images.md#save-an-individual-plot), arbitrary-size geometry rendering and [streaming CSV and OBJ export](docs/geometry-export.md). The gallery now includes 95 examples. Open [Surface survey](https://unix-based-system.github.io/W95/?scene) or run `build/demo --scene`.
+
+### Performance, configuration and verification
+
+- Reject offscreen scatter markers and surfaces before sorting eligible orthographic geometry. Reuse static color, depth and picking buffers with explicit scene revisions. [Measurements and trade-offs](docs/plot-performance.md)
+- Reduced retained storage in callback table cells and setup allocations for unlabelled node links. The new port color option increases per-port storage. [UI benchmark](docs/ui-performance.md)
+- Added independent `W95_NO_NODES`, `W95_NO_RESAMPLE` and `W95_NO_SCENE3` switches and C++11 caller checks. Recompile all translation units with the same configuration. Public style, plot and graph descriptors gained fields. Node canvas colors of zero inherit the active theme.
+- Added public-header regressions, CPU benchmarks, dark and classic gallery captures and WebGL checks for switching, projection and decoding exported plots. [Verification and limitations](docs/verification.md)
+
+### Earlier changes
+
 - Added CPU resampling for linear scalar, RGB and RGBA data, with exact fractional area averages, selectable reconstruction filters and cursor-centered viewport transforms. [API](API.md#cpu-image-resampling) · [Example and benchmarks](docs/resampling.md)
 
 - Open local PNG and JPEG files from the demo's File menu, toolbar or image gallery. Desktop builds use a W95 file dialog and WebAssembly uses the browser's file chooser. A new PNG sheet provides eight desktop icons in three sizes.
