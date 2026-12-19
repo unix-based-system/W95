@@ -113,7 +113,7 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
         state->view.perspective = example == 2;
         state->view.zoom = 1.04;
         state->palette = example == 0 ? 4 : 0;
-        state->lighting = example == 2;
+        state->lighting = example == 0 || example == 2;
         state->cut = 0.35f;
         state->initialized = true;
     }
@@ -125,6 +125,7 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
     uint8_t image[CAPACITY * 4];
     s_w95_point3 vertices[4][420], normals[4][420];
     uint32_t indices[4][2400];
+    s_w95_point3 station = {-0.77, -0.5, 0.72};
     s_w95_point3 plane[] = {{-1, 1, -0.75}, {1, 1, -0.75}, {1, -1, -0.75}, {-1, -1, -0.75}};
     s_w95_point3 quad[] = {{-1, 0.72, -0.75}, {1, 0.72, -0.75}, {1, 0.72, 0.6}, {-1, 0.72, 0.6}};
     s_w95_point3 fin[] = {{-0.7, -0.6, -0.75}, {0.4, -0.45, -0.75}, {0, 0.3, 0.7}};
@@ -175,7 +176,7 @@ static void gallery_scene(s_w95 *ctx, s_demo_gallery *g, int example){
         objects[count++] = (s_w95_object3){.series = {.label = "Samples", .color = W95_COLOR_YELLOW, .marker = W95_MARKER_DIAMOND,
             .marker_outline = w95_plot_style(ctx)->axis, .marker_size = 5}, .data = {.kind = W95_3D_SCATTER, .points = probes, .count = 6}};
         objects[count++] = (s_w95_object3){.series = {.label = "Label", .flags = W95_SERIES_NO_LEGEND},
-            .data = {.kind = W95_3D_TEXT, .points = probes, .count = 1}, .text = "  P1"};
+            .data = {.kind = W95_3D_TEXT, .points = &station, .count = 1}, .text = "Survey"};
     }
 
     if(example == 1){

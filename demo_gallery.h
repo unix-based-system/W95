@@ -1144,7 +1144,7 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
     }
 
     char line[192];
-    snprintf(line, sizeof(line), "%.1f FPS    Plot CPU %.3f ms    Render CPU %.3f ms    %zu points processed    %zu visible",
+    snprintf(line, sizeof(line), "%.1f FPS    Plot CPU %.3f ms    Render CPU %.3f ms    %zu processed    %zu visible samples or primitives",
              fps, g->plot_ms, render_ms, g->metrics.processed, g->metrics.visible);
     w95_label(ctx, line);
     snprintf(line, sizeof(line), "%zu plot vertices    %zu indices    %zu commands    %zu KiB GUI memory    %zu KiB benchmark buffer",
