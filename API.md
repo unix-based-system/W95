@@ -504,6 +504,8 @@ Initialize `s_w95_view3 camera = w95_view3_default();` once. Retain the camera a
 | Call | Contract |
 | --- | --- |
 | `w95_plot_scene3(ctx, &scene, objects, count)` | Submit once as the first item after a successful plot begin. Returns false outside submission, after another item, on invalid descriptors or on registration failure. Always end a successfully opened plot. Rendering and input run at plot end. Read `scene.area`, `hovered`, `selected` and `cache_hit` afterward. |
+| `w95_plot_id(ctx)` | Returns the current plot ID between a successful begin and end. Returns zero otherwise. Querying the ID does not consume another occurrence of the label. |
+| `w95_scene3_drop_cache(ctx, plot_id)` | Releases that plot’s retained raster and cache key. Returns false for a null context, absent cache or during any active plot, including replay callbacks. Leaves the camera, plot state, host textures and other plots alone. |
 | `w95_scene3_render(ctx, &scene, objects, count, &raster, background)` | Clears and renders geometry at the supplied raster resolution. Returns false for invalid input or projection. Borrows all arguments during the call. Uses series visibility flags and omits interactive decorations and text. Supply an ID buffer for picking. |
 | `w95_scene3_pick(&scene, objects, count, &raster, x, y, &hit)` | Queries a local integer pixel with the same view, object order and data used for rendering. Returns false on invalid input or a miss. A valid `s_w95_hit3` contains zero-based object and element indices, a data-space point and a scalar. Quads and grid cells each have two triangle IDs. |
 

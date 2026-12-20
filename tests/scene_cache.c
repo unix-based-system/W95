@@ -16,6 +16,7 @@ typedef struct{
     s_w95_view3 view;
     s_w95_input input;
     const char *plot;
+    s_w95_id id;
     int width;
     int height;
     int visibility;
@@ -78,6 +79,8 @@ static bool frame(s_w95 *ctx, s_case *test, bool expected_hit){
     w95_begin_frame(ctx, test->width, test->height, &test->input);
     w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y.policy = W95_SIZE_EXPANDING});
     assert(w95_plot_begin(ctx, test->plot, 0));
+    test->id = w95_plot_id(ctx);
+    assert(test->id && !w95_scene3_drop_cache(ctx, test->id));
     assert(w95_plot_scene3(ctx, &test->scene, &test->object, 1));
 
     if(test->visibility){
@@ -227,8 +230,21 @@ static void check_cache(void){
     test.scene.hide_axes = true;
     assert(frame(ctx, &test, true));
 
+    const s_w95_id first = test.id;
     test.plot = "Other";
     assert(frame(ctx, &test, false));
+    const s_w95_id second = test.id;
+    const size_t both = w95_memory_used(ctx);
+
+    assert(!w95_plot_id(NULL) && !w95_plot_id(ctx));
+    assert(first != second && !w95_scene3_drop_cache(NULL, first));
+    assert(!w95_scene3_drop_cache(ctx, 0));
+    assert(w95_scene3_drop_cache(ctx, second));
+    assert(w95_memory_used(ctx) < both && !w95_scene3_drop_cache(ctx, second));
+    test.plot = "View";
+    assert(frame(ctx, &test, true) && test.id == first);
+    test.plot = "Other";
+    assert(frame(ctx, &test, false) && test.id == second);
     test.plot = "View";
     assert(frame(ctx, &test, true));
     test.width += 30;

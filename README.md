@@ -1247,6 +1247,20 @@ On one Linux x86-64 system, rejecting offscreen geometry before sorting reduced 
 
 For a stationary depth-tested scene, set a nonzero data revision and increment it whenever borrowed data changes. The [scene cache](docs/scene-cache.md) trades roughly 16 bytes per pixel per plot for reuse of color, depth and IDs. Keep revision zero for continuously changing data. The **Voxels** and **3D columns** examples reuse the last image after you stop zooming. The [zoom benchmark](docs/scene-cache.md#zoom-and-redraw-cost) measures the cost of a fresh render at several magnifications.
 
+When a window closes, release its cached scene without drawing the window again. Save the plot ID in the window state during submission. The application still owns any uploaded texture.
+
+```c
+if(w95_plot_begin(ctx, "Survey", 0)){
+    window->plot_id = w95_plot_id(ctx);
+    w95_plot_scene3(ctx, &scene, objects, count);
+    w95_plot_end(ctx);
+}
+
+if(closing){
+    w95_scene3_drop_cache(ctx, window->plot_id);
+}
+```
+
 ### Every live plot-gallery example
 
 The following names match the gallery's selectors.
