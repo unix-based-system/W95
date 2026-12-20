@@ -153,6 +153,8 @@ make
 make run
 ```
 
+Run `make release` to build the desktop demo in the project root with `-O2` by default and assertions disabled. Launch it with `./demo`. The usual `make` and `make run` commands still use `build/demo`.
+
 Run `build/demo --scale 2` for two physical pixels per logical pixel. The initial window is 960 × 652. The demo starts with a Marine Blue desktop and window shadows off. Its MDI workspace follows the client area as the application is resized. You can drag or resize a restored child across any workspace edge. Select its button on the task strip above the status bar to restore it or bring an off-screen title bar back into reach.
 
 ### Configure the library
@@ -1287,8 +1289,8 @@ The following names match the gallery's selectors.
 | `make smoke` | Renders three frames each of Desktop Explorer and the integrated Node Editor in hidden GLFW windows and checks for errors. |
 | `make widgets-smoke` | Renders all widget families in a hidden GLFW window at two GUI scales, including the combined workspace. |
 | `make gallery-smoke` | Opens a hidden GLFW window, exercises the gallery examples at two window sizes and GUI scales, and checks the emitted geometry and OpenGL status. Also starts a compact dark survey at 2× scale. |
-| `make clean` | Remove known Makefile outputs from the selected build directory. |
-| `make distclean` | Delete the entire default `build/` directory, including any local files inside it. Refuses custom `BUILD` paths. |
+| `make clean` | Remove the root `demo` executable and known Makefile outputs from the selected build directory. |
+| `make distclean` | Delete the root `demo` executable and the entire default `build/` directory, including any local files inside it. Refuses custom `BUILD` paths. |
 
 The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the strict build in a fresh output directory, run `make BUILD=build/strict CFLAGS='-O2 -Werror' all test test-gl`. Verification covers Linux x86-64 with GCC and Clang, Chrome with WebAssembly and WebGL 2, and Windows x86-64 object compilation with MinGW-w64. Windows runtime, macOS, 32-bit x86 and ARM targets were not tested in this update. [Verification record](docs/verification.md)
 

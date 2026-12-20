@@ -10358,6 +10358,21 @@ static void w95_dialog_dismiss(s_w95 *ctx, bool *open){
 
 /*========================================================================*/
 
+static int w95_dialog_height(const s_w95 *ctx, int text_h, int controls){
+    int64_t row_h = (int64_t)ctx->style.control_h + ctx->style.spacing;
+
+    return w95_coord(text_h + controls * row_h + ctx->style.title_h + 2 * ctx->style.padding + 12);
+}
+
+/*========================================================================*/
+
+static void w95_dialog_button_cell(s_w95 *ctx, int row, int column){
+    w95_layout_next_cell(ctx, (s_w95_cell){.row = row, .column = column});
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
+}
+
+/*========================================================================*/
+
 static e_w95_dialog_result w95_dialog_box(s_w95 *ctx, const char *title, const char *message, bool *open, bool confirm){
     if(!ctx || !title || !open || !*open){
         return W95_DIALOG_NONE;
@@ -10374,7 +10389,7 @@ static e_w95_dialog_result w95_dialog_box(s_w95 *ctx, const char *title, const c
         int width = w95_min(area.w, w95_clamp(w95_coord((int64_t)w95_text_width(ctx, text) + 52), 248, 460));
         int inner = w95_max(1, width - 6 - 2 * ctx->style.padding);
         int text_h = w95_label_height(text, strlen(text), inner, true, INT_MAX);
-        int height = w95_min(area.h, w95_coord((int64_t)text_h + ctx->style.title_h + ctx->style.control_h + 2 * ctx->style.padding + ctx->style.spacing + 12));
+        int height = w95_min(area.h, w95_dialog_height(ctx, text_h, 1));
         initial = (s_w95_rect){area.x + (area.w - width) / 2, area.y + (area.h - height) / 2, width, height};
 
         if(initialized){
@@ -10395,18 +10410,15 @@ static e_w95_dialog_result w95_dialog_box(s_w95 *ctx, const char *title, const c
         w95_layout_next_cell(ctx, (s_w95_cell){.column_span = columns});
         w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_IGNORED});
         w95_label_ex(ctx, text, W95_LEFT, ctx->style.text, 0, true);
-        w95_layout_next_cell(ctx, (s_w95_cell){.row = 1});
-        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
+        w95_dialog_button_cell(ctx, 1, 0);
         bool yes = w95_button_ex(ctx, confirm ? "Yes" : "OK", W95_BUTTON_DEFAULT);
         bool no = false;
         bool cancel = false;
 
         if(confirm){
-            w95_layout_next_cell(ctx, (s_w95_cell){.row = 1, .column = 1});
-            w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
+            w95_dialog_button_cell(ctx, 1, 1);
             no = w95_button(ctx, "No");
-            w95_layout_next_cell(ctx, (s_w95_cell){.row = 1, .column = 2});
-            w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
+            w95_dialog_button_cell(ctx, 1, 2);
             cancel = w95_button(ctx, "Cancel");
         }
 
@@ -10860,7 +10872,14 @@ static void w95_item_check_mark(s_w95 *ctx, s_w95_rect mark, int value, bool dis
     int d = mark.w;
     s_w95_color ink = disabled ? ctx->style.disabled : ctx->style.text;
     w95_fill(ctx, mark, disabled || held ? ctx->style.face : ctx->style.field);
-    w95_bevel(ctx, mark, true);
+
+    if(ctx->style.dark_palette){
+        //<----- keep all four edges visible when the panel and checkbox share the field color.
+        w95_outline(ctx, mark, disabled ? ctx->style.light : ctx->style.highlight);
+        w95_border(ctx, w95_inset(mark, 1), ctx->style.dark, ctx->style.light);
+    }else{
+        w95_bevel(ctx, mark, true);
+    }
 
     if(value == 2){
         w95_fill(ctx, w95_inset(mark, 3), ctx->style.disabled);
@@ -15972,8 +15991,10 @@ e_w95_dialog_result w95_input_dialog(s_w95 *ctx, const char *title, bool *open, 
     }
 
     bool appearing;
+    const char *message = draft->message ? draft->message : title;
+    int text_h = w95_label_height(message, strlen(message), 0, false, INT_MAX);
 
-    if(!w95_dialog_begin(ctx, title, open, modal, true, 330, 158, &appearing)){
+    if(!w95_dialog_begin(ctx, title, open, modal, true, 330, w95_dialog_height(ctx, text_h, 2), &appearing)){
         return *open ? W95_DIALOG_NONE : W95_DIALOG_CANCEL;
     }
 
@@ -15983,7 +16004,7 @@ e_w95_dialog_result w95_input_dialog(s_w95 *ctx, const char *title, bool *open, 
     size_t first = ctx->focus_count;
     w95_layout_grid(ctx, 2);
     w95_layout_next_cell(ctx, (s_w95_cell){.column_span = 2});
-    w95_label(ctx, draft->message ? draft->message : title);
+    w95_label(ctx, message);
 
     w95_layout_next_cell(ctx, (s_w95_cell){.row = 1, .column_span = 2});
 
@@ -16029,10 +16050,10 @@ e_w95_dialog_result w95_input_dialog(s_w95 *ctx, const char *title, bool *open, 
 
     w95_dialog_focus(ctx, first, appearing);
     w95_set_disabled(ctx, disabled || !valid);
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = 2});
+    w95_dialog_button_cell(ctx, 2, 0);
     bool accept = w95_button_ex(ctx, "OK", W95_BUTTON_DEFAULT);
     w95_set_disabled(ctx, disabled);
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = 2, .column = 1});
+    w95_dialog_button_cell(ctx, 2, 1);
     bool cancel = w95_button(ctx, "Cancel");
     e_w95_dialog_result result = W95_DIALOG_NONE;
 
@@ -16059,12 +16080,15 @@ e_w95_dialog_result w95_progress_dialog(s_w95 *ctx, const char *title, bool *ope
     }
 
     bool appearing;
+    const char *text = message ? message : title;
+    int text_h = w95_label_height(text, strlen(text), 0, false, INT_MAX);
+    int height = w95_dialog_height(ctx, text_h, cancellable ? 2 : 1);
 
-    if(!w95_dialog_begin(ctx, title, open, modal, cancellable, 320, cancellable ? 140 : 112, &appearing)){
+    if(!w95_dialog_begin(ctx, title, open, modal, cancellable, 320, height, &appearing)){
         return *open ? W95_DIALOG_NONE : W95_DIALOG_CANCEL;
     }
 
-    w95_label(ctx, message ? message : title);
+    w95_label(ctx, text);
 
     if(fraction >= 0){
         w95_progress(ctx, fraction);
@@ -16072,7 +16096,13 @@ e_w95_dialog_result w95_progress_dialog(s_w95 *ctx, const char *title, bool *ope
         w95_activity(ctx, 12);
     }
 
-    bool cancel = cancellable && (w95_button(ctx, "Cancel") || (!appearing && !ctx->disabled && w95_wm_keys(ctx) && ctx->input.key[W95_KEY_ESCAPE]));
+    bool cancel = false;
+
+    if(cancellable){
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
+        cancel = w95_button(ctx, "Cancel") || (!appearing && !ctx->disabled && w95_wm_keys(ctx) && ctx->input.key[W95_KEY_ESCAPE]);
+    }
+
     e_w95_dialog_result result = cancel ? W95_DIALOG_CANCEL : fraction >= 1 ? W95_DIALOG_YES : W95_DIALOG_NONE;
 
     if(result != W95_DIALOG_NONE){
@@ -16092,51 +16122,55 @@ e_w95_find_action w95_find_dialog(s_w95 *ctx, const char *title, bool *open, boo
     }
 
     bool appearing, replace = draft->replacement && draft->replacement_capacity;
+    int label_h = W95_FONT_LINE + 1;
+    int text_h = replace ? 2 * label_h + ctx->style.spacing : label_h;
+    int height = w95_dialog_height(ctx, text_h, replace ? 4 : 3);
 
-    if(!w95_dialog_begin(ctx, title, open, modal, true, 340, replace ? 220 : 174, &appearing)){
+    if(!w95_dialog_begin(ctx, title, open, modal, true, 340, height, &appearing)){
         return *open ? W95_FIND_NONE : W95_FIND_CLOSED;
     }
 
     bool keys = !appearing && !ctx->disabled && w95_wm_keys(ctx);
     size_t first = ctx->focus_count;
-    w95_layout_grid(ctx, 4);
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = 0, .column = 0, .column_span = 4});
+    int columns = replace ? 4 : 2;
+    w95_layout_grid(ctx, columns);
+    w95_layout_next_cell(ctx, (s_w95_cell){.row = 0, .column = 0, .column_span = columns});
     w95_label(ctx, "Find what");
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = 1, .column = 0, .column_span = 4});
+    w95_layout_next_cell(ctx, (s_w95_cell){.row = 1, .column = 0, .column_span = columns});
     w95_edit(ctx, "Find text", draft->query, draft->query_capacity, false);
 
     w95_dialog_focus(ctx, first, appearing);
     bool text_focus = ctx->focus_count > first && ctx->focus == ctx->focus_list[first].id;
 
     if(replace){
-        w95_layout_next_cell(ctx, (s_w95_cell){.row = 2, .column = 0, .column_span = 4});
+        w95_layout_next_cell(ctx, (s_w95_cell){.row = 2, .column = 0, .column_span = columns});
         w95_label(ctx, "Replace with");
         size_t field = ctx->focus_count;
-        w95_layout_next_cell(ctx, (s_w95_cell){.row = 3, .column = 0, .column_span = 4});
+        w95_layout_next_cell(ctx, (s_w95_cell){.row = 3, .column = 0, .column_span = columns});
         w95_edit(ctx, "Replacement", draft->replacement, draft->replacement_capacity, false);
         text_focus |= ctx->focus_count > field && ctx->focus == ctx->focus_list[field].id;
     }
 
     int options_row = replace ? 4 : 2;
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = options_row, .column = 0, .column_span = 2});
+    w95_layout_next_cell(ctx, (s_w95_cell){.row = options_row, .column = 0, .column_span = columns / 2});
     w95_checkbox(ctx, "Match case", &draft->case_sensitive);
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = options_row, .column = 2, .column_span = 2});
+    w95_layout_next_cell(ctx, (s_w95_cell){.row = options_row, .column = columns / 2, .column_span = columns / 2});
     w95_checkbox(ctx, "Whole word", &draft->whole_word);
     bool disabled = ctx->disabled;
     w95_set_disabled(ctx, disabled || !draft->query[0]);
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = options_row + 1, .column = 0, .column_span = 1});
+    w95_dialog_button_cell(ctx, options_row + 1, 0);
     bool next = w95_button_ex(ctx, "Find next", W95_BUTTON_DEFAULT);
     bool one = false, all = false;
 
     if(replace){
-        w95_layout_next_cell(ctx, (s_w95_cell){.row = options_row + 1, .column = 1, .column_span = 1});
+        w95_dialog_button_cell(ctx, options_row + 1, 1);
         one = w95_button(ctx, "Replace");
-        w95_layout_next_cell(ctx, (s_w95_cell){.row = options_row + 1, .column = 2, .column_span = 1});
+        w95_dialog_button_cell(ctx, options_row + 1, 2);
         all = w95_button(ctx, "Replace all");
     }
 
     w95_set_disabled(ctx, disabled);
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = options_row + 1, .column = 3, .column_span = 1});
+    w95_dialog_button_cell(ctx, options_row + 1, columns - 1);
     bool close = w95_button(ctx, "Close");
     e_w95_find_action action = W95_FIND_NONE;
 
@@ -22415,10 +22449,10 @@ static e_w95_dialog_result w95_file_browser(s_w95 *ctx, const char *title, bool 
     }
 
     w95_set_disabled(ctx, disabled || listing.parent < 0);
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = 1, .column = 0, .column_span = 1});
+    w95_dialog_button_cell(ctx, 1, 0);
     bool up = w95_button(ctx, "Up");
     w95_set_disabled(ctx, disabled);
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = 1, .column = 1, .column_span = 1});
+    w95_dialog_button_cell(ctx, 1, 1);
     bool switched = w95_toggle(ctx, "Details", &view->details);
     int previous = view->table.selected_row;
     char browser_id[40];
@@ -22491,10 +22525,10 @@ static e_w95_dialog_result w95_file_browser(s_w95 *ctx, const char *title, bool 
     w95_set_disabled(ctx, disabled || !available || !can_accept);
     const char *action = folders ? "Select folder" : mode == W95_FILE_OPEN ? "Open" : view->replace ? "Replace" : "Save";
     int actions_row = folders ? 3 : 5;
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = actions_row, .column = 0, .column_span = 1});
+    w95_dialog_button_cell(ctx, actions_row, 0);
     bool accept = w95_button_ex(ctx, action, W95_BUTTON_DEFAULT);
     w95_set_disabled(ctx, disabled);
-    w95_layout_next_cell(ctx, (s_w95_cell){.row = actions_row, .column = 1, .column_span = 1});
+    w95_dialog_button_cell(ctx, actions_row, 1);
     bool cancel = w95_button(ctx, "Cancel");
     bool keys = !appearing && !disabled && !had_popup && w95_wm_keys(ctx);
     e_w95_dialog_result result = W95_DIALOG_NONE;

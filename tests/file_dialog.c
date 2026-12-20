@@ -102,7 +102,8 @@ void test_file_dialog(void){
     file_type(ctx, &t, "Missing.txt");
     assert(file_frame(ctx, &t, enter) == W95_DIALOG_NONE && t.open);
     file_type_match(ctx, &t, "Notes.txt");
-    assert(file_click(ctx, &t, 62, 323) == W95_DIALOG_YES && !t.open && t.directory == 0);
+    //<----- the outer part of each button cell must also respond to clicks.
+    assert(file_click(ctx, &t, 220, 323) == W95_DIALOG_YES && !t.open && t.directory == 0);
     assert(!strcmp(t.name, "Notes.txt"));
 
     t.open = true;
@@ -125,10 +126,14 @@ void test_file_dialog(void){
     assert(file_frame(ctx, &t, (s_w95_input){0}) == W95_DIALOG_NONE);
     assert(file_click(ctx, &t, 285, 139) == W95_DIALOG_NONE && !strcmp(t.name, "Projects"));
     assert(file_frame(ctx, &t, enter) == W95_DIALOG_NONE && t.open && t.directory == 1 && !t.name[0]);
-    assert(file_click(ctx, &t, 55, 96) == W95_DIALOG_NONE && t.directory == 0);
+    assert(file_click(ctx, &t, 220, 96) == W95_DIALOG_NONE && t.directory == 0);
     file_type_match(ctx, &t, "Offline");
     assert(file_click(ctx, &t, 62, 323) == W95_DIALOG_NONE && t.open && t.directory == 0);
     assert(file_frame(ctx, &t, escape) == W95_DIALOG_CANCEL && !t.open);
     assert(file_frame(ctx, &t, enter) == W95_DIALOG_NONE);
+
+    t.open = true;
+    assert(file_frame(ctx, &t, (s_w95_input){0}) == W95_DIALOG_NONE);
+    assert(file_click(ctx, &t, 430, 323) == W95_DIALOG_CANCEL && !t.open);
     w95_destroy(ctx);
 }

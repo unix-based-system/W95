@@ -11,13 +11,17 @@ WEB_DIR = $(BUILD)/web
 WEB_FILES = $(addprefix $(WEB_DIR)/,index.html index.js index.wasm LICENSE.txt font-license.md)
 WEB_FLAGS = -sUSE_GLFW=3 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB -sENVIRONMENT=web
 
-.PHONY: all run web test test-images test-image-config test-image-interop test-resample demo-nodes test-nodes nodes-smoke bench-resample bench-resample-large demo-resample test-gl smoke gallery-smoke widgets-smoke clean distclean
+.PHONY: all release run web test test-images test-image-config test-image-interop test-resample demo-nodes test-nodes nodes-smoke bench-resample bench-resample-large demo-resample test-gl smoke gallery-smoke widgets-smoke clean distclean
 all: $(BUILD)/demo
 
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/demo: $(DEMO_SOURCES) | $(BUILD)
+release: demo
+
+demo: private override CFLAGS += -DNDEBUG
+$(BUILD)/demo: | $(BUILD)
+demo $(BUILD)/demo: $(DEMO_SOURCES) Makefile
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(GLFW_CFLAGS) demos/demo.c $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
 
 run: $(BUILD)/demo
@@ -144,6 +148,7 @@ bench-ui: $(BUILD)/ui_bench
 	$<
 
 clean:
+	$(RM) demo
 	$(RM) $(SCENE_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
@@ -151,6 +156,7 @@ clean:
 
 distclean:
 ifeq ($(BUILD),build)
+	$(RM) demo
 	if test -d build; then rm -r -- build; fi
 else
 	$(error distclean only removes the default build directory)

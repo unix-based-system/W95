@@ -204,6 +204,17 @@ static void test_prompts(void){
     prompt_frame(ctx, &open, &draft, (s_w95_input){.text = "-51"});
     assert(prompt_frame(ctx, &open, &draft, enter) == W95_DIALOG_YES && !open && draft.integer == -51);
 
+    //<----- click near the right edge of each expanded button, well beyond its caption.
+    open = true;
+    prompt_frame(ctx, &open, &draft, (s_w95_input){0});
+    prompt_frame(ctx, &open, &draft, (s_w95_input){.mx = 220, .my = 184, .pressed = {true}, .down = {true}});
+    assert(prompt_frame(ctx, &open, &draft, (s_w95_input){.mx = 220, .my = 184, .released = {true}}) == W95_DIALOG_YES && !open);
+
+    open = true;
+    prompt_frame(ctx, &open, &draft, (s_w95_input){0});
+    prompt_frame(ctx, &open, &draft, (s_w95_input){.mx = 390, .my = 184, .pressed = {true}, .down = {true}});
+    assert(prompt_frame(ctx, &open, &draft, (s_w95_input){.mx = 390, .my = 184, .released = {true}}) == W95_DIALOG_CANCEL && !open);
+
     open = true;
     w95_begin_frame(ctx, 500, 300, NULL);
     assert(w95_progress_dialog(ctx, "Progress", &open, false, "Working", -1, false) == W95_DIALOG_NONE && open);
@@ -325,6 +336,19 @@ static void test_folder_and_find(void){
     w95_end_frame(ctx);
     w95_begin_frame(ctx, 480, 360, &(s_w95_input){.key = {[W95_KEY_ESCAPE] = true}});
     assert(w95_find_dialog(ctx, "Find", &open, false, &draft) == W95_FIND_CLOSED && !open);
+    w95_end_frame(ctx);
+
+    //<----- find without replacement uses both halves of the action row.
+    open = true;
+    draft.replacement = NULL;
+    w95_begin_frame(ctx, 480, 360, NULL);
+    assert(!w95_find_dialog(ctx, "Search", &open, false, &draft));
+    w95_end_frame(ctx);
+    w95_begin_frame(ctx, 480, 360, &(s_w95_input){.mx = 215, .my = 226, .pressed = {true}, .down = {true}});
+    assert(!w95_find_dialog(ctx, "Search", &open, false, &draft));
+    w95_end_frame(ctx);
+    w95_begin_frame(ctx, 480, 360, &(s_w95_input){.mx = 215, .my = 226, .released = {true}});
+    assert(w95_find_dialog(ctx, "Search", &open, false, &draft) == W95_FIND_NEXT && open);
     w95_end_frame(ctx);
     w95_destroy(ctx);
 }

@@ -996,10 +996,13 @@ static void demo_properties(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
     bool apply = false;
 
     if(demo_row_begin(ctx, "properties actions")){
-        w95_layout_spacer(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
+        const s_w95_layout_hint fill = {.x.policy = W95_SIZE_EXPANDING};
+        w95_layout_next_hint(ctx, fill);
         ok = w95_button_ex(ctx, "OK", W95_BUTTON_DEFAULT);
+        w95_layout_next_hint(ctx, fill);
         cancel = w95_button(ctx, "Cancel");
         w95_set_disabled(ctx, !demo_settings_changed(&app->applied, settings));
+        w95_layout_next_hint(ctx, fill);
         apply = w95_button(ctx, "Apply");
         w95_set_disabled(ctx, false);
         w95_end_container(ctx);
