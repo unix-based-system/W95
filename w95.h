@@ -409,6 +409,9 @@ bool w95_contains(s_w95_rect rect, int x, int y);
 s_w95_rect w95_inset(s_w95_rect rect, int amount);
 bool w95_push_clip(s_w95 *ctx, s_w95_rect rect);
 void w95_pop_clip(s_w95 *ctx);
+
+//<----- current drawing clip in desktop pixels, or a zero rectangle outside a frame.
+s_w95_rect w95_clip_rect(const s_w95 *ctx);
 bool w95_panel_begin(s_w95 *ctx, const char *label, int padding);
 void w95_end_container(s_w95 *ctx);
 s_w95_rect w95_client_rect(const s_w95 *ctx);
@@ -6234,6 +6237,12 @@ void w95_pop_clip(s_w95 *ctx){
     }
 
     ctx->clip = ctx->clips[--ctx->clip_depth];
+}
+
+/*========================================================================*/
+
+s_w95_rect w95_clip_rect(const s_w95 *ctx){
+    return ctx && ctx->in_frame ? ctx->clip : (s_w95_rect){0};
 }
 
 /*========================================================================*/
@@ -24454,12 +24463,13 @@ static bool w95_color_strip(s_w95 *ctx, const char *label, s_w95_color_scale *sc
         }
     }
 
-    int steps = w95_min(bar.w, 128);
+    bool constant = scale->range.min == scale->range.max;
+    int steps = constant ? 1 : w95_min(bar.w, 128);
 
     for(int i = 0; i < steps; ++i){
         int x = (int)((int64_t)i * bar.w / steps);
         int right = (int)((int64_t)(i + 1) * bar.w / steps);
-        double t = interactive && scale->range.min == scale->range.max ? .5 : (double)i / w95_max(1, steps - 1);
+        double t = constant ? .5 : (double)i / w95_max(1, steps - 1);
         w95_fill(ctx, (s_w95_rect){bar.x + x, bar.y, right - x, bar.h}, w95_color_sample(scale, t));
     }
 
