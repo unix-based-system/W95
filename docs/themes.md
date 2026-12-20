@@ -39,7 +39,7 @@ if(spruce_id >= 0){
 }
 ```
 
-The [full Spruce example](../demo.c) also changes the face, bevels, inactive title, alternating rows and grids. [View the running custom theme](widgets/spruce.png).
+The [full Spruce example](../demos/demo.c) also changes the face, bevels, inactive title, alternating rows and grids. [View the running custom theme](widgets/spruce.png).
 
 ## Preview a temporary style
 

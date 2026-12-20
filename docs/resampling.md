@@ -2,7 +2,7 @@
 
 Define `W95_NO_RESAMPLE` before including `w95.h` to omit the resampler and its cache. This [independent switch](optional.md) leaves the image codecs and texture widgets available. Keep the resampler enabled when building the examples and numerical tests below.
 
-Run `make demo-resample` for a [standalone example](../demo_resample.c). Open `build/resample.png` at 100% to avoid another resampling pass. All three tiles start with the same linear 1024 × 1024 float image. Only the frequency of the rings changes with radius. The diagonal dark line crosses every band.
+Run `make demo-resample` for a [standalone example](../demos/demo_resample.c). Open `build/resample.png` at 100% to avoid another resampling pass. All three tiles start with the same linear 1024 × 1024 float image. Only the frequency of the rings changes with radius. The diagonal dark line crosses every band.
 
 The left tile uses nearest neighbor. The extra centers of concentric rings come from undersampling. At a 4:1 reduction, the new Nyquist limit is 0.125 cycles per source pixel. Higher frequencies can fold back into visible lower frequencies. The middle tile integrates over each pixel's area. This rectangular filter attenuates many high frequencies, but some false rings remain. The right tile uses a Gaussian with σ = 0.65 output pixels. More of the pattern disappears, including some real detail near the central rings.
 

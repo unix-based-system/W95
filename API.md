@@ -153,7 +153,7 @@ s_w95_sampling view = {
 bool ok = w95_resample(&cache, &source, &view, output);
 ```
 
-See the [example](demo_resample.c) and [accuracy and performance checks](docs/resampling.md).
+See the [example](demos/demo_resample.c) and [accuracy and performance checks](docs/resampling.md).
 
 ## MDI windows, menus and popups
 
@@ -287,7 +287,7 @@ static void show_diagram(s_w95 *ctx, s_w95_nodes *editor){
 }
 ```
 
-Check the result of `create_diagram()` before drawing. Use distinct labels for sibling canvases. The slot follows its parent through window, tab and panel resizes. Call `w95_nodes_destroy(editor)` once after the final submission. The [shared example](demo_nodes.h) shows editable and read-only graphs on separate tabs in [Desktop Explorer](demo.c) and in the same frame in the [standalone demo](demo_nodes.c).
+Check the result of `create_diagram()` before drawing. Use distinct labels for sibling canvases. The slot follows its parent through window, tab and panel resizes. Call `w95_nodes_destroy(editor)` once after the final submission. The [shared example](demos/demo_nodes.h) shows editable and read-only graphs on separate tabs in [Desktop Explorer](demos/demo.c) and in the same frame in the [standalone demo](demos/demo_nodes.c).
 
 ### Data, identifiers and lifetime
 
@@ -673,7 +673,7 @@ static void submit_interval(s_w95 *ctx){
 }
 ```
 
-Call `submit_interval` inside a successful plot begin. Use `w95_plot_fit_value` for single-axis contributions, `w95_plot_triangle` and `w95_plot_rectangle` for fills, or `w95_plot_pixels` and `w95_plot_coords` to mix custom GUI drawing with plot geometry. These pixels are logical GUI pixels. The platform adapter applies framebuffer scaling. `w95_plot_scratch(ctx, bytes)` provides aligned temporary storage shared by callbacks. Check for NULL on allocation failure and consume it before requesting another scratch block. The gallery’s polar graticule is a working custom item. [Gallery implementation](demo_gallery.h)
+Call `submit_interval` inside a successful plot begin. Use `w95_plot_fit_value` for single-axis contributions, `w95_plot_triangle` and `w95_plot_rectangle` for fills, or `w95_plot_pixels` and `w95_plot_coords` to mix custom GUI drawing with plot geometry. These pixels are logical GUI pixels. The platform adapter applies framebuffer scaling. `w95_plot_scratch(ctx, bytes)` provides aligned temporary storage shared by callbacks. Check for NULL on allocation failure and consume it before requesting another scratch block. The gallery’s polar graticule is a working custom item. [Gallery implementation](demos/demo_gallery.h)
 
 ## Implementing a widget
 

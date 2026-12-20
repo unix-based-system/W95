@@ -1034,12 +1034,12 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
     *style = saved;
 }
 
-#include "demo_plot_fields.h"
-#include "demo_plot_scene.h"
-#include "demo_plot_spatial.h"
-#include "demo_plot_axes.h"
-#include "demo_plot_analysis.h"
-#include "demo_plot_charts.h"
+#include "plots/demo_plot_fields.h"
+#include "plots/demo_plot_scene.h"
+#include "plots/demo_plot_spatial.h"
+#include "plots/demo_plot_axes.h"
+#include "plots/demo_plot_analysis.h"
+#include "plots/demo_plot_charts.h"
 
 /*========================================================================*/
 

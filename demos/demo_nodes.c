@@ -1,7 +1,7 @@
 //<----- two independent wiring diagrams. the patch describes routing and does not play audio.
 #define W95_IMPLEMENTATION
 #define W95_GLFW_OPENGL
-#include "w95.h"
+#include "../w95.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

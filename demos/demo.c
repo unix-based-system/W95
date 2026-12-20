@@ -1,7 +1,7 @@
 //<----- a self-contained desktop sample. the simulated drive contains generated records.
 #define W95_IMPLEMENTATION
 #define W95_GLFW_OPENGL
-#include "w95.h"
+#include "../w95.h"
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>

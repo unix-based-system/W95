@@ -2,7 +2,7 @@
 #if defined(__EMSCRIPTEN__) || !defined(W95_NO_IMAGE_FILES)
 #define DEMO_IMAGE_PICKER
 #ifndef __EMSCRIPTEN__
-#include "demo_image_picker.h"
+#include "../demo_image_picker.h"
 #endif
 #endif
 

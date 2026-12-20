@@ -1,6 +1,6 @@
 # PNG and JPEG in W95
 
-[Run the image gallery](https://unix-based-system.github.io/W95/?images) · [API reference](../API.md#native-images) · [Measurements](image-benchmarks.md) · [Gallery code](../demo_widget_images.h)
+[Run the image gallery](https://unix-based-system.github.io/W95/?images) · [API reference](../API.md#native-images) · [Measurements](image-benchmarks.md) · [Gallery code](../demos/widgets/demo_widget_images.h)
 
 Copy `w95.h` and compile the implementation once as C99. The codecs work without a window or GUI context. They use the existing allocator callbacks and require only the standard C and math libraries. C++ callers can include the declarations directly and link the C object.
 
@@ -172,7 +172,7 @@ w95_image_buffer_free(&encoded);
 w95_bitmap_free(&frame);
 ```
 
-Here `save_bytes` is an application function that consumes the bytes during the call. The [desktop and web demo](../demo.c) uses the image gallery's file and download adapters.
+Here `save_bytes` is an application function that consumes the bytes during the call. The [desktop and web demo](../demos/demo.c) uses the image gallery's file and download adapters.
 
 - `frame` borrows a top-down RGBA8 bitmap with valid byte stride and size. The complete nonempty `bounds` rectangle multiplied by `scale` must fit in the frame. The scale converts units. It does no resampling.
 - `format` selects `W95_IMAGE_PNG` or `W95_IMAGE_JPEG`. The encoder reads the original rows directly. Supply optional codec settings in `options` or pass null for defaults. PNG retains captured alpha. JPEG composites against the configured background.

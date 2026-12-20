@@ -61,7 +61,7 @@ Keep the returned `s_w95_image icon` for later frames, use it with `w95_image_bu
 
 ## Resampling a viewport
 
-Run `make demo-resample` and open `build/resample.png` at 100%. The [CPU example](demo_resample.c) reduces one float image of closely spaced rings to a quarter of its original width and height. The three panels show nearest neighbor, automatic area averaging and Gaussian filtering, from left to right. Look for false rings near the edges and compare the width of the diagonal line.
+Run `make demo-resample` and open `build/resample.png` at 100%. The [CPU example](demos/demo_resample.c) reduces one float image of closely spaced rings to a quarter of its original width and height. The three panels show nearest neighbor, automatic area averaging and Gaussian filtering, from left to right. Look for false rings near the edges and compare the width of the diagonal line.
 
 `w95_resample` works directly on native scalar samples, interleaved RGB/RGBA bytes or a scalar callback. Supply the viewport's top-left **edge** and the source distance covered by one output pixel along each axis. A zero-initialized filter selects automatic sampling. This example reads a 200 × 150 region of a 640 × 480 linear image at half size.
 
@@ -99,13 +99,13 @@ Run `make demo-nodes` to see both diagrams together in the standalone desktop ex
 
 Drag empty space to pan and turn the wheel to zoom around the pointer. Shift-drag selects a rectangle. **Fit all** frames the graph and **100%** restores the starting viewport. **Arrange** recomputes the layout on demand, with **Vertical** choosing top-to-bottom placement.
 
-[Node Editor API](API.md#node-editor) · [Shared example code](demo_nodes.h) · [Standalone example](demo_nodes.c) · [Model and interaction tests](tests/nodes.c)
+[Node Editor API](API.md#node-editor) · [Shared example code](demos/demo_nodes.h) · [Standalone example](demos/demo_nodes.c) · [Model and interaction tests](tests/nodes.c)
 
 ## Hierarchical layouts
 
 Run `build/demo --layouts` to open the layout showcase. Resize its window, add a channel, change its alignment, or switch to **Output** and drag the divider between the plot and table.
 
-Every window, tab page, group and panel has a client layout. Controls use a vertical box by default. Choose a horizontal box or grid to share space, span cells or align controls across rows. The C API also supports constructing and measuring a layout tree before submitting the first frame. [Layout guide and migration examples](docs/layout.md) · [Showcase source](demo_widget_layouts.h)
+Every window, tab page, group and panel has a client layout. Controls use a vertical box by default. Choose a horizontal box or grid to share space, span cells or align controls across rows. The C API also supports constructing and measuring a layout tree before submitting the first frame. [Layout guide and migration examples](docs/layout.md) · [Showcase source](demos/widgets/demo_widget_layouts.h)
 
 ![Signal setup with nested groups, a spanning source panel and resizable channel controls](docs/widgets/hierarchical-layouts.png)
 
@@ -142,7 +142,7 @@ make
 build/demo --sheet
 ```
 
-[Spreadsheet API, keyboard shortcuts, and examples](docs/spreadsheet.md) · [Demo source](demo_widget_sheet.h)
+[Spreadsheet API, keyboard shortcuts, and examples](docs/spreadsheet.md) · [Demo source](demos/widgets/demo_widget_sheet.h)
 
 ## Build and run on Linux
 
@@ -447,7 +447,7 @@ The desktop's file browser contains **4,096 generated records**. The table regre
 
 The gallery's Open and save files page includes an editable document and session-local storage. Properties and time edits a sample window. Toolbars and paths demonstrates navigation, and Reordering and logs combines movable rows with filtered diagnostics.
 
-[Widget gallery source](demo_widgets.h) · [Controls API](API.md#controls) · [Window API](API.md#mdi-windows-menus-and-popups)
+[Widget gallery source](demos/demo_widgets.h) · [Controls API](API.md#controls) · [Window API](API.md#mdi-windows-menus-and-popups)
 
 ## Integrate the header
 
@@ -507,7 +507,7 @@ w95_glfw_render(backend);
 glfwSwapBuffers(window);
 ```
 
-Release application textures, destroy the adapter with `w95_glfw_destroy`, then call `w95_destroy` before tearing down the host window. The demo contains the complete startup, failure, and teardown paths. [Demo source](demo.c)
+Release application textures, destroy the adapter with `w95_glfw_destroy`, then call `w95_destroy` before tearing down the host window. The demo contains the complete startup, failure, and teardown paths. [Demo source](demos/demo.c)
 
 The API reference covers identity scopes, input ownership, theme settings, layout, the widget families, and the draw format. It includes a custom widget that works through the public API and instructions for implementing platform and rendering backends. [API reference and extension guide](API.md)
 
@@ -584,7 +584,7 @@ The scene consumes `fit` once during plot end. Set it again when the data change
 - **Plot style** demonstrates marker outlines and legend layout. Click to toggle a dataset, Ctrl-click to isolate and right-click for visibility controls. Stable keys preserve choices across frames. Outside legends reserve space and oversized legends scroll.
 - **Save PNG** and **Save JPEG** crop the last submitted plot from the displayed frame. That includes visible decorations and overlapping windows. Render just the scene geometry at a chosen resolution for a transparent PNG. The C API can also stream source XYZ and scalar samples as CSV or triangulated geometry as OBJ. [Plot capture](docs/images.md#save-an-individual-plot) · [Geometry export](docs/geometry-export.md)
 
-[Scene API and examples](docs/plots3d.md) · [3D comparison and limitations](docs/implot3d-comparison.md) · [Interactive source](demo_plot_scene.h) · [Performance](docs/plot-performance.md)
+[Scene API and examples](docs/plots3d.md) · [3D comparison and limitations](docs/implot3d-comparison.md) · [Interactive source](demos/plots/demo_plot_scene.h) · [Performance](docs/plot-performance.md)
 
 ## Plot showcase
 
@@ -1237,7 +1237,7 @@ Numeric views accept floats, doubles, signed/unsigned integers, byte strides, ci
 
 Dense float and double circular buffers are scanned in contiguous sections, including independently wrapped channels. Downsampled markers honor the overhang option, and line plots preserve connections across skipped NaN samples. Grid layouts reuse automatic cell positions across frames, while fully visible captions share draw batches with nearby controls.
 
-[Plot API and custom-series example](API.md#plotting) · [Plot gallery source](demo_gallery.h) · [Feature comparison with ImPlot](docs/implot-comparison.md)
+[Plot API and custom-series example](API.md#plotting) · [Plot gallery source](demos/demo_gallery.h) · [Feature comparison with ImPlot](docs/implot-comparison.md)
 
 ### Measured performance
 
@@ -1287,6 +1287,8 @@ The following names match the gallery's selectors.
 | `make smoke` | Renders three frames each of Desktop Explorer and the integrated Node Editor in hidden GLFW windows and checks for errors. |
 | `make widgets-smoke` | Renders all widget families in a hidden GLFW window at two GUI scales, including the combined workspace. |
 | `make gallery-smoke` | Opens a hidden GLFW window, exercises the gallery examples at two window sizes and GUI scales, and checks the emitted geometry and OpenGL status. Also starts a compact dark survey at 2× scale. |
+| `make clean` | Remove known Makefile outputs from the selected build directory. |
+| `make distclean` | Delete the entire default `build/` directory, including any local files inside it. Refuses custom `BUILD` paths. |
 
 The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the strict build in a fresh output directory, run `make BUILD=build/strict CFLAGS='-O2 -Werror' all test test-gl`. Verification covers Linux x86-64 with GCC and Clang, Chrome with WebAssembly and WebGL 2, and Windows x86-64 object compilation with MinGW-w64. Windows runtime, macOS, 32-bit x86 and ARM targets were not tested in this update. [Verification record](docs/verification.md)
 

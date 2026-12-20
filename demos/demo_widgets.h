@@ -66,28 +66,28 @@ static void demo_light_selector(s_w95 *ctx, e_w95_light *color, bool list){
     }
 }
 
-#include "demo_widget_controls.h"
-#include "demo_widget_data.h"
-#include "demo_widget_tree.h"
-#include "demo_widget_editors.h"
-#include "demo_widget_meters.h"
-#include "demo_widget_views.h"
-#include "demo_widget_files.h"
+#include "widgets/demo_widget_controls.h"
+#include "widgets/demo_widget_data.h"
+#include "widgets/demo_widget_tree.h"
+#include "widgets/demo_widget_editors.h"
+#include "widgets/demo_widget_meters.h"
+#include "widgets/demo_widget_views.h"
+#include "widgets/demo_widget_files.h"
 
 #define WIDGETS_TITLE "Widget Gallery"
 #define SAMPLE_WINDOW_TITLE "Sample Window"
 
-#include "demo_widget_properties.h"
-#include "demo_widget_commands.h"
-#include "demo_widget_logs.h"
-#include "demo_widget_sheet.h"
+#include "widgets/demo_widget_properties.h"
+#include "widgets/demo_widget_commands.h"
+#include "widgets/demo_widget_logs.h"
+#include "widgets/demo_widget_sheet.h"
 
-#include "demo_widget_hierarchy.h"
-#include "demo_widget_code.h"
-#include "demo_widget_arrangement.h"
-#include "demo_widget_extended.h"
-#include "demo_widget_layouts.h"
-#include "demo_widget_images.h"
+#include "widgets/demo_widget_hierarchy.h"
+#include "widgets/demo_widget_code.h"
+#include "widgets/demo_widget_arrangement.h"
+#include "widgets/demo_widget_extended.h"
+#include "widgets/demo_widget_layouts.h"
+#include "widgets/demo_widget_images.h"
 
 enum{
     WIDGET_DISPLAY,

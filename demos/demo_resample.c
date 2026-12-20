@@ -1,6 +1,6 @@
 //<----- run make demo-resample to save three reductions of a radial frequency sweep.
 #define W95_IMPLEMENTATION
-#include "w95.h"
+#include "../w95.h"
 
 enum{
     SIDE = 1024,

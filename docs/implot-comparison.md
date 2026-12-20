@@ -44,4 +44,4 @@ The marker, palette and legend comparison also covers [ImPlot's current declarat
 | Projected coordinates | Six geographic projections, skew-T/log-pressure diagrams, custom curvilinear grids, orthographic spatial layers and optional depth-tested 3D scenes with orthographic or perspective projection |
 | Large and live datasets | Ring-buffer streaming, binary search on ascending X, and optional first/minimum/maximum/last line envelopes per pixel column |
 
-For repeatable checks, run `make test`, `make test-gl` and `make gallery-smoke`. The gallery smoke test exercises examples at 960 × 652 with scale 1 and 1152 × 832 with scale 2. Use `build/demo --gallery` to try the controls. [API, lifetimes and examples](../API.md#plotting) · [Gallery source](../demo_gallery.h)
+For repeatable checks, run `make test`, `make test-gl` and `make gallery-smoke`. The gallery smoke test exercises examples at 960 × 652 with scale 1 and 1152 × 832 with scale 2. Use `build/demo --gallery` to try the controls. [API, lifetimes and examples](../API.md#plotting) · [Gallery source](../demos/demo_gallery.h)

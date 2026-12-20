@@ -52,7 +52,7 @@ void order_form_frame(s_w95 *ctx, s_order_form *form){
 }
 ```
 
-Call `w95_sheet_destroy(form.sheet)` when the form closes. See [the supply-order demo](../demo_widget_sheet.h) for validation, custom cells, icons and conditional coloring.
+Call `w95_sheet_destroy(form.sheet)` when the form closes. See [the supply-order demo](../demos/widgets/demo_widget_sheet.h) for validation, custom cells, icons and conditional coloring.
 
 ![Supply-order spreadsheet in the Widget Gallery](widgets/spreadsheet.png)
 

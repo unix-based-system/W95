@@ -1,1 +1,6 @@
 /build/
+*.o
+*.obj
+*.swp
+*~
+__pycache__/

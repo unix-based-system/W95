@@ -1,8 +1,8 @@
 # Scientific 3D plots
 
-[Axes and interaction](https://unix-based-system.github.io/W95/?axes) is a working [example of numerical axis controls](../demo_plot_axes.h). All 18 pages in the full 3D gallery share this camera. Each example retains its own view. **Linked cameras** deliberately shares one view between its two plots. The [migration guide](axes3.md) explains the original paths and how to move an application to the interactive API.
+[Axes and interaction](https://unix-based-system.github.io/W95/?axes) is a working [example of numerical axis controls](../demos/plots/demo_plot_axes.h). All 18 pages in the full 3D gallery share this camera. Each example retains its own view. **Linked cameras** deliberately shares one view between its two plots. The [migration guide](axes3.md) explains the original paths and how to move an application to the interactive API.
 
-Open **Plot Gallery → 3D → Surface survey** to orbit terrain, inspect a sampled path and pick points on an indexed sphere. **Image and section planes** combines a texture, a quad and a triangle. **Solid geometry**, **Linked cameras**, **100,000 samples** and **Elevation study** demonstrate generated meshes, two views of one dataset, a cached cloud and contour bands. The [interactive examples](../demo_plot_scene.h) use the same public header as applications.
+Open **Plot Gallery → 3D → Surface survey** to orbit terrain, inspect a sampled path and pick points on an indexed sphere. **Image and section planes** combines a texture, a quad and a triangle. **Solid geometry**, **Linked cameras**, **100,000 samples** and **Elevation study** demonstrate generated meshes, two views of one dataset, a cached cloud and contour bands. The [interactive examples](../demos/plots/demo_plot_scene.h) use the same public header as applications.
 
 ## Choose a rendering path
 

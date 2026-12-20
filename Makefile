@@ -6,24 +6,24 @@ C99 = -std=c99 $(WARN)
 BUILD ?= build
 GLFW_CFLAGS = $(shell pkg-config --cflags glfw3 gl)
 GLFW_LIBS = $(shell pkg-config --libs glfw3 gl)
-DEMO_SOURCES = demo.c $(wildcard demo_*.h) w95.h
+DEMO_SOURCES = demos/demo.c $(wildcard demos/demo_*.h demos/plots/*.h demos/widgets/*.h) w95.h
 WEB_DIR = $(BUILD)/web
 WEB_FILES = $(addprefix $(WEB_DIR)/,index.html index.js index.wasm LICENSE.txt font-license.md)
 WEB_FLAGS = -sUSE_GLFW=3 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB -sENVIRONMENT=web
 
-.PHONY: all run web test test-images test-image-config test-image-interop test-resample demo-nodes test-nodes nodes-smoke bench-resample bench-resample-large demo-resample test-gl smoke gallery-smoke widgets-smoke clean
+.PHONY: all run web test test-images test-image-config test-image-interop test-resample demo-nodes test-nodes nodes-smoke bench-resample bench-resample-large demo-resample test-gl smoke gallery-smoke widgets-smoke clean distclean
 all: $(BUILD)/demo
 
 $(BUILD):
 	mkdir -p $@
 
 $(BUILD)/demo: $(DEMO_SOURCES) | $(BUILD)
-	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(GLFW_CFLAGS) demo.c $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(GLFW_CFLAGS) demos/demo.c $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
 
 run: $(BUILD)/demo
 	$(BUILD)/demo
 
-$(BUILD)/demo-nodes: demo_nodes.c demo_nodes.h w95.h | $(BUILD)
+$(BUILD)/demo-nodes: demos/demo_nodes.c demos/demo_nodes.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $(GLFW_CFLAGS) $< $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
 
 demo-nodes: $(BUILD)/demo-nodes
@@ -47,7 +47,7 @@ $(WEB_DIR)/font-license.md: docs/font-license.md | $(WEB_DIR)
 	cp $< $@
 
 $(WEB_DIR)/%.js $(WEB_DIR)/%.wasm: $(DEMO_SOURCES) Makefile | $(WEB_DIR)
-	$(EMCC) $(CPPFLAGS) $(C99) $(CFLAGS) demo.c $(LDFLAGS) $(WEB_FLAGS) -lm $(LDLIBS) -o $(WEB_DIR)/$*.js
+	$(EMCC) $(CPPFLAGS) $(C99) $(CFLAGS) demos/demo.c $(LDFLAGS) $(WEB_FLAGS) -lm $(LDLIBS) -o $(WEB_DIR)/$*.js
 
 TEST_SOURCES = tests/layout.c tests/core.c tests/windows.c tests/widgets.c tests/navigation.c tests/value_controls.c tests/dialog_controls.c tests/views.c tests/editors.c tests/meters.c tests/file_dialog.c tests/properties.c tests/commands.c tests/logs.c tests/series.c tests/plot_engine.c tests/plot_charts.c tests/plot_fields.c tests/plot_spatial.c tests/plot_analysis.c tests/plot_layout.c tests/sheet_model.c tests/sheet_edit.c tests/sheet_view.c tests/extended_controls.c tests/hierarchy.c tests/code_editor.c tests/arrangement.c
 
@@ -77,13 +77,13 @@ bench-resample: $(BUILD)/test-resample
 bench-resample-large: $(BUILD)/test-resample
 	$< --bench-callback
 
-$(BUILD)/demo-resample: demo_resample.c w95.h | $(BUILD)
+$(BUILD)/demo-resample: demos/demo_resample.c w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) $< $(LDFLAGS) -lm $(LDLIBS) -o $@
 
 demo-resample: $(BUILD)/demo-resample
 	$< $(BUILD)/resample.png
 
-$(BUILD)/test-images: tests/images.c tests/png.c tests/jpeg_decode.c tests/jpeg_encode.c tests/image_picker.c demo_image_picker.h w95.h | $(BUILD)
+$(BUILD)/test-images: tests/images.c tests/png.c tests/jpeg_decode.c tests/jpeg_encode.c tests/image_picker.c demos/demo_image_picker.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(filter %.c,$^) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
 test-images: $(BUILD)/test-images
@@ -148,3 +148,10 @@ clean:
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)
+
+distclean:
+ifeq ($(BUILD),build)
+	if test -d build; then rm -r -- build; fi
+else
+	$(error distclean only removes the default build directory)
+endif
