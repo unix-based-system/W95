@@ -582,6 +582,10 @@ The scene consumes `fit` once during plot end. Set it again when the data change
 
 ### Colors, legends and export
 
+For a read-only color key, use `w95_color_scale(ctx, label, minimum, maximum)`. Both this key and the interactive `w95_colorbar` show a solid midpoint color for a constant range.
+
+Before capturing a plot in a scroll panel, compare the plot bounds with `w95_clip_rect(ctx)` while the panel is open. The clip gives the drawing area in desktop pixels even when the content canvas extends beyond the viewport.
+
 - **Fields → Scalar color scales** has 16 maps, custom stops, log normalization and wheel zoom around the cursor. Click the colorbar to reverse the ramp. Share one scale across datasets or give each its own. The scientific palettes use compact samples or approximations. Supply reference stops when exact color matching matters. [Maps, markers and legends](docs/colormaps.md)
 - **Plot style** demonstrates marker outlines and legend layout. Click to toggle a dataset, Ctrl-click to isolate and right-click for visibility controls. Stable keys preserve choices across frames. Outside legends reserve space and oversized legends scroll.
 - **Save PNG** and **Save JPEG** crop the last submitted plot from the displayed frame. That includes visible decorations and overlapping windows. Render just the scene geometry at a chosen resolution for a transparent PNG. The C API can also stream source XYZ and scalar samples as CSV or triangulated geometry as OBJ. [Plot capture](docs/images.md#save-an-individual-plot) · [Geometry export](docs/geometry-export.md)

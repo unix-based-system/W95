@@ -363,6 +363,35 @@ static void layout_deep_clients(void){
 
 /*========================================================================*/
 
+static void layout_clip_rect(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_scroll offset = {.y = 24};
+    assert(ctx && !w95_clip_rect(NULL).w && !w95_clip_rect(ctx).w);
+    w95_begin_frame(ctx, 120, 70, NULL);
+    assert(w95_scroll_panel_begin(ctx, "scrolling", 0, 200, &offset));
+    s_w95_rect canvas = w95_client_rect(ctx);
+    s_w95_rect clip = w95_clip_rect(ctx);
+    assert(canvas.y == clip.y - 24 && canvas.h == 200);
+    assert(clip.x == 2 && clip.y == 2 && clip.w == 116 - w95_style(ctx)->scrollbar && clip.h == 66);
+
+    assert(w95_push_clip(ctx, (s_w95_rect){0, 10, 52, 80}));
+    s_w95_rect inner = w95_clip_rect(ctx);
+    assert(inner.x == 2 && inner.y == 10 && inner.w == 50 && inner.h == 58);
+    assert(w95_push_clip(ctx, (s_w95_rect){60, 10, 8, 8}));
+    assert(!w95_clip_rect(ctx).w);
+    w95_pop_clip(ctx);
+    assert(w95_clip_rect(ctx).w == inner.w);
+    w95_pop_clip(ctx);
+    assert(w95_clip_rect(ctx).w == clip.w);
+    w95_scroll_panel_end(ctx);
+    assert(w95_clip_rect(ctx).w == 120 && w95_clip_rect(ctx).h == 70);
+    w95_end_frame(ctx);
+    assert(!w95_clip_rect(ctx).w && !w95_error(ctx));
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 static void layout_scroll_contents(void){
     s_w95 *ctx = w95_create(NULL);
     s_w95_scroll offset = {0};
@@ -631,5 +660,6 @@ void test_layout(void){
     layout_deep_clients();
     layout_window_minimum();
     layout_bound_clients();
+    layout_clip_rect();
     layout_scroll_contents();
 }

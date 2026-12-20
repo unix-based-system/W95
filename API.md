@@ -83,6 +83,7 @@ Grids and boxes arrange controls in every client. For examples of measured forms
 | `w95_panel_begin(ctx, id, padding)`, `w95_end_container(ctx)` | Place a nested client with its own layout, ID scope and clip. End each successful begin. |
 | `w95_split_region_begin(ctx, label, region, padding)`, `w95_popup_client_begin(ctx, label, padding)` | Open a pane returned by a splitter in the current client and frame, or the client of the currently open popup. Pair each successful begin with `w95_end_container`. |
 | `w95_push_clip(ctx, rect)`, `w95_pop_clip(ctx)` | Intersect the current clip with an absolute rectangle. Pop once per successful push, including a push whose intersection is empty. |
+| `w95_clip_rect(ctx)` | Returns the current drawing clip in desktop pixels, including nested clips and scroll viewports. A null context or a call outside a frame returns a zero rectangle. Overlapping windows can still obscure the clipped region. |
 | `w95_intersection(a, b)`, `w95_inset(rect, amount)`, `w95_contains(rect, x, y)` | Intersect, inset or hit-test rectangles. |
 
 Use `w95_fill`, `w95_outline` and `w95_triangle` for solid geometry. A filled rectangle one pixel wide or high forms a vertical or horizontal line. `w95_bevel(ctx, rect, sunken)` draws themed border edges. `w95_focus_ring(ctx, rect)` draws a dotted outline.
@@ -409,6 +410,7 @@ The [colormap and legend guide](docs/colormaps.md) shows a custom logarithmic ra
 | `w95_color_value(&scale, value)` | Maps one measurement through an `s_w95_color_scale` to packed RGBA. Defaults to linear interpolation and clamping. Use `logarithmic`, `reversed`, `invalid`, `under`, `over` and `discard_outside` to customize it. A null scale returns zero. |
 | `w95_color_range(&scale, values)` | Scans a borrowed numeric view and fits the range to finite samples, excluding nonpositive log values. Returns false without changing the range if the scale is missing or no sample qualifies. |
 | `w95_colorbar(ctx, label, &scale, units)` | Places a live scale in one slot. Hover for values, use the wheel to zoom or activate to reverse. Returns true on a user change. Keep the mutable scale between frames. The optional units string is borrowed for this call. |
+| `w95_color_scale(ctx, label, minimum, maximum)` | Draws a read-only scale using the current plot colormap. When the bounds are equal, both this scale and `w95_colorbar` fill the strip with the midpoint color. |
 | `w95_plot_legend_hovered(ctx, key)` | Tests the borrowed series key during drawing or after plot end until the next successful plot begin. Unknown or null keys return false. |
 
 Set `s_w95_series.scale` to share a scale between supported scalar plots. A supplied scale takes precedence over positional ranges. Keep it and its stops valid through plot end. A null pointer keeps the item’s usual color mapping. For custom maps, `s_w95_colormap.discrete` selects equal-width color bins.

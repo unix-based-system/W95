@@ -129,6 +129,36 @@ static void test_markers(s_w95 *ctx){
 
 /*========================================================================*/
 
+static void test_constant_scale(s_w95 *ctx){
+    const s_w95_color stops[] = {0x16385affu, 0x96b8daffu};
+    s_w95_color_scale scale = {.map = {stops, 2, false}, .range = {5, 5}};
+    s_w95_colormap old = w95_plot_style(ctx)->colormap;
+    w95_plot_style(ctx)->colormap = scale.map;
+
+    for(int frame = 0; frame < 3; ++frame){
+        w95_begin_frame(ctx, 405, 150, NULL);
+
+        if(frame == 0){
+            assert(!w95_colorbar(ctx, "pressure", &scale, "Pa"));
+        }else{
+            w95_color_scale(ctx, "pressure", 5, frame == 1 ? 5 : 10);
+        }
+
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+        assert(has_ink(ctx, stops[0]) == (frame == 2));
+        assert(has_ink(ctx, stops[1]) == (frame == 2));
+
+        if(frame < 2){
+            assert(has_ink(ctx, w95_color_value(&scale, 5)));
+        }
+    }
+
+    w95_plot_style(ctx)->colormap = old;
+}
+
+/*========================================================================*/
+
 static void test_colorbar(s_w95 *ctx){
     s_w95_color_scale scale = {.map = w95_colormap(W95_MAP_CIVIDIS), .range = {1, 100}, .logarithmic = true};
     s_w95_input input = {0};
@@ -236,6 +266,7 @@ int main(void){
     assert(ctx);
     test_mapped_series(ctx);
     test_markers(ctx);
+    test_constant_scale(ctx);
     test_colorbar(ctx);
     test_legend(ctx);
     w95_destroy(ctx);
