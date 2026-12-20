@@ -268,8 +268,6 @@ static s_w95_nodes *create_diagram(void){
         return NULL;
     }
 
-    w95_nodes_fit(editor, false);
-
     return editor;
 }
 
@@ -331,7 +329,7 @@ For embedded controls supply `content_height`, `content` and `user` on a node. W
 ### Presentation, layout and traversal
 
 - `w95_nodes_state(editor, id)` returns per-node state. Set `x` and `y` to move a node in graph units. Read measured `w` and `h` after layout or drawing. Use `selected`, `collapsed` and `hidden` for selection, folding and application-defined filtering. `w95_nodes_collapse` changes the folded state of all nodes. Check link selection with `w95_nodes_link_selected` and clear all selections with `w95_nodes_clear_selection`.
-- `w95_nodes_view(editor)` returns the instance's presentation settings. Change `background`, `minor_color`, `major_color`, grid spacing `grid`, major interval `major`, `snap`, `minimap`, `labels` and `overview`. Supply finite pan offsets and a positive `zoom` between `min_zoom` and `max_zoom`. Zero canvas and grid colors follow the context theme.
+- `w95_nodes_view(editor)` returns the instance's presentation settings. New editors start at 100% zoom with zero pan. Change `background`, `minor_color`, `major_color`, grid spacing `grid`, major interval `major`, `snap`, `minimap`, `labels` and `overview`. Supply finite pan offsets and a positive `zoom` between `min_zoom` and `max_zoom`. Zero canvas and grid colors follow the context theme.
 - Port and link `color` values remain fixed. A nonzero `dark_color` overrides the corresponding color when the active style has `dark_palette` set. Standalone diagram export uses the regular colors.
 - `w95_nodes_screen` maps graph points to absolute W95 coordinates. The transformation adds the canvas origin and the pan in logical pixels to the graph coordinates multiplied by zoom. `w95_nodes_graph` inverts this transformation. Both use the last submitted canvas rectangle. `w95_nodes_zoom` takes a positive factor around the center. `w95_nodes_reset` restores zero pan and unit zoom within limits. `w95_nodes_fit(editor, selected)` frames the visible graph or the selection and can be requested before the first frame.
 - Request `w95_nodes_layout(editor, vertical, gap_x, gap_y)` explicitly with nonnegative spacing. False places ranks left to right and true places them top to bottom. Nested groups and disconnected components are laid out separately. The ranking pass breaks cycles for placement only and uses neighboring ranks to reduce crossings. `w95_nodes_align(editor, vertical)` aligns the selected nodes' left edges when true and top edges otherwise.

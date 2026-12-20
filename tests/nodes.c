@@ -386,6 +386,7 @@ static void test_interaction(e_w95_nodes_mode mode){
     left->y = right->y = 40;
     frame(&f, (s_w95_input){0});
     frame(&f, (s_w95_input){0});
+    assert(w95_nodes_view(editor)->zoom == 1.0);
     assert(f.editable == (mode == W95_NODES_EDIT));
     assert(f.button.w > 10 && f.button.h > 10);
 

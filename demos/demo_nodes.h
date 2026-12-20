@@ -1,4 +1,5 @@
 //<----- shared studio patch and read-only delivery graph for both demo programs.
+#include <math.h>
 
 typedef enum{
     OSCILLATOR = 1,
@@ -291,11 +292,23 @@ static void demo_nodes_action(s_w95_nodes *editor, s_w95_nodes_event event, void
 
 /*========================================================================*/
 
-static bool demo_nodes_reference(s_w95 *ctx, s_w95_nodes *editor){
+static bool demo_nodes_reference(s_w95 *ctx, s_w95_nodes *editor, int canvas_width){
     static const char *const title[] = {"Source file", "Level correction", "Sample conversion", "Delivery"};
     static const char *const compact[] = {"Source", "Level", "Convert", "Delivery"};
     static const char *const body[] = {"Concert.wav    48 kHz", "Peak ceiling    -1 dB", "44.1 kHz    16 bit", "Stereo.wav    32.6 MB"};
     static const e_w95_stock_icon icons[] = {W95_ICON_PAGE, W95_ICON_CHART, W95_ICON_COMPUTER, W95_ICON_DRIVE};
+    int margin = 30;
+    int width = 180;
+    int step = 275;
+
+    if(canvas_width > 0){
+        //<----- leave room for the cable labels between the four devices.
+        margin = 12;
+        int available = canvas_width - 2 * margin;
+        width = (int)fmax(150, fmin(width, (available - 3 * 56) / 4));
+        step = (int)fmax(width + 40, (available - width) / 3);
+    }
+
     s_w95_nodes_view *view = w95_nodes_view(editor);
     view->minimap = false;
     view->labels = true;
@@ -305,7 +318,7 @@ static bool demo_nodes_reference(s_w95 *ctx, s_w95_nodes *editor){
         s_w95_id id = (s_w95_id)i + 1;
         s_w95_node node = {
             .id = id, .title = title[i], .compact_title = compact[i], .body = body[i], .color = 0x28586affu,
-            .icon = w95_stock_icon(ctx, icons[i], 16, 1), .width = 180, .x = 30 + i * 275, .y = 23
+            .icon = w95_stock_icon(ctx, icons[i], 16, 1), .width = width, .x = margin + i * step, .y = 23
         };
 
         if(!w95_nodes_set_node(editor, node)){
@@ -325,20 +338,22 @@ static bool demo_nodes_reference(s_w95 *ctx, s_w95_nodes *editor){
 /*========================================================================*/
 
 static bool demo_nodes_init(s_w95 *ctx, s_demo_nodes *app, bool compact){
-    //<----- keep controls usable at unit zoom inside the desktop window.
+    //<----- space the devices across the initial tab without scaling text or embedded controls.
+    int canvas_width = compact ? w95_client_rect(ctx).w - 2 * (w95_style(ctx)->padding + 2) : 0;
     int source = compact ? 36 : 70;
-    int center = compact ? 289 : 438;
-    int output = compact ? 542 : 805;
+    int device_width = compact ? 168 : 205;
+    int center = compact ? (int)fmax(289, (canvas_width - device_width) / 2) : 438;
+    int output = compact ? 2 * center - source : 805;
     int top = compact ? 62 : 76;
     int bottom = compact ? 190 : 230;
-    app->device_width = compact ? 168 : 205;
+    app->device_width = device_width;
     app->patch = w95_nodes_create(NULL);
     app->reference = w95_nodes_create(NULL);
     app->mode = W95_NODES_EDIT;
     app->next_link = 5;
     s_w95_nodes *editor = app->patch;
 
-    if(!editor || !app->reference || !demo_nodes_reference(ctx, app->reference)){
+    if(!editor || !app->reference || !demo_nodes_reference(ctx, app->reference, canvas_width)){
         return false;
     }
 

@@ -1039,18 +1039,13 @@ static void demo_nodes_window(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
 
     s_demo_nodes *nodes = &app->nodes;
 
-    if(!nodes->patch){
-        if(!demo_nodes_init(ctx, nodes, true)){
-            demo_nodes_destroy(nodes);
-            *nodes = (s_demo_nodes){0};
-            app->nodes_open = false;
-            snprintf(app->status, sizeof(app->status), "Could not initialize the node editor.");
-            w95_end_window(ctx);
-            return;
-        }
-
-        w95_nodes_fit(nodes->patch, false);
-        w95_nodes_fit(nodes->reference, false);
+    if(!nodes->patch && !demo_nodes_init(ctx, nodes, true)){
+        demo_nodes_destroy(nodes);
+        *nodes = (s_demo_nodes){0};
+        app->nodes_open = false;
+        snprintf(app->status, sizeof(app->status), "Could not initialize the node editor.");
+        w95_end_window(ctx);
+        return;
     }
 
     static const s_w95_tab tabs[] = {{.label = "Studio patch"}, {.label = "File delivery (read only)"}};
@@ -1335,6 +1330,14 @@ static bool demo_step(s_demo_loop *loop){
         loop->result = EXIT_FAILURE;
         return false;
     }
+
+#ifndef W95_NO_NODES
+    if(loop->smoke && app->nodes_open && loop->frames == 2 && (!app->nodes.patch || w95_nodes_view(app->nodes.patch)->zoom != 1.0)){
+        fprintf(stderr, "Expected the studio patch to open at 100%% zoom.\n");
+        loop->result = EXIT_FAILURE;
+        return false;
+    }
+#endif
 
     if(w95_error(ctx) || (loop->smoke && (glGetError() != GL_NO_ERROR || !app->last.command_count))){
         fprintf(stderr, "Frame failed: %s\n", w95_error(ctx) ? w95_error(ctx) : "OpenGL smoke check");

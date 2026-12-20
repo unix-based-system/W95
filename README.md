@@ -84,7 +84,7 @@ Keep the cache between frames and change the nonzero revision whenever source va
 
 [Open the Node Editor](https://unix-based-system.github.io/W95/?nodes) or choose **Window → Node Editor** in Desktop Explorer. You can also use the **Node Editor** toolbar button or launch `build/demo --nodes` on desktop.
 
-Use **Studio patch** to edit the wiring and **File delivery (read only)** to inspect a conversion chain. Each tab keeps its own zoom and selection. Closing and reopening the window preserves your edits for the session. Zoom to **100%** or higher to use the controls inside the devices. The patch models routing without playing audio.
+Use **Studio patch** to edit the wiring and **File delivery (read only)** to inspect a conversion chain. Both tabs start at 100% zoom and keep their own zoom and selection. Closing and reopening the window preserves your edits for the session. Zoom to **100%** or higher to use the controls inside the devices. The patch models routing without playing audio.
 
 Run `make demo-nodes` to see both diagrams together in the standalone desktop example. Use the **Dark** checkbox or run `build/demo-nodes --dark`. [Compare the two themes](docs/widgets/node-themes.png)
 
