@@ -1633,6 +1633,7 @@ typedef struct{
 typedef void (*w95_plot_item_fn)(s_w95 *ctx, const s_w95_series *series, const void *payload, bool fit);
 
 bool w95_plot_begin(s_w95 *ctx, const char *label, unsigned flags);
+s_w95_id w95_plot_id(const s_w95 *ctx);
 s_w95_rect w95_plot_bounds(const s_w95 *ctx);
 void w95_plot_end(s_w95 *ctx);
 void w95_plot_axis(s_w95 *ctx, bool vertical, int index, s_w95_axis axis);
@@ -2185,6 +2186,8 @@ bool w95_scene3_fit(s_w95_scene3 *scene, const s_w95_object3 *objects, size_t co
 
 //<----- submit once between plot begin and end. scene and all referenced data live through end.
 bool w95_plot_scene3(s_w95 *ctx, s_w95_scene3 *scene, const s_w95_object3 *objects, size_t count);
+//<----- discard a retained scene raster outside plot submission. save w95_plot_id during the plot.
+bool w95_scene3_drop_cache(s_w95 *ctx, s_w95_id plot_id);
 //<----- render geometry into caller storage independently of widget size and decorations.
 bool w95_scene3_render(s_w95 *ctx, const s_w95_scene3 *scene, const s_w95_object3 *objects, size_t count, s_w95_raster3 *raster, s_w95_color background);
 bool w95_scene3_pick(const s_w95_scene3 *scene, const s_w95_object3 *objects, size_t count, const s_w95_raster3 *raster, int x, int y, s_w95_hit3 *hit);
@@ -23926,9 +23929,41 @@ static bool w95_subplot_crosshair(s_w95 *ctx, bool hovered, s_w95_point *data);
 
 /*========================================================================*/
 
-static void w95_scene3_release(s_w95 *ctx, s_w95_scene_cache3 *cache){
+static s_w95_scene_cache3 **w95_scene3_slot(s_w95 *ctx, s_w95_id plot_id){
+    s_w95_scene_cache3 **slot = &ctx->plot.scenes;
+
+    while(*slot && (*slot)->id != plot_id){
+        slot = &(*slot)->next;
+    }
+
+    return slot;
+}
+
+/*========================================================================*/
+
+static void w95_scene3_release(s_w95 *ctx, s_w95_scene_cache3 **slot){
+    s_w95_scene_cache3 *cache = *slot;
+    *slot = cache->next;
     w95_release(ctx, cache->buffer, cache->capacity);
     w95_release(ctx, cache, sizeof(*cache));
+}
+
+/*========================================================================*/
+
+bool w95_scene3_drop_cache(s_w95 *ctx, s_w95_id plot_id){
+    if(!ctx || !plot_id || ctx->plot.active){
+        return false;
+    }
+
+    s_w95_scene_cache3 **slot = w95_scene3_slot(ctx, plot_id);
+
+    if(!*slot){
+        return false;
+    }
+
+    w95_scene3_release(ctx, slot);
+
+    return true;
 }
 #endif
 
@@ -23943,9 +23978,7 @@ static void w95_plot_cleanup(s_w95 *ctx){
 
 #ifndef W95_NO_SCENE3
     while(p->scenes){
-        s_w95_scene_cache3 *cache = p->scenes;
-        p->scenes = cache->next;
-        w95_scene3_release(ctx, cache);
+        w95_scene3_release(ctx, &p->scenes);
     }
 #endif
 }
@@ -24529,6 +24562,12 @@ bool w95_plot_selection(const s_w95 *ctx, s_w95_point *a, s_w95_point *b){
     *b = v->select_b;
 
     return true;
+}
+
+/*========================================================================*/
+
+s_w95_id w95_plot_id(const s_w95 *ctx){
+    return ctx && ctx->plot.active ? ctx->plot.id : 0;
 }
 
 /*========================================================================*/
@@ -32910,16 +32949,7 @@ static void w95_scene3_key(s_w95_scene_key3 *key, const s_w95_plot_engine *plot,
 static s_w95_scene_cache3 *w95_scene3_cache(s_w95 *ctx, const s_w95_scene_item3 *submission, size_t image_bytes){
     s_w95_plot_engine *plot = &ctx->plot;
     s_w95_scene3 *scene = submission->scene;
-    s_w95_scene_cache3 **slot = &plot->scenes;
-
-    if(!scene->revision && !*slot){
-        return NULL;
-    }
-
-    while(*slot && (*slot)->id != plot->id){
-        slot = &(*slot)->next;
-    }
-
+    s_w95_scene_cache3 **slot = w95_scene3_slot(ctx, plot->id);
     s_w95_scene_cache3 *cache = *slot;
     bool enabled = scene->revision != 0;
 
@@ -32929,8 +32959,7 @@ static s_w95_scene_cache3 *w95_scene3_cache(s_w95 *ctx, const s_w95_scene_item3 
 
     if(!enabled){
         if(cache){
-            *slot = cache->next;
-            w95_scene3_release(ctx, cache);
+            w95_scene3_release(ctx, slot);
         }
 
         return NULL;
@@ -32963,8 +32992,7 @@ static s_w95_scene_cache3 *w95_scene3_cache(s_w95 *ctx, const s_w95_scene_item3 
 
         if(!buffer){
             if(!cache->buffer){
-                *slot = cache->next;
-                w95_scene3_release(ctx, cache);
+                w95_scene3_release(ctx, slot);
             }
 
             return NULL;
