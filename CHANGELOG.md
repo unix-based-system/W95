@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Rendering and diagnostics
+
+- Reuse projected mesh vertices, reject invisible faces earlier and keep extreme line and triangle crossings within the raster. The gallery now reuses stationary scene textures for fixed datasets.
+- Reduce work in full-resolution traces, image resampling and comparisons, layer hatching, label drawing, the code editor, trees and node links.
+- Added optional [frame diagnostics](API.md#frame-diagnostics), `build/demo --stress`, `make bench-zoom` and expanded UI, image and plot measurements. See the [rendering review](docs/performance.md) for before-and-after results, costs and limits.
+
 ### Themes, typography and widget skins
 
 - Added [seven built-in themes](README.md#runtime-themes), named context-local presets, nested overrides, semantic colors and typed style properties. Windows 95 Classic remains the default.

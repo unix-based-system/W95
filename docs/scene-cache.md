@@ -41,9 +41,11 @@ Zooming keeps the raster dimensions fixed. A larger projected face covers more p
 
 The triangle renderer limits long rows to the projected triangle, skips pixels hidden by nearer geometry and computes uniform face lighting once where the result is constant. It keeps the pixel-center coverage test and full-resolution depth and picking buffers. Mapped surfaces, smooth normals and textures still need per-pixel interpolation. Points and wireframes use separate drawing paths.
 
-**Voxels** and **3D columns** also skip rear faces for solid, uncut boxes in the gallery's orthographic view. Slicing, wireframes, edges, stippling and perspective keep both sides. Applications still control `object.cull` explicitly. These two examples and **100,000 samples** reuse their raster and texture when unchanged. A zero processed count with visible geometry is expected on a cache hit.
+**Voxels** and **3D columns** also skip rear faces for solid, uncut boxes in the gallery's orthographic view. Slicing, wireframes, edges, stippling and perspective keep both sides. Applications still control `object.cull` explicitly. The gallery reuses rasters and context-managed textures for fixed datasets, including **Surface survey** and **100,000 samples**. The image planes and editable axis examples redraw their mutable sources. The stress test lets you toggle reuse. The gallery drops the previous plot cache when a different scene takes its viewport. A zero processed count with visible geometry is expected on a cache hit.
 
 ### Measuring a moving view
+
+Use `make bench-zoom` for fresh shaded renders from 1× to 100,000×, an indexed mesh with edges, and perspective motion. The [rendering review](performance.md) includes the pixel counts, frame-time distributions and limits. Use `build/demo --stress` for an interactive comparison with stationary cache hits.
 
 Run `make bench-plots` or `build/test-scene_cache --bench` after `make test-science`. The [voxel benchmark](../tests/scene_cache.c) forces a fresh render at each zoom level. For comparison with an older header, compile the same test source against that header. The table shows CPU milliseconds per redraw on Linux x86-64 with GCC 13.3 at `-O2`. Each entry is the median of three runs of six frames after a warm-up, excluding the widget, texture upload and GPU rendering.
 

@@ -772,7 +772,7 @@ Before capturing a plot in a scroll panel, compare the plot bounds with `w95_cli
 
 ![3D surface plot in the Plot Gallery](docs/plots/plot-13-06.png)
 
-Open the gallery to explore **96 examples across 15 tabs**, from a simple trace to vector fields, spectral estimates, projected maps and mixed orthographic or perspective scenes.
+Open the gallery to explore **97 examples across 15 tabs**, from a simple trace to vector fields, spectral estimates, projected maps and mixed orthographic or perspective scenes.
 
 ```sh
 build/demo --gallery
@@ -783,7 +783,7 @@ Plots share the GUI's layout, clipping, textures, and triangle buffers. Mix them
 
 ### Screenshots of every plot
 
-All 96 examples below are rendered inside the Plot Gallery window. Expand a category to see each example with its axes, legends, controls, and window frame.
+All 97 examples below are rendered inside the Plot Gallery window. Expand a category to see each example with its axes, legends, controls, and window frame.
 
 | Filled contours | 3D surface |
 | --- | --- |
@@ -958,7 +958,7 @@ All 96 examples below are rendered inside the Plot Gallery window. Expand a cate
 </details>
 
 <details>
-<summary>Performance — 4 examples</summary>
+<summary>Performance — 5 examples</summary>
 
 #### 1,000 samples
 
@@ -975,6 +975,10 @@ All 96 examples below are rendered inside the Plot Gallery window. Expand a cate
 #### 1,000,000 samples
 
 ![Performance: 1,000,000 samples in the Plot Gallery window](docs/plots/plot-08-03.png)
+
+#### 3D zoom stress test
+
+![A shaded surface at 4× with the Performance window showing frame times, face rejection and allocations](docs/plots/plot-08-04.png)
 
 </details>
 
@@ -1423,9 +1427,13 @@ Dense float and double circular buffers are scanned in contiguous sections, incl
 
 ### Measured performance
 
-On one Linux x86-64 system, rejecting offscreen geometry before sorting reduced CPU frame construction for a mostly clipped million-point orthographic cloud from 309.804 to 23.571 ms. Retained W95 memory fell from 135,168,202 to 2,000,106 bytes. A separate scrolling table test used 26.2% less retained memory. Node graph setup made 24.6% fewer allocations but retained 41,536 additional bytes. These measurements exclude GPU rendering. The 2D line and general UI timings varied. See [plot workloads and reproduction](docs/plot-performance.md) and [UI benchmarks](docs/ui-performance.md).
+Run `build/demo --stress` or choose **Plot Gallery → Performance → 3D zoom stress test**. Select a magnification from 1× through 100,000×. Toggle **Orbit** for camera movement, **Edges** for mesh strokes or **Cache** for reuse when the view is stationary. **Diagnostics** opens the frame history and reports GUI and backend times, clipped interaction regions, 3D face rejections, cache hits and memory. Applications can opt in with [`W95_DIAGNOSTICS`](API.md#frame-diagnostics).
 
-For a stationary depth-tested scene, set a nonzero data revision and increment it whenever borrowed data changes. The [scene cache](docs/scene-cache.md) trades roughly 16 bytes per pixel per plot for reuse of color, depth and IDs. Keep revision zero for continuously changing data. The **Voxels** and **3D columns** examples reuse the last image after you stop zooming. The [zoom benchmark](docs/scene-cache.md#zoom-and-redraw-cost) measures the cost of a fresh render at several magnifications.
+The [rendering review and reproducible benchmarks](docs/performance.md) cover fresh scene renders, full-resolution 2D traces, scientific images, layers, editors and all seven themes. At 32× zoom, an edged mesh with 73,728 triangles took **25.84 ms per CPU redraw**, down from 70.79 ms on the same machine. At 100,000× the shaded surface took 13.51 ms, down from 18.28 ms. In the 1,024-label grid, shared clipping reduced draw commands from 1,024 to 16 with the same vertex count. The expanded 100,000-node tree used 512 KiB less scratch memory.
+
+In an earlier Linux x86-64 comparison, rejecting offscreen geometry before sorting reduced CPU frame construction for a mostly clipped million-point orthographic cloud from 309.804 to 23.571 ms. Retained W95 memory fell from 135,168,202 to 2,000,106 bytes. A separate scrolling table test used 26.2% less retained memory. Node graph setup made 24.6% fewer allocations but retained 41,536 additional bytes. These measurements exclude GPU rendering. The 2D line and general UI timings varied. See [plot workloads and reproduction](docs/plot-performance.md) and [UI benchmarks](docs/ui-performance.md).
+
+For a stationary depth-tested scene, set a nonzero data revision and increment it whenever borrowed data changes. The [scene cache](docs/scene-cache.md) trades roughly 16 bytes per pixel per plot for reuse of color, depth and IDs. Keep revision zero for continuously changing data. Fixed gallery datasets reuse the last image after you stop zooming. The [voxel benchmark](docs/scene-cache.md#zoom-and-redraw-cost) measures the cost of a fresh render at several magnifications.
 
 When a window closes, release its cached scene without drawing the window again. Save the plot ID in the window state during submission. The application still owns any uploaded texture.
 
@@ -1455,12 +1463,12 @@ The following names match the gallery's selectors.
 | Real-time | Scrolling acquisition |
 | Interactive | Editable measurement; Logarithmic; Symmetric logarithmic; Custom transform; Secondary axes; Custom ticks |
 | Subplots | Linked channels |
-| Performance | 1,000 samples; 10,000 samples; 100,000 samples; 1,000,000 samples |
+| Performance | 1,000 samples; 10,000 samples; 100,000 samples; 1,000,000 samples and 3D zoom stress test |
 | Plot style | Trace appearance |
 | Layouts | Stacked areas; Streamgraph; Event raster; Broken horizontal bars; Confidence ellipse; Polar bars; Nested donut; Packed bubbles; Sankey flows |
 | Projections | Equirectangular; Aitoff; Hammer; Mollweide; Lambert azimuthal; Mercator; Skew-T / log-P; Curvilinear grid |
 | Fields | Contour lines; Filled contour bands; Triangular contours; Triangular contour bands; Variable-width quadmesh; Curvilinear quadmesh; Triangular mesh outlines; Triangular mesh colors; Quiver; Wind barbs; Streamlines; Scalar color scales |
-| 3D | XYZ trajectory; Point cloud; 3D columns; 3D stems; Vector field; Wireframe mesh; Surface mesh; Contour lines; Filled contour bands; Voxels; Triangulated terrain; Surface survey; Image and section planes; Solid geometry; Linked cameras; 100,000 samples; Elevation study |
+| 3D | XYZ trajectory; Point cloud; 3D columns; 3D stems; Vector field; Wireframe mesh; Surface mesh; Contour lines; Filled contour bands; Voxels; Triangulated terrain; Surface survey; Image and section planes; Solid geometry; Linked cameras; 100,000 samples; Elevation study; Axes and interaction |
 | Analysis | Violin density; Hexagonal binning; Empirical distribution; Weighted histogram; Spectrogram; Magnitude spectrum; Angle spectrum; Unwrapped phase spectrum; Power spectral density; Cross spectral density; Magnitude-squared coherence; Autocorrelation; Cross-correlation |
 
 ## Verification
@@ -1473,7 +1481,8 @@ The following names match the gallery's selectors.
 | `make bench-styles` | Time 100,000 preset switches with a live plot style. |
 | `make test-science` | Themes, colors, legends, cameras, depth, clipping, picking, cache invalidation and image, CSV and OBJ exports. Included in `make test`. |
 | `make test-optional` | All 16 combinations of the four major exclusions, with a C99 implementation and C++11 consumer. |
-| `make bench-plots`, `make bench-ui` | Reproducible CPU frame and allocator measurements for dense plots, meshes, cached scenes and six UI workloads. |
+| `make bench-plots`, `make bench-ui` | CPU times and allocations for dense plots, simultaneous plots, meshes, cached scenes and 17 UI workloads including all themes. |
+| `make bench-zoom` | Measure fresh 3D renders, median and tail times, coverage and checksums from 1× to 100,000×. No display required. |
 | `make test-nodes` | Graph mutations, layout, cycles, nested groups, dependency traversal, input restrictions, independent canvases, export and culling in a 10,000-node chain. Included in `make test`. |
 | `make nodes-smoke` | Render both studio diagrams in a hidden GLFW window. Run `build/demo-nodes --capture editor.png trace.png` to save both views. |
 | `make test-images` | Native PNG and JPEG tests, including malformed inputs, allocation failures, padded rows, transparency and file handling. |

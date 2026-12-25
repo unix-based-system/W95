@@ -31,12 +31,42 @@ The public declarations appear at the beginning of the header. GUI functions tak
 
 The application owns widget values, edit buffers, menu descriptions and image handles. The context owns focus, interaction capture, window state, layout stacks and reusable draw buffers. Finish using backend adapters before destroying their context.
 
+## Frame diagnostics
+
+Define `W95_DIAGNOSTICS` before including the header in each translation unit. Omit it to compile out both the counters and the window. No timer or platform API is required by W95.
+
+| Call | Contract |
+| --- | --- |
+| `s_w95_frame_stats w95_frame_stats(const s_w95 *ctx)` | Returns a copy of the last completed frame, or zeros before the first frame and for a null context. Read after `w95_end_frame` to log the current frame. |
+| `void w95_diagnostics_window(s_w95 *ctx, bool *open, s_w95_rect initial, double frame_ms, double gui_ms, double render_ms)` | Submit once between frame begin and end at desktop level. Keep the open flag in the application. This function owns the Performance window's begin/end pair. Pass the previous frame's elapsed time, GUI construction time and backend submission time in milliseconds. |
+
+For a host with a persistent visibility flag and measured durations, submit this alongside your other windows.
+
+```c
+#ifdef W95_DIAGNOSTICS
+w95_diagnostics_window(ctx, &show_performance, (s_w95_rect){32, 32, 360, 312}, frame_ms, gui_ms, render_ms);
+#endif
+```
+
+The window records up to 120 positive finite frame intervals while drawing. Average FPS is the sample count divided by total elapsed seconds. Supply zero for an unavailable duration. The demo measures start-to-start frame time including any waits. GUI time includes CPU rasterization and any surface updates performed during plot submission. Backend time excludes buffer swap. Driver submission can finish before the GPU does.
+
+| Fields of `s_w95_frame_stats` | What they count between frame begin and end |
+| --- | --- |
+| `interactions`, `visible_interactions` | Submitted interaction rectangles with an ID and the subset intersecting the current clip. A compound control can submit several. Passive labels can submit none. Visibility here ignores overlying windows. |
+| `commands`, `triangles` | Final draw-list commands and index triples, including the diagnostics window itself if drawn. |
+| `allocations`, `bytes` | Successful context allocation calls this frame and live context bytes at frame end. Separate document allocators, caller storage and driver memory are outside these counters. |
+| `scene_faces`, `scene_rejected` | Input triangles reaching scene face processing and those discarded there before drawing, including early viewport, plane and backface rejects. Whole objects skipped upstream and later pixel depth failures are outside these counts. |
+| `scene_triangles`, `scene_hits` | Filled triangles sent to the rasterizer after clipping, and reused scene rasters. A clipped face may generate several triangles. A hit bypasses face processing. |
+
+The window and counters have their own cost. For timing runs, close the window or build without the define. See the [benchmark protocol and results](docs/performance.md).
+
 ## Build options
 
 Define `W95_IMPLEMENTATION` in one C99 translation unit. Set optional subsystem macros before the first include and use the same configuration in every C or C++ translation unit. The default build includes every subsystem listed below. See [optional configurations and C++ linking tests](docs/optional.md).
 
 | Define | Effect |
 | --- | --- |
+| `W95_DIAGNOSTICS` | Adds [frame counters and an optional performance window](#frame-diagnostics). The desktop demo enables it. |
 | `W95_NO_NODES` | Omits the retained graph editor, its layout operations and diagram exports. The 2D canvas, layer viewer and hierarchy controls remain available. |
 | `W95_NO_RESAMPLE` | Omits the CPU sampler, scientific image viewer, ROI analysis and associated exports. Basic image transforms, texture widgets and codecs remain available. |
 | `W95_NO_SCENE3` | Omits interactive 3D views, the model viewer, gizmo, scene rendering, indexed solid generation and geometry exchange. The orthographic `w95_plot_spatial`, `w95_project3` and low-level raster functions remain available. |

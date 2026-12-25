@@ -1,5 +1,7 @@
 # Plot measurements
 
+For the latest measurements and expanded workloads, see the [rendering review](performance.md). The comparisons below cover earlier revisions.
+
 For a compact, partially visible orthographic dataset, use `w95_plot_spatial`. For visibility queries and mixed surfaces, use [depth-tested scenes](plots3d.md). These paths do different work. In either case keep the numerical source available for analysis.
 
 ## Viewport rejection in the orthographic renderer

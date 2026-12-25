@@ -1,5 +1,7 @@
 # UI frame construction
 
+For the latest measurements and expanded workloads, see the [rendering review](performance.md). The comparisons below cover earlier revisions.
+
 [The C99 benchmark](../tests/ui_bench.c) feeds public input and widgets to a fresh context per case. It measures CPU time from frame setup through draw-list generation and basic error checks. The command count describes the output handed to a backend. GPU work, presentation, input polling and actual driver draw calls are outside this measurement.
 
 ## Changes and trade-offs

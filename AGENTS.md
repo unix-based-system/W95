@@ -142,3 +142,19 @@ void w95_tabs_end(s_w95 *ctx);
 - Define editable style fields in the typed property table with units, valid ranges and inherited defaults. Keep callbacks, pointers, font handles and application data out of theme files. Store measurements in logical units and apply device scaling once.
 - Preserve explicit data colors, scalar mappings, camera and view state across theme changes. Pair each successful style push with a pop in the same scope. Document new role fallbacks and the parts a skin owns.
 - Test new appearance options and interaction through the public header. Cover the default Classic drawing, keyboard behavior, nested overrides, clipping and other themes using `make test-styles` and the relevant gallery smoke tests.
+
+## Performance and rendering
+
+- Compare the same benchmark source, input, compiler settings and rendering
+  options against both headers. Separate fresh CPU renders, cache hits, backend
+  submission and presentation. Check output and warm allocations alongside time.
+- Bound work in screen space before narrowing coordinates to integers. Include
+  stroke and marker extent in conservative rejection. Preserve the general
+  clipping path for intersecting planes, depth ties and picking.
+- Keep scientific inputs, measurements and exports independent of display
+  reduction. Reuse projections only while the data, transform and camera are
+  valid. Respect revision zero for mutable sources and exercise invalidation.
+- Keep timing in the host and instrumentation behind `W95_DIAGNOSTICS`. Run
+  `make bench-zoom` for scene changes and the relevant UI, plot, image or
+  engineering benchmarks for shared paths. Test extreme coordinates, nested
+  clips and all affected presentation paths through the public header.
