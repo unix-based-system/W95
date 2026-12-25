@@ -9,6 +9,7 @@ Open **Plot Gallery → 3D → Surface survey** to orbit terrain, inspect a samp
 | Entry point | Best fit | State and rendering |
 | --- | --- | --- |
 | [`w95_plot_spatial`](../API.md#spatial-plots) | Compact orthographic layers inside an ordinary 2D plot | Supply `s_w95_camera3` by value. One submission shares a legend key and CPU depth ordering. Intersecting surfaces can be misordered. |
+| [`w95_model_viewer`](model-viewer.md) | Standalone engineering viewport without required plot decorations | Use the same camera and geometry with a retained model and optional shared ID selection. |
 | `w95_plot_scene3` | Interactive datasets with separate legend entries, XYZ axes, selection and clipping | Retain a camera and scene. All objects share a per-pixel depth buffer. W95 presents the result through ordinary draw commands or an application texture. |
 | `w95_scene3_render` | A geometry-only view at a chosen resolution, with optional pixel queries | Supply a context, scene, objects and raster arrays. Runs synchronously, including outside a GUI frame. |
 | [`w95_raster3_triangle` and `w95_raster3_line`](../API.md#per-pixel-depth-and-picking) | Custom projected geometry | Supply screen coordinates, depth, packed RGBA ink and an integer ID. The caller owns the buffers and projection. |
@@ -73,7 +74,7 @@ Set `object.data.kind` and `object.data.count`. Count is the number of source po
 | `W95_3D_IMAGE` | Four corners per plane, tightly packed top-down RGBA8 bytes in `object.rgba`, positive `width` and `height`. Default UVs are (0,0), (1,0), (1,1), (0,1). Optional `uv[count]` supplies normalized coordinates. Sampling is nearest-neighbor, clamped to texture edges and perspective-correct. |
 | `W95_3D_TEXT` | One borrowed string in `object.text` repeated at each position. The plot tests visibility at the anchor and draws upright bitmap text over the scene. Glyphs carry no picking IDs. |
 
-Grid cells split from upper left to lower right. A missing vertex leaves holes in incident faces. Rendering skips faces with out-of-range indices and skips zero-area fills. Structural errors such as an incomplete triple reject the submission. The total number of addressable elements must fit `UINT32_MAX`. Count each line segment, source triangle or sample once and each grid cell, quad or image twice. Hidden objects retain their ID ranges.
+Grid cells split from upper left to lower right. A missing vertex leaves holes in incident faces. Rendering skips faces with out-of-range indices and skips zero-area fills. Structural errors such as an incomplete triple reject the submission. The total number of addressable elements including generated cap IDs must fit `UINT32_MAX`. Count each line segment, source triangle or sample once and each grid cell, quad or image twice. Hidden objects retain their ID ranges.
 
 To generate reusable meshes, call `w95_revolve3` with null arrays to query vertex and triangle counts. Supply caller-owned positions, optional normals and three indices per triangle on the second call. Assign the returned counts, positions and indices to a `W95_3D_SURFACE` object and set `object.normals` for smooth lighting. `W95_SOLID_SPHERE`, `W95_SOLID_DISC` and `W95_SOLID_FRUSTUM` cover spheres, discs, cones, cylinders and truncated cones. The [solid generation example](camera.md#indexed-solids-of-revolution) gives the size and orientation contracts.
 
@@ -99,6 +100,8 @@ Both scene fit paths scan the eligible source geometry, including arrow endpoint
 
 Equal scaling preserves proportions before projection for linear axes with unit aspect. Set `view.equal = false` for independent normalization. Changing widget width alone leaves the data proportions intact. The [camera reference](camera.md) describes logarithmic and custom transforms, engineering formatting, physical units, locks, adjustable aspect, focal points, field of view, clipping distances and screen conversion.
 
+Borrow an optional [object transform and conservative world bounds](model-viewer.md#geometry-placement-and-materials) to place meshes and accelerate whole-object rejection. Attach a [gizmo](gizmo.md) with `scene.gizmo` to navigate with a cube.
+
 Set `scene.clip_box` to clip data at the axis limits. Independently, `scene.planes` can point to up to six finite planes with nonzero normals. W95 keeps the intersection of the half-spaces where `dot(normal, point) + offset >= 0`. It clips in data space before applying axis transforms, then clips against near and far eye distances before perspective division. For example, a slider can move the upper boundary of a slab.
 
 ```c
@@ -113,7 +116,7 @@ scene.planes = NULL;
 scene.plane_count = 0;
 ```
 
-This keeps −0.5 ≤ X ≤ `upper_x`. Clipping opens a mesh without generating caps. To show a measured cross-section, submit a sampled image or colored grid on the cut plane. The application supplies slices, isosurfaces and integrated trajectories.
+This keeps −0.5 ≤ X ≤ `upper_x`. Clipping leaves the cut open by default. Set `scene.section_color` to outline cuts. Set `object.cap` to a nonzero color for [closed convex mesh or box fills](model-viewer.md#sections-and-measurements). Each cap-enabled mesh reserves an additional picking ID. Mesh cap hits report `element == SIZE_MAX` and a NaN scalar. To show a measured cross-section, submit a sampled image or colored grid on the cut plane. The application supplies slices, isosurfaces and integrated trajectories.
 
 ## Inspection and selection
 
@@ -153,10 +156,10 @@ if(w95_scene3_render(ctx, &scene, objects, count, &raster, 0)){
 }
 ```
 
-Supply positive dimensions and nonoverlapping arrays large enough for every pixel. RGBA8 rows are tightly packed, followed logically by the next row down. Use a separate double depth array and optional 32-bit ID array. Zero ID denotes background. Transparent black is useful for PNG output. See [native image encoding](images.md) and [XYZ CSV and OBJ export](geometry-export.md).
+Supply positive dimensions and nonoverlapping arrays large enough for every pixel. RGBA8 rows are tightly packed, followed logically by the next row down. Use a separate double depth array and optional 32-bit ID array. Zero ID denotes background. Transparent black is useful for PNG output. See [native image encoding](images.md) and [CSV, OBJ and STL export](geometry-export.md).
 
 For custom raster work, call `w95_raster3_clear(&raster, background)` first. It returns false for invalid storage. Draw triangles and lines with screen-space `s_w95_point3` vertices, a color and a nonzero ID. Both draw functions return void. Larger Z wins, so use one projection and depth convention throughout a raster. `w95_raster3_pick(&raster, x, y)` returns the stored ID or zero for an unavailable pixel.
 
-The widget uses a context-owned raster, typically 16 bytes per logical pixel. Its optional `s_w95_texture upload(void *user, const s_w95_raster3 *raster)` callback borrows read-only pixels for that call. Return a texture handle greater than `W95_FONT_TEXTURE` and keep it valid through backend consumption of the frame. The host manages texture replacement and deletion. An absent callback or reserved handle falls back to ordinary filled spans. Highly varied images can generate many spans.
+The widget uses a context-owned raster, typically 16 bytes per logical pixel. Its optional `s_w95_texture upload(void *user, const s_w95_raster3 *raster)` callback borrows read-only pixels for that call. Return a texture handle greater than `W95_FONT_TEXTURE` and keep it valid through backend consumption of the frame. The host manages texture replacement and deletion. An absent callback or reserved handle uses the context surface renderer. An unbound surface renderer falls back to ordinary filled spans. Highly varied images can generate many spans.
 
 By default, `scene.revision = 0` uses reusable scratch space and redraws every frame. For static data, opt in with a nonzero revision and advance it whenever borrowed data changes. An unchanged scene can reuse color, depth and IDs. Camera motion still requires a redraw. See [cache ownership and invalidation](scene-cache.md) and [zoom costs for filled geometry](scene-cache.md#zoom-and-redraw-cost). Run `make test-science` for camera, geometry, picking, cache and export checks.

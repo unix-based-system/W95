@@ -442,6 +442,70 @@ static void test_window_title_gradient(s_w95 *ctx, s_w95_gl *renderer){
 
 /*========================================================================*/
 
+static void test_surface_pixels(s_w95 *ctx, s_w95_gl *renderer){
+    uint8_t rgba[13 * 9 * 4], expected[sizeof(rgba)];
+    const s_w95_rect changes[] = {{0}, {3, 2, 5, 4}, {0}, {-2, 6, 8, 9}, {0}};
+    int buffer = integer_state(GL_PIXEL_UNPACK_BUFFER_BINDING);
+    int binding = integer_state(GL_TEXTURE_BINDING_2D);
+    s_w95_id id = 0;
+    GLuint texture = 0;
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 19);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 3);
+
+    for(int pass = 0; pass < 5; ++pass){
+        s_w95_rect area = {7 + pass, 11, pass < 2 ? 11 : 13, pass < 2 ? 8 : 9};
+        s_w95_rect dirty = changes[pass];
+
+        //<----- bytes outside the dirty region change too. the retained texture must preserve its prior values.
+        for(int y = 0; y < area.h; ++y){
+            for(int x = 0; x < area.w; ++x){
+                size_t offset = 4u * (size_t)(y * area.w + x);
+                rgba[offset] = (uint8_t)(x + 25 * pass);
+                rgba[offset + 1] = (uint8_t)(y + 31 * pass);
+                rgba[offset + 2] = (uint8_t)(x + 17 * y + pass);
+                rgba[offset + 3] = 255;
+
+                if(pass == 0 || pass == 2 || w95_contains(dirty, x, y)){
+                    memcpy(expected + offset, rgba + offset, 4);
+                }
+            }
+        }
+
+        w95_begin_frame(ctx, 64, 64, NULL);
+        id = w95_id(ctx, "Inspection surface");
+        CHECK(w95_surface_update(ctx, id, area, rgba, dirty));
+        w95_end_frame(ctx);
+        CHECK(!w95_error(ctx));
+        s_w95_draw_data draw = w95_draw_data(ctx);
+        CHECK(draw.command_count == 1 && draw.commands[0].texture > W95_FONT_TEXTURE);
+        GLuint name = (GLuint)(draw.commands[0].texture - 2u);
+        CHECK(glIsTexture(name));
+        CHECK(pass == 0 || pass == 2 || name == texture);
+        texture = name;
+        w95_gl_render(renderer, draw, 64, 64);
+        CHECK(integer_state(GL_PIXEL_UNPACK_BUFFER_BINDING) == buffer && integer_state(GL_TEXTURE_BINDING_2D) == binding);
+        CHECK(integer_state(GL_UNPACK_ALIGNMENT) == 8 && integer_state(GL_UNPACK_SKIP_ROWS) == 2);
+        CHECK(integer_state(GL_UNPACK_ROW_LENGTH) == 19 && integer_state(GL_UNPACK_SKIP_PIXELS) == 3);
+        s_w95_bitmap capture = {0};
+        CHECK(w95_gl_capture(renderer, 64, 64, &capture, NULL, NULL));
+
+        for(int y = 0; y < area.h; ++y){
+            const uint8_t *row = capture.pixels + (area.y + y) * capture.stride + 4 * area.x;
+            CHECK(!memcmp(row, expected + 4 * y * area.w, 4u * (size_t)area.w));
+        }
+
+        w95_bitmap_free(&capture);
+        CHECK(glGetError() == GL_NO_ERROR);
+    }
+
+    CHECK(w95_surface_drop(ctx, id) && !glIsTexture(texture));
+    CHECK(!w95_surface_drop(ctx, id));
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+}
+
+/*========================================================================*/
+
 static void test_image_pixels(s_w95 *ctx, s_w95_gl *renderer, GLuint buffer){
     uint8_t rgb[] = {200, 30, 0, 0, 40, 100, 8, 9, 10};
     s_w95_bitmap src = {.pixels = rgb, .width = 1, .height = 2, .channels = 3, .depth = 8, .stride = 6, .size = sizeof(rgb)};
@@ -565,6 +629,7 @@ static void test_render(void){
     CHECK(!mask[0] && mask[1] && !mask[2] && mask[3]);
 
 #ifndef W95_NO_IMAGES
+    test_surface_pixels(ctx, renderer);
     test_image_pixels(ctx, renderer, buffers[0]);
 #endif
     test_font_pixels(ctx, renderer);

@@ -1,5 +1,7 @@
 # Runtime themes and scientific views
 
+See the [engineering visualization review](visualization-review.md) for the later widget, renderer and application compatibility checks.
+
 This record covers W95 `2749c56` through `3ffc04b`. See the [subsequent 3D migration and verification](axes3.md) for current gallery counts, camera controls and numerical axes. It distinguishes the integrated behavior from measurements made on intermediate commits. [Run Desktop Explorer](https://unix-based-system.github.io/W95/) · [Open the dark survey](https://unix-based-system.github.io/W95/?dark&scene) · [API index](../API.md) · [Changelog](../CHANGELOG.md)
 
 ## Delivered behavior

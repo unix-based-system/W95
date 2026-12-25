@@ -1,6 +1,8 @@
 # CPU image resampling
 
-Define `W95_NO_RESAMPLE` before including `w95.h` to omit the resampler and its cache. This [independent switch](optional.md) leaves the image codecs and texture widgets available. Keep the resampler enabled when building the examples and numerical tests below.
+Define `W95_NO_RESAMPLE` before including `w95.h` to omit the resampler, its cache and the [scientific image viewer](scientific-image.md). This [independent switch](optional.md) leaves the image codecs and texture widgets available. Keep the resampler enabled when building the examples and numerical tests below.
+
+The shared `s_w95_source` accepts signed `W95_SAMPLE_I16` and `W95_SAMPLE_I32` data alongside unsigned and floating-point samples. The scientific viewer uses these same filter plans for the displayed viewport. Inspection, statistics and numerical export read the original samples.
 
 Run `make demo-resample` for a [standalone example](../demos/demo_resample.c). Open `build/resample.png` at 100% to avoid another resampling pass. All three tiles start with the same linear 1024 × 1024 float image. Only the frequency of the rings changes with radius. The diagonal dark line crosses every band.
 

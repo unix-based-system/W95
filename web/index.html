@@ -47,7 +47,7 @@
 
         var Module = {
             canvas: demoCanvas,
-            arguments: ["images", "fonts", "dark", "scene", "axes", "gallery", "widgets", "focus", "sheet", "nodes"].filter(key => new URLSearchParams(location.search).has(key)).map(key => "--" + key),
+            arguments: ["images", "fonts", "dark", "scene", "axes", "engineering", "gallery", "widgets", "focus", "sheet", "nodes"].filter(key => new URLSearchParams(location.search).has(key)).map(key => "--" + key),
             onDemoState(state) {
                 if (state === "ready") {
                     panel.hidden = true;

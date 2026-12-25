@@ -4,7 +4,7 @@ A single-header, immediate-mode GUI library written in C99. Each frame, the appl
 
 > Classic and dark Windows 95 controls, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
 
-[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Fonts and icons](#fonts-and-icons) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Fonts and icons](#fonts-and-icons) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [Engineering](#engineering-and-scientific-visualization) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
 
@@ -123,6 +123,23 @@ w95_resampler_free(&cache);
 
 Keep the cache between frames and change the nonzero revision whenever source values change. Use revision zero for mutable sources without a change counter. Apply display windowing, gamma and palettes to the output. Read measurements from the original values. See the [resampling API](API.md#cpu-image-resampling) and [numerical checks and performance measurements](docs/resampling.md).
 
+## Engineering and scientific visualization
+
+[Open the engineering demo](https://unix-based-system.github.io/W95/?engineering) or run `build/demo --engineering`. In Desktop Explorer, choose **Window → Engineering and Scientific Visualization**. Switch to **Linked views** and click a layer in the model, drawing, stack, scan or table. The other views follow the selection and the plot shows its thickness profile.
+
+![Linked views of a laminate in the W95 engineering demo](docs/engineering.png)
+
+| Tab | What to try | Guide |
+| --- | --- | --- |
+| 2D canvas | Drag the pin, snap to a bore, Shift-drag to zoom and Ctrl-click to select several features. | [Coordinates, primitives and tools](docs/canvas.md) |
+| 3D model | Pick a component, switch projection, change the rendering mode and move the section plane. | [Model viewer](docs/model-viewer.md) · [Geometry import](docs/geometry-import.md) |
+| Layers | Compare PCB, coating and composite sections. Inspect tolerances and change the spacing. | [Stacks, contours and legends](docs/layers.md) |
+| Scientific image | Inspect original samples, compare exposures, adjust sampling and measure a region. | [Image viewer, statistics and export](docs/scientific-image.md) |
+| Navigation | Select a cube face, edge or corner and watch a surface plot and a point cloud share a camera. | [Navigation gizmo](docs/gizmo.md) |
+| Linked views | Use a shared selection to inspect the synthetic assembly. | [Custom widgets and synchronization](docs/visualization.md) |
+
+The widgets are part of `w95.h`. The host supplies geometry, calibrated samples, identities and persistent state. The existing scene rasterizer and image resampler serve the new views. The bundled renderers manage viewport textures automatically. Run `make test-engineering`, `make engineering-smoke` with a display and `make bench-engineering` for the focused checks. See the [implementation review](docs/visualization-review.md), [API reference](API.md#engineering-and-scientific-visualization) and [simulator migration assessment](docs/simulator-migration.md).
+
 ## Node Editor
 
 [Open the Node Editor](https://unix-based-system.github.io/W95/?nodes) or choose **Window → Node Editor** in Desktop Explorer. You can also use the **Node Editor** toolbar button or launch `build/demo --nodes` on desktop.
@@ -204,13 +221,13 @@ Run `build/demo --scale 2` for two physical pixels per logical pixel. The initia
 
 Copy `w95.h` into the project. Compile the implementation once as C99 and link the standard math library where required. C++11 clients can include the declarations and link that C object. Rebuild all translation units when upgrading. Several public structs have new fields. Prefer zero initialization and designated initializers in C.
 
-Define `W95_NO_SCENE3`, `W95_NO_NODES`, `W95_NO_RESAMPLE` or `W95_NO_IMAGES` consistently before inclusion to omit independent subsystems. The smaller orthographic plot and low-level raster APIs remain available without interactive scenes. The [configuration guide](docs/optional.md) describes the combinations and narrower codec switches. Build the full gallery with the defaults.
+Define `W95_NO_SCENE3`, `W95_NO_GEOMETRY_IMPORT`, `W95_NO_NODES`, `W95_NO_RESAMPLE` or `W95_NO_IMAGES` consistently before inclusion to omit independent subsystems. The smaller orthographic plot and low-level raster APIs remain available without interactive scenes. The [configuration guide](docs/optional.md) describes the combinations and narrower codec switches. Build the full gallery with the defaults.
 
-A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W95_FONT_HEIGHT` atlas and a consumer for the clipped indexed triangles. TrueType users also supply [dynamic page handling](docs/fonts.md#custom-renderers). Depth-tested scenes use CPU buffers. Supply a texture callback for large views or use the ordinary filled-span fallback. Neither path requires a new graphics API. [Backend contract](API.md#platform-and-rendering-adapters)
+A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W95_FONT_HEIGHT` atlas and a consumer for the clipped indexed triangles. TrueType users also supply [dynamic page handling](docs/fonts.md#custom-renderers). Depth-tested scenes and scientific images use CPU buffers. Register a [surface callback](docs/visualization.md#custom-renderer-contract) for large views or use the ordinary filled-span fallback. [Backend contract](API.md#platform-and-rendering-adapters)
 
 ## Run the demo in a browser
 
-The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?fonts`, `?focus`, `?gallery`, `?scene`, `?axes`, `?widgets`, `?images`, `?sheet` or `?nodes` to open an example directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
+The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?fonts`, `?focus`, `?gallery`, `?engineering`, `?scene`, `?axes`, `?widgets`, `?images`, `?sheet` or `?nodes` to open an example directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
 
 To build locally, activate the Emscripten SDK (the Pages build uses 4.0.22), then run the following commands. [Emscripten installation guide](https://emscripten.org/docs/getting_started/downloads.html)
 

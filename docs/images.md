@@ -2,6 +2,8 @@
 
 [Run the image gallery](https://unix-based-system.github.io/W95/?images) · [API reference](../API.md#native-images) · [Measurements](image-benchmarks.md) · [Gallery code](../demos/widgets/demo_widget_images.h)
 
+For calibrated data, see [scientific image export](scientific-image.md#export-choices). Choose between native samples, a mapped viewport and a framebuffer capture with overlays. For backend-managed viewport textures, see the [surface callback](visualization.md#custom-renderer-contract).
+
 Copy `w95.h` and compile the implementation once as C99. The codecs work without a window or GUI context. They use the existing allocator callbacks and require only the standard C and math libraries. C++ callers can include the declarations directly and link the C object.
 
 ```c

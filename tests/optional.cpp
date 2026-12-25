@@ -63,6 +63,21 @@ int main(void){
     w95_bitmap_free(&image);
 #endif
 
+    s_w95_canvas canvas = w95_canvas_default();
+    s_w95_layer_view section = w95_layer_defaults();
+    assert(canvas.view.scale.x == 1 && section.canvas.view.scale.y == 1);
+    uint64_t selected_ids[2] = {};
+    s_w95_selection selection = {selected_ids, 0, 2, 0};
+    assert(w95_selection_set(&selection, 7, false) && w95_selection_has(&selection, 7));
+#ifndef W95_NO_SCENE3
+    s_w95_gizmo3 gizmo = w95_gizmo3_default();
+    assert(gizmo.size > 0);
+#endif
+#ifndef W95_NO_RESAMPLE
+    s_w95_image_viewer viewer = {};
+    w95_image_viewer_free(&viewer);
+#endif
+
     s_w95_color_scale scale = {};
     scale.map = w95_colormap(W95_MAP_GRAYSCALE);
     const double samples[] = {2, 4};

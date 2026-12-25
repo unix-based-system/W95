@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Engineering and scientific visualization
+
+- Added a [2D canvas](docs/canvas.md), [layer and cross-section viewer](docs/layers.md), [3D model viewer](docs/model-viewer.md), [navigation gizmo](docs/gizmo.md) and [scientific image viewer](docs/scientific-image.md) in `w95.h`. The new [demo](https://unix-based-system.github.io/W95/?engineering) includes six tabs with a linked inspection workspace.
+- Exposed shared [viewport input, transforms, annotations, selection and surface presentation](docs/visualization.md) for custom controls. The desktop OpenGL and WebGL renderers handle RGBA texture creation, updates and retirement. Existing scene upload callbacks keep control of their textures.
+- Extended 3D scenes with transforms, section outlines, optional caps on closed convex solids and independent camera controls. Added [bounded OBJ, STL and CSV import](docs/geometry-import.md) and [STL export](docs/geometry-export.md). Define `W95_NO_GEOMETRY_IMPORT` to omit the readers.
+- Extended strided sampling to signed 16-bit and 32-bit data. Added native-sample inspection, calibrated overlays, ROI statistics, profiles, comparisons and distinct numerical and rendered exports.
+- Rebuild all translation units for the extended scene and object descriptors and sample formats. Review [configuration switches](docs/optional.md), [test results and limitations](docs/visualization-review.md) and the [simulator migration assessment](docs/simulator-migration.md).
+
 ### Fonts, icons and image buttons
 
 - Added on-demand [TrueType rendering](docs/fonts.md), scoped faces and sizes, kerning, range-based icon merging, glyph preloading, cache diagnostics, bounded atlas pages and fractional GLFW scaling. The embedded UI and editor bitmaps remain the defaults.

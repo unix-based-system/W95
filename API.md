@@ -2,12 +2,13 @@
 
 The public declarations appear at the beginning of the header. GUI functions take an explicit `s_w95 *ctx`. Spreadsheet model functions operate directly on an `s_w95_sheet`. Coordinates are integer logical pixels with the origin at the desktop’s upper left. A rectangle includes its left and top edges and ends just before `x + w` and `y + h`. [Public declarations](w95.h)
 
-[Build options](#build-options) · [Focus](#focus-and-capture) · [Themes](#themes-and-style-scopes) · [Controls](#controls) · [Tables](#tables) · [Nodes](#node-editor) · [Plotting](#plotting) · [Scalar colors and legends](#scalar-colors-markers-and-legends) · [3D scenes](#interactive-3d-scenes) · [Export](#plot-and-geometry-export) · [Adapters](#platform-and-rendering-adapters)
+[Build options](#build-options) · [Focus](#focus-and-capture) · [Themes](#themes-and-style-scopes) · [Controls](#controls) · [Tables](#tables) · [Nodes](#node-editor) · [Visualization](#engineering-and-scientific-visualization) · [Scientific images](#scientific-image-viewer) · [Plotting](#plotting) · [Scalar colors and legends](#scalar-colors-markers-and-legends) · [3D scenes](#interactive-3d-scenes) · [Export](#plot-and-geometry-export) · [Adapters](#platform-and-rendering-adapters)
 
 ## Extended widget architecture
 
 | Subsystem | Ownership and integration |
 | --- | --- |
+| Engineering and scientific visualization | The application owns the data, linked navigation and stable selection IDs. Each viewport keeps separate gesture state. The context manages surface textures and scene buffers. [Visualization API](#engineering-and-scientific-visualization) |
 | Node editor | Each canvas owns graph descriptions and presentation state. Host callbacks handle editing and validation. [Node Editor API](#node-editor) |
 | Hierarchy and lists | The indexed preorder model provides stable node IDs and a cached expansion projection. The tree table shares callback-table painting and header interaction. The virtual list uses clipped row lookup and supplies the checklist and column browser. [Hierarchy and list reference](docs/hierarchy.md) |
 | Docking and splitters | The application owns panel registration, geometry preferences and layout snapshots. Docked panels render inside the existing tabs and containers. Detached panels reuse MDI windows, with the same modal routing and z-order. [Layout reference](docs/arrangement.md) |
@@ -32,14 +33,15 @@ The application owns widget values, edit buffers, menu descriptions and image ha
 
 ## Build options
 
-Define `W95_IMPLEMENTATION` in one C99 translation unit. Set optional subsystem macros before the first include and use the same configuration in every C or C++ translation unit. All four subsystems below are included by default. See [optional configurations and C++ linking tests](docs/optional.md).
+Define `W95_IMPLEMENTATION` in one C99 translation unit. Set optional subsystem macros before the first include and use the same configuration in every C or C++ translation unit. The default build includes every subsystem listed below. See [optional configurations and C++ linking tests](docs/optional.md).
 
 | Define | Effect |
 | --- | --- |
-| `W95_NO_NODES` | Omits the retained graph editor, its layout operations and diagram exports. Trees and hierarchy controls remain available. |
-| `W95_NO_RESAMPLE` | Omits the CPU sampling API and cache. Image widgets and codecs remain independent. |
-| `W95_NO_SCENE3` | Omits interactive 3D views, scene rendering, indexed solid generation and geometry export. The orthographic `w95_plot_spatial`, `w95_project3` and low-level raster functions remain available. |
-| `W95_NO_IMAGES` | Omits bitmap codecs, plot encoding, bitmap upload and framebuffer capture helpers. Raw texture upload and the resampler remain independent. |
+| `W95_NO_NODES` | Omits the retained graph editor, its layout operations and diagram exports. The 2D canvas, layer viewer and hierarchy controls remain available. |
+| `W95_NO_RESAMPLE` | Omits the CPU sampler, scientific image viewer, ROI analysis and associated exports. Basic image transforms, texture widgets and codecs remain available. |
+| `W95_NO_SCENE3` | Omits interactive 3D views, the model viewer, gizmo, scene rendering, indexed solid generation and geometry exchange. The orthographic `w95_plot_spatial`, `w95_project3` and low-level raster functions remain available. |
+| `W95_NO_GEOMETRY_IMPORT` | Excludes the bounded geometry readers while retaining scene rendering and export. Define `W95_GEOMETRY_MAX_BYTES` to change the default 256 MiB input limit. |
+| `W95_NO_IMAGES` | Omits bitmap codecs, bitmap upload, framebuffer capture, plot encoding and both scientific image encoders. Raw textures, surfaces, resampling, scientific inspection and CSV export remain available. |
 
 For finer [codec control](docs/images.md), use `W95_NO_IMAGE_FILES`, `W95_NO_PNG_DECODE`, `W95_NO_PNG_ENCODE`, `W95_NO_JPEG_DECODE` or `W95_NO_JPEG_ENCODE`. The implementation defaults to 48 child window slots (`W95_MAX_WINDOWS`) and eight nested menu panels (`W95_MENU_DEPTH`). `W95_ASSERT(condition)` defaults to the standard C assertion. Recompile all translation units when upgrading because public descriptors have gained fields.
 
@@ -159,7 +161,7 @@ Use fresh output structs. The output owns its allocation independently of the in
 
 ### Input, output and coordinates
 
-- In `s_w95_source`, set `width`, `height`, `data`, `format` and optionally `stride` in bytes. Zero stride means packed. Scalar formats are `W95_SAMPLE_U8`, `W95_SAMPLE_U16`, `W95_SAMPLE_F32` and `W95_SAMPLE_F64`, in native byte order. `W95_SAMPLE_RGB8` and `W95_SAMPLE_RGBA8` have three and four interleaved components. Each component is filtered independently in its original units. For color-correct compositing, supply linear, premultiplied samples and handle display transfer and alpha conversion in the application.
+- In `s_w95_source`, set `width`, `height`, `data`, `format` and optionally `stride` in bytes. Zero stride means packed. Scalar formats include unsigned `W95_SAMPLE_U8` and `W95_SAMPLE_U16`, signed `W95_SAMPLE_I16` and `W95_SAMPLE_I32`, and floating-point `W95_SAMPLE_F32` and `W95_SAMPLE_F64`. Multibyte samples use native byte order. `W95_SAMPLE_RGB8` and `W95_SAMPLE_RGBA8` have three and four interleaved components. Each component is filtered independently in its original units. For color-correct compositing, supply linear, premultiplied samples and handle display transfer and alpha conversion in the application.
 - Alternatively, set `read(x, y, user)` to provide one double per native pixel. This takes precedence over the buffer. Optional `release(first, end, user)` reports blocks of up to 64 rows read from the source, excluding `end`. It can advise the operating system to evict mapped pages. A later filter pass can request the same data again.
 - In `s_w95_sampling`, set `width` and `height` to the output dimensions. Supply space for `width * height * channels` doubles, disjoint from the input. All input and output axes must be in 1 through 16,777,216. The function returns false on invalid parameters, arithmetic size overflow or allocation failure.
 - The upper left source edge is (0, 0). The center of sample (i, j) is (i + ½, j + ½). Output column k covers the interval from `x + k * step_x` to `x + (k + 1) * step_x`. Rows use `y` and `step_y` independently. Origins must be finite and steps must be finite and positive. One horizontal profile uses a height of one, `y = 0` and `step_y = 1`.
@@ -197,6 +199,80 @@ bool ok = w95_resample(&cache, &source, &view, output);
 ```
 
 See the [example](demos/demo_resample.c) and [accuracy and performance checks](docs/resampling.md).
+
+## Engineering and scientific visualization
+
+The [custom visualization guide](docs/visualization.md) covers viewport integration, shared state and resource ownership. Each interactive view consumes a layout slot in the active client. Keep one state record per visible control. Link only the presentation data that should move together. Changes reach controls submitted later in the frame immediately and earlier controls on the next frame.
+
+### Shared viewport, selection and surfaces
+
+| Call | Contract |
+| --- | --- |
+| `w95_viewport(ctx, label, take_wheel)` | Reserve an expanding slot with focus and left-button capture. Read `bounds`, `action` and `wheel` from the returned `s_w95_viewport`. A true `take_wheel` consumes vertical steps on hover. |
+| `w95_viewport_input(ctx, id, area, button, take_wheel)` | Route input for an explicit rectangle without consuming a layout slot. The captured button remains active through release. Use `w95_push_clip` and `w95_pop_clip` around custom drawing. |
+| `w95_selection_has(&selection, id)`, `w95_selection_set(&selection, id, toggle)` | Provide a writable `uint64_t` array in `s_w95_selection.ids` and set its `capacity`. A nonzero ID replaces the selection or toggles membership. Zero clears it. A change increments `revision` and returns true. Invalid storage, an unchanged selection and an addition beyond capacity return false. |
+| `w95_screen_segment(ctx, a, b, color, thickness, pattern)`, `w95_polygon(ctx, points, count, fill)` | Draw a patterned stroke or fill a simple polygon of 3 to 4096 submitted points in absolute logical pixels. The polygon can be concave. |
+| `w95_annotation_arrow(ctx, a, b, color, thickness, head)`, `w95_dimension(ctx, a, b, offset, label, color)` | Draw an arrow toward `b`, or a double-ended dimension with extension lines and an optional label. Sizes and signed normal offsets use logical pixels. |
+| `w95_surface_renderer(ctx, callback, user)` | Install a [surface callback](#writing-a-renderer). Changing the renderer releases all retained surfaces through the previous callback. |
+| `w95_surface_present(ctx, id, area, rgba, unchanged)` | Draw a complete packed, top-down RGBA8 buffer sized to `area.w` by `area.h`. A true `unchanged` permits reuse of a valid texture of the same size. Supply a stable, nonzero ID per image and the complete buffer even on a cache hit. |
+| `w95_surface_update(ctx, id, area, rgba, dirty)` | As above, with a dirty rectangle in image-local pixels. W95 intersects it with the image, requesting a full upload on creation, resize or recovery after a failed transfer. |
+| `w95_surface_drop(ctx, id)` | Release the retained surface after its last draw list has been consumed. Returns false if absent. Context destruction releases remaining surfaces. |
+
+### 2D canvas
+
+Initialize one `s_w95_canvas` with `w95_canvas_default()`. The [canvas guide](docs/canvas.md) describes shape fields, mouse bindings, snapping and engineering dimensions. The host can generate shapes each frame or keep arrays across frames. Set `canvas.link` to an initialized `s_w95_view2` to share navigation and `canvas.selection` to a shared ID set for multiple selection.
+
+| Call | Contract |
+| --- | --- |
+| `w95_canvas_begin(ctx, label, &canvas)`, `w95_canvas_end(ctx, &canvas)` | Begin reserves a clipped viewport and handles input. Call end once after a successful begin. Read `hovered`, `selected`, `changed`, `cursor` and `snapped` after end. Apply `drag_delta` to the original position of `dragged` when `committed` is true. |
+| `w95_canvas_draw(ctx, &canvas, layer, shapes, count)` | Submit borrowed `s_w95_shape` records in paint order. Pass a null layer for defaults or an `s_w95_canvas_layer` with visibility, opacity, selection and clipping settings. Zero object IDs are passive. False signals a submission failure. Keep referenced textures valid through rendering. |
+| `w95_view2_screen(view, area, world)`, `w95_view2_world(view, area, screen)`, `w95_view2_local(area, screen)` | Transform double-precision points using the world center and signed logical pixels per unit. Local coordinates are relative to the area's upper left. |
+| `w95_view2_zoom(&view, area, screen, factor, minimum, maximum)`, `w95_view2_fit(&view, area, box, margin, stretch)` | Zoom at an absolute cursor position or fit an `s_w95_box2` with pixel margins. A stretched fit scales axes independently. Both work outside a frame. |
+| `w95_canvas_units(&canvas, world)`, `w95_canvas_world(&canvas, units)` | Convert between world and engineering coordinates using `unit_origin` and `units_per_world`. |
+| `w95_path_hit(points, count, closed, filled, point, tolerance)` | Test distance to a path and optionally the interior of a closed polygon. Use the same coordinate system for the vertices, query and tolerance. |
+| `w95_path_measure(points, count, area)`, `w95_angle2(a, vertex, b)` | Compute open path length or absolute polygon area, or the unsigned angle in radians at the middle point. A zero-length angle arm gives NaN. |
+
+### Layers and cross-sections
+
+Initialize `s_w95_layer_view` with `w95_layer_defaults()`. The [layer guide](docs/layers.md) covers orientation, contours, tolerance colors, repetition and exploded displays. Each `s_w95_layer_stack` borrows its ordered `s_w95_layer` records. Repeated sequences share IDs. The view embeds a canvas and uses its navigation and selection fields.
+
+| Call | Contract |
+| --- | --- |
+| `w95_layer_view(ctx, label, &view, stacks, count)` | Display adjacent stacks at a common scale. Returns true on successful submission. `distorted` indicates a nonproportional display. An optional `edit(user, layer)` handles double-clicks when editing is enabled. |
+| `w95_layer_legend(ctx, label, &view, &stack)` | Submit a separately scrollable key. Returns true for a row action. Selection uses the canvas state. Visibility actions write to the layer records. |
+| `w95_stack_thickness(&stack, &total)` | Validate dimensions and limits, then sum physical gaps and present material across repeats. Hidden layers retain their thickness. A missing layer contributes its gap only. |
+| `w95_layer_status(&layer)`, `w95_layer_color(&view, &layer)` | Status is −1 below or +1 above the supplied limits, otherwise zero. Check `has_limits` and `missing` before interpreting zero. Resolve color by material, compliance, deviation or scalar. |
+| `w95_layer_isolate(&stack, id)` | Hide all other IDs. Pass zero to show all layers. |
+
+### Scientific image viewer
+
+Zero-initialize an `s_w95_image_viewer` and supply an `s_w95_scientific_image` containing a borrowed [native source](#input-output-and-coordinates), optional `spacing`, edge `origin`, `units` and `channel`. Natural color uses channel zero. Choose channels 1 through 4 where present to map one component. The [scientific image guide](docs/scientific-image.md) covers overlays, comparison modes, ROI editing, statistical conventions and export examples.
+
+| Call | Contract |
+| --- | --- |
+| `w95_image_viewer(ctx, label, &viewer, &image)` | Submit a viewport. On success inspect `hovered`, `pixel`, `picked`, `crosshair`, `active`, `roi_changed` and `dragging`. Link navigation through a shared `s_w95_image_navigation` pointer in `viewer.link`. |
+| `w95_image_render(&viewer, &image, width, height)` | Render a mapped viewport without a context. Both submission paths expose packed RGBA8 in `viewer.rgba` until the next render or free. Increment `source.revision` for changed data and `palette_revision` for custom palette edits in place. |
+| `w95_image_viewer_free(&viewer)` | Release CPU buffers and resampler caches. Keep one owner for each initialized viewer. Uploaded surfaces belong to the GUI context. |
+| `w95_image_to_screen(&viewer, pixel)`, `w95_image_from_screen(&viewer, screen)` | Transform original image edge coordinates after a successful render, accounting for quarter turns and flips. Pixel centers have half-integer coordinates. |
+| `w95_image_pixel(&image, x, y, &pixel)` | Read an integer source location, its original channels and calibrated center. The GUI hover record also contains the mapped display color. |
+| `w95_image_compatible(&a, &b)` | Check dimensions, spacing, origin and unit strings. Pair, split, blend, difference, absolute difference and ratio require compatible inputs. Arithmetic comparisons operate before resampling. |
+| `w95_image_window(&viewer, window, level)`, `w95_image_percentiles(&viewer, sorted, count, low, high)` | Set a manual range from width and center or sorted finite samples and percentiles in [0, 100]. Clear `manual_range` for automatic fitting. |
+| `w95_roi_statistics(&image, roi, outputs, &stats)` | Scan a region or the whole source for a null ROI. Counts include all member pixels. Finite samples supply population variance and other intensity statistics. Optional `s_w95_roi_outputs` supplies caller-owned histogram bins and sorted storage for median and quantiles. |
+| `w95_roi_percentile(sorted, count, percentile)` | Interpolate between sorted samples at index `(count - 1) * percentile / 100`. |
+| `w95_image_profile(&image, a, b, strip, physical, count, distance, values)` | Sample the native line between endpoints and average finite samples across the strip. Return optional distances in calibrated units or pixels. |
+| `w95_image_csv`, `w95_roi_outline_csv`, `w95_roi_csv`, `w95_profile_csv`, `w95_annotations_csv` | Stream source or ROI pixels, ROI geometry, statistics, profile or histogram XY pairs, and annotations through `w95_image_write_fn`. Each writer ends with `write, user` and stops on a rejected chunk. |
+| `w95_image_original_png(&image, &out, options, &error)` | Encode the original U8, U16, RGB8 or RGBA8 buffer. Signed, floating-point and callback sources can use CSV. |
+| `w95_image_viewer_encode(&viewer, format, &out, options, &error)` | Encode the mapped RGBA8 viewport without overlays. Use `w95_plot_encode` on a captured frame to include overlays. Free encoded buffers with `w95_image_buffer_free`. |
+
+### 3D navigation gizmo
+
+The [gizmo guide](docs/gizmo.md) covers face labels, coordinate conventions and optional commands. Initialize one `s_w95_gizmo3` per control with `w95_gizmo3_default()`. Share an `s_w95_view3` camera between views. Attach a gizmo with `scene.gizmo` in a [scientific scene](#interactive-3d-scenes) or `model.scene.gizmo` in a [standalone model viewer](#standalone-model-viewer).
+
+| Call | Contract |
+| --- | --- |
+| `w95_gizmo3(ctx, label, &camera, &gizmo)` | Submit a standalone control. The returned `e_w95_gizmo3_action` reports a command. The host handles geometry-dependent fit requests. |
+| `w95_gizmo3_orient(&camera, &gizmo, direction, time)` | Orient toward the supplied center-to-eye direction. A positive `duration` enables timed rotation. Supply monotonic seconds and keep submitting frames while `animating`. |
+| `w95_gizmo3_input(ctx, &camera, &gizmo, &viewport)`, `w95_gizmo3_draw(ctx, &camera, &gizmo)` | For a custom overlay, process the viewport once before camera input. Pass the updated viewport to `w95_view3_input` so captured gestures stay with the gizmo. Draw the gizmo after the scene. |
 
 ## MDI windows, menus and popups
 
@@ -554,13 +630,33 @@ Initialize `s_w95_view3 camera = w95_view3_default();` once. Retain the camera a
 | --- | --- |
 | `w95_plot_scene3(ctx, &scene, objects, count)` | Submit once as the first item after a successful plot begin. Returns false outside submission, after another item, on invalid descriptors or on registration failure. Always end a successfully opened plot. Rendering and input run at plot end. Read `scene.area`, `hovered`, `selected` and `cache_hit` afterward. |
 | `w95_plot_id(ctx)` | Returns the current plot ID between a successful begin and end. Returns zero otherwise. Querying the ID does not consume another occurrence of the label. |
-| `w95_scene3_drop_cache(ctx, plot_id)` | Releases that plot’s retained raster and cache key. Returns false for a null context, absent cache or during any active plot, including replay callbacks. Leaves the camera, plot state, host textures and other plots alone. |
+| `w95_scene3_drop_cache(ctx, id)` | Releases that plot or model viewer's retained raster, cache key and managed surface. Call between frames. Returns false for a null context, absent raster cache or during any active plot, including replay callbacks. Leaves the camera, plot state, application-owned textures and other plots alone. |
 | `w95_scene3_render(ctx, &scene, objects, count, &raster, background)` | Clears and renders geometry at the supplied raster resolution. Returns false for invalid input or projection. Borrows all arguments during the call. Uses series visibility flags and omits interactive decorations and text. Supply an ID buffer for picking. |
 | `w95_scene3_pick(&scene, objects, count, &raster, x, y, &hit)` | Queries a local integer pixel with the same view, object order and data used for rendering. Returns false on invalid input or a miss. A valid `s_w95_hit3` contains zero-based object and element indices, a data-space point and a scalar. Quads and grid cells each have two triangle IDs. |
 
 All [spatial layer kinds](#spatial-plots) are available in scenes. Scenes also accept independent point triples (`W95_3D_TRIANGLES`), ordered groups of four corners (`W95_3D_QUADS`), textured quads with packed RGBA8 pixels, width and height (`W95_3D_IMAGE`) and screen-facing labels anchored at XYZ positions (`W95_3D_TEXT`). Supply a `scalar` view for measurements independent of Z. Mesh options include `normals`, `light`, `faces`, `edges`, `wire` and `cull`. Set `clip_box` for axis limits or supply up to six additional planes, keeping points where `dot(normal, point) + offset >= 0`.
 
-The optional `w95_select3_fn` callback `select(user, hit)` receives the new selection, including an invalid hit for empty space. The optional `w95_upload3_fn` callback `upload(user, raster)` borrows the read-only raster for one call. Return a host texture valid through draw-list consumption, or zero to draw software spans. The host owns the texture. A nonzero `revision` enables per-plot raster reuse. Advance it whenever any borrowed dataset or getter output changes. See [invalidation, texture reuse and cache costs](docs/scene-cache.md).
+Set `scene.section_color` to outline clipped triangle edges. A nonzero `object.cap` requests filled sections for an individual closed convex mesh or independent boxes. The caller guarantees convexity and closure. Each cap-enabled mesh uses one additional picking ID. A mesh cap reports `hit.element == SIZE_MAX`, the unprojected hit point and a NaN scalar. Box caps keep the original box index. Attach a [navigation gizmo](docs/gizmo.md) through `scene.gizmo` on either a plot or a model viewer.
+
+The optional `w95_select3_fn` callback `select(user, hit)` receives the new selection, including an invalid hit for empty space. The optional `w95_upload3_fn` callback `upload(user, raster)` borrows the read-only raster for one call. Return a host texture valid through draw-list consumption, or zero for context-managed presentation. The host owns a texture returned by this callback. The default path uses the context's surface renderer or falls back to software spans when no renderer is installed. A nonzero `revision` enables per-widget raster reuse. Advance it whenever any borrowed dataset or getter output changes. See [invalidation, texture reuse and cache costs](docs/scene-cache.md).
+
+#### Standalone model viewer
+
+The [model viewer guide](docs/model-viewer.md) covers geometry layouts, shared selection, materials, transforms, clipping and measurement examples. Initialize one persistent `s_w95_view3 camera = w95_view3_default();` and `s_w95_model3 model = {.scene = {.view = &camera, .fit = true}};` per view. Reuse a camera pointer to link navigation. Enable `axes`, `grid`, `legend`, `labels`, `boxes`, `dimensions` or `show_planes` as needed. The default viewport is free of plot decorations.
+
+| Call | Contract |
+| --- | --- |
+| `w95_model_viewer(ctx, label, &model, objects, count)` | Consumes one layout slot outside a plot. Borrows descriptors and their referenced data through the call. Returns false for an invalid frame, camera or descriptor, an empty or oversized slot, or a failed allocation or presentation. Each ID retains independent color, depth and picking buffers. Set `max_pixels` to override the 8,388,608 logical pixel limit. |
+| `w95_model3_fit(&model, objects, count, selected_only)` | Fits eligible source geometry while preserving orientation. A selected fit uses the current ID set. Returns false if no usable fit exists. Set `model.scene.fit` or `model.fit_selected` for one-shot fitting during submission. |
+| `w95_transform3(&out, parent, position, rotation, scale)` | Builds a local scale, XYZW quaternion rotation and translation, then applies the optional parent transform. Rejects invalid rotations, zero scale components and nonfinite transforms. Supply `object.transform = &out`. |
+| `w95_transform3_point(transform, point)` | Returns a world point. A null transform is identity. |
+| `w95_object3_bounds(&object, bounds)` | Computes three world-space `s_w95_range` intervals from source geometry, including generated corners and arrow endpoints. Returns false on invalid or empty geometry. Optionally retain conservative intervals in `object.bounds` for culling and decorations. Update them on geometry or placement changes. |
+| `w95_measure3_value(&measurement)` | Returns a world-space distance, a projection onto XY, XZ or YZ, or the angle ABC in radians. A degenerate angle returns NaN. |
+| `w95_measure3_draw(ctx, &projection, &measurement)` | Draws a dimension or an angle labeled in degrees, clipped to the projection area. Returns false on invalid or unprojectable input. Supply a borrowed array through `model.measurements` and `measurement_count` for automatic display. |
+
+Use unique positive `object.id` values. Zero falls back to one plus the object index. Read `model.hovered_id`, `model.selected_id` and `model.changed` after submission. A click selects the frontmost covered fragment. Set `object.unselectable` to ignore its clicks while retaining occlusion and hover. Set `object.tooltip` to replace the hover caption. A borrowed `model.selection` enables Ctrl-click multi-selection and synchronization with other controls. The ID set remains authoritative across descriptor reordering. The standalone viewer unprojects bar and voxel faces for inspection.
+
+Select `W95_MODEL_SOLID`, `W95_MODEL_WIRE`, `W95_MODEL_EDGES`, `W95_MODEL_TRANSPARENT`, `W95_MODEL_POINTS`, `W95_MODEL_FLAT`, `W95_MODEL_SMOOTH`, `W95_MODEL_UNLIT`, `W95_MODEL_NORMALS` or `W95_MODEL_DEPTH` with `model.mode`. Transparent mode halves the opacity multiplier for screen-door coverage. Uncovered pixels preserve the farther object's color, depth and ID. This is a stippled approximation without alpha compositing. For quantitative colors supply `object.scalar`, `object.series.scale` and a separate `w95_colorbar` using the same scale.
 
 #### Camera, axes and measurements
 
@@ -635,7 +731,8 @@ if(w95_raster3_clear(&buffer, W95_RGBA(0, 0, 0, 255))){
 | --- | --- |
 | `w95_plot_bounds(ctx)` | Read immediately after ending the desired plot. Returns its full logical rectangle including decorations. `w95_plot_area(ctx)` gives the inner data rectangle. Save either rectangle before beginning another plot. |
 | `w95_plot_encode(&frame, bounds, scale, format, &out, options, &error)` | Borrows a captured top-down RGBA8 bitmap and encodes the fully contained rectangle as PNG or JPEG with positive integer framebuffer scale. Returns false on invalid input or encoding error. Pass a fresh output buffer and release successful output with `w95_image_buffer_free(&out)`. See [capture and image encoding](docs/images.md). |
-| `w95_geometry_export(&object, format, write, user)` | Streams one original dataset as `W95_GEOMETRY_CSV` or a triangle mesh as `W95_GEOMETRY_OBJ`. The `w95_geometry_write_fn` callback borrows each line during the call. Invalid geometry, formatting failure or a rejected line returns false and may leave partial output. See [geometry formats, ownership and a C99 writer](docs/geometry-export.md). |
+| `w95_geometry_export(&object, format, write, user)` | Streams one original dataset as `W95_GEOMETRY_CSV` or a mesh as `W95_GEOMETRY_OBJ`, `W95_GEOMETRY_STL_ASCII` or `W95_GEOMETRY_STL_BINARY`. The callback borrows each text line or binary record. Invalid geometry, formatting failure or a rejected record returns false and may leave partial output. See [formats and C99 writer](docs/geometry-export.md). |
+| `w95_geometry_import(data, bytes, format, &buffer)` | Validates an immutable byte span in one of the four supported formats. Pass a zero-initialized `s_w95_geometry_buffer` to query counts, then supply disjoint point storage, three indices per triangle and optional CSV scalar storage. Returns false for malformed input, unsupported syntax, resource limits or insufficient capacity. See [bounded import and accepted subsets](docs/geometry-import.md). |
 
 Framebuffer crops include visible overlays and overlapping windows. Use `w95_scene3_render` with a caller-sized raster for independent geometry resolution. Geometry export uses source units regardless of the current view.
 
@@ -774,6 +871,10 @@ With Emscripten, create a WebGL 2 context and use the same renderer calls. The s
 3. Pass the snapshot to `w95_begin_frame`, then clear the host’s transient event fields. Install clipboard callbacks with `w95_set_platform`. Preserve tabs, quotes and line breaks in clipboard text so spreadsheet ranges can round-trip. After submission, apply `w95_cursor` and query the two capture flags. Set `input.unfocused` for every inactive frame, clear pending host input and discard synthetic releases. On return supply a clean snapshot with `unfocused` clear. A zero-initialized snapshot describes a focused host.
 
 ### Writing a renderer
+
+The supplied OpenGL and WebGL renderers register [surface uploads](#shared-viewport-selection-and-surfaces) automatically. Custom renderers can call `w95_surface_renderer(ctx, callback, user)` before submitting image or model viewers. Without this callback W95 draws equal-color spans through ordinary commands. Detailed rasters can generate large command buffers.
+
+A `w95_surface_fn` receives `(user, texture, width, height, rgba, dirty)` during submission or resource cleanup. For a non-null `rgba`, create a unique texture when `*texture` is zero or update the existing texture in place. The borrowed buffer holds the full top-down RGBA8 image with a stride of `width * 4` bytes. Copy the dirty rectangle before returning. Return true after a successful transfer. A failure requests a full upload on the next submission. For a null `rgba`, release the texture and clear the handle. Keep the renderer alive through this cleanup or unregister it with `w95_surface_renderer(ctx, NULL, NULL)` after consuming the final draw list.
 
 1. Map `W95_WHITE_TEXTURE` to opaque white. Call `w95_font_atlas(alpha)` once with storage for `W95_FONT_WIDTH * W95_FONT_HEIGHT` bytes. Map `W95_FONT_TEXTURE` to white RGB with that coverage as alpha and sample it with nearest-neighbor filtering. Reserve the highest `W95_FONT_MAX_PAGES` texture handles for dynamic coverage pages. Use the remaining handles for application images.
 2. Register `w95_font_renderer(ctx, callback, user)` when using dynamic glyphs. After `w95_end_frame`, call `w95_font_sync(ctx)` and skip the draw if it fails. See [create, update and destroy events](docs/fonts.md#custom-renderers). Read `s_w95_draw_data`. Transform logical positions from its top-left coordinate system into the destination viewport. Upload or borrow its `s_w95_vertex` array and its `uint32_t` index array. Each vertex carries position, UV and four normalized color bytes.

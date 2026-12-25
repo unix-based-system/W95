@@ -58,6 +58,10 @@ The projection borrows the view, including its axis strings, tick arrays and cal
 | `w95_distance3(a, b, &delta)` | Returns Euclidean length in data units and optionally writes the signed components of `b - a`. Pass `NULL` to skip the components. Use the original points for measurements. Nonfinite coordinates or an unrepresentably large distance can yield NaN or infinity. |
 | `w95_angle3(u, v)` | Returns the unsigned angle in radians between two direction vectors, or NaN for nonfinite or zero vectors. Pass face normals for the angle between oriented surfaces. Use `w95_distance3(origin, end, &u)` to construct a direction by subtraction. |
 
+## Navigation cube
+
+For clickable faces, edges, corners and XYZ endpoints, attach a [navigation gizmo](gizmo.md) to a scene or model. Initialize `s_w95_gizmo3 cube = w95_gizmo3_default();` once and set `scene.gizmo = &cube;` or `model.scene.gizmo = &cube;`. The gizmo shares the view's rotation, pan and zoom. Each attached control keeps its own hover and animation state. It replaces the legacy indicator buttons in that viewport. A standalone `w95_gizmo3` can also drive the same camera from a separate layout slot.
+
 ## Physical proportions and navigation
 
 The default `equal = true` gives identical units the same length along X, Y and Z before rotation and projection. With nonlinear transforms, equality refers to transformed units. For measured geometry use linear axes, unit aspect and orthographic projection. Set `equal = false` for independent normalization to a cube. The three positive `aspect` values multiply the resulting side lengths in either mode. A wider widget adds horizontal space without stretching the image.
@@ -142,7 +146,7 @@ view.axes[0].flags |= W95_AXIS_DECIMAL;
 view.axes[0].precision = 2;
 ```
 
-Set `scene.hide_axes = true` to skip all camera decorations including preset buttons. Use `hide_text` for XYZ text objects and `hide_tooltip` for inspection. Use `w95_scene3_render` when you only need geometry.
+Set `scene.hide_axes = true` to skip the axis decorations including the legacy preset buttons. A separately attached navigation gizmo remains visible. Clear `scene.gizmo` to hide it. Use `hide_text` for XYZ text objects and `hide_tooltip` for inspection. Use `w95_scene3_render` when you only need geometry.
 
 ### Placement and fitting
 

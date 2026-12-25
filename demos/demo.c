@@ -28,6 +28,7 @@ enum{
     CMD_GRID,
     CMD_GALLERY,
     CMD_WIDGETS,
+    CMD_ENGINEERING,
     CMD_FONTS,
     CMD_NODES,
     CMD_IMAGE,
@@ -99,6 +100,7 @@ static bool demo_row_begin(s_w95 *ctx, const char *label){
 
 #include "demo_gallery.h"
 #include "demo_widgets.h"
+#include "demo_engineering.h"
 
 #ifndef W95_NO_NODES
 #include "demo_nodes.h"
@@ -132,6 +134,7 @@ typedef struct{
     int current_theme;
     s_demo_gallery gallery;
     s_demo_widgets widgets;
+    s_demo_engineering engineering;
 #ifndef W95_NO_NODES
     s_demo_nodes nodes;
     bool nodes_open;
@@ -160,6 +163,7 @@ typedef struct{
     s_demo *app;
     bool smoke;
     bool widgets_smoke;
+    bool engineering_smoke;
     bool gallery_smoke;
     float requested_scale;
     int frames;
@@ -322,6 +326,10 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
             app->gallery.open = true;
             w95_window_raise(ctx, GALLERY_TITLE);
             break;
+        case CMD_ENGINEERING:
+            app->engineering.open = true;
+            w95_window_raise(ctx, ENGINEERING_TITLE);
+            break;
         case CMD_WIDGETS:
             app->widgets.open = true;
             w95_window_raise(ctx, WIDGETS_TITLE);
@@ -413,6 +421,7 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
     static const s_w95_menu windows[] = {
         {"&My Computer", "Alt+W, M", CMD_COMPUTER, 0, NULL, 0}, {"&Local Disk (C:)", "Alt+W, L", CMD_DRIVE, 0, NULL, 0},
         {"&Display Properties", "Alt+W, D", CMD_DISPLAY, 0, NULL, 0}, {"&Plot Gallery", "Alt+W, P", CMD_GALLERY, 0, NULL, 0},
+        {"&Engineering and Scientific Visualization", "Alt+W, E", CMD_ENGINEERING, 0, NULL, 0},
         {"&Widget Gallery", "Alt+W, W", CMD_WIDGETS, 0, NULL, 0},
 #ifndef W95_NO_TRUETYPE
         {"&Fonts and Icons", "Alt+W, F", CMD_FONTS, 0, NULL, 0},
@@ -446,6 +455,7 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
         {.action = {.label = NODES_TITLE, .command = CMD_NODES}, .image = demo_icon(app, W95_ICON_NETWORK, 16), .tooltip = "Edit a studio patch or inspect the file delivery graph"},
 #endif
         {.action = {.flags = W95_MENU_SEPARATOR}},
+        {.action = {.label = "Engineering", .command = CMD_ENGINEERING}, .image = demo_icon(app, W95_ICON_CHART, 16), .tooltip = ENGINEERING_TITLE},
         {.action = {.label = "Diagnostics", .command = CMD_DETAILS, .flags = app->applied.details ? W95_MENU_CHECKED : 0u}}
     };
     w95_layout_select(ctx, app->desktop, app->desktop_toolbar);
@@ -1137,6 +1147,7 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
 #ifndef W95_NO_NODES
     demo_nodes_window(ctx, app, workspace);
 #endif
+    demo_engineering(ctx, &app->engineering, workspace);
     w95_layout_select(ctx, app->desktop, app->desktop_tasks);
     w95_task_strip(ctx, "Open windows");
     w95_layout_select(ctx, app->desktop, app->desktop_status);
@@ -1218,7 +1229,7 @@ static bool demo_step(s_demo_loop *loop){
     }
 #else
     bool widget_animation = app->widgets.open && (app->widgets.page == WIDGET_ORGANIZERS || app->widgets.extended.progress_open);
-    bool continuous = loop->smoke || widget_animation || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    bool continuous = loop->smoke || (app->engineering.open && app->engineering.page == DEMO_GIZMO) || widget_animation || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
     if(continuous || loop->settle){
         glfwPollEvents();
@@ -1289,7 +1300,21 @@ static bool demo_step(s_demo_loop *loop){
         }
     }
 
-    if(loop->widgets_smoke || loop->gallery_smoke){
+    if(loop->engineering_smoke){
+        int pass = loop->frames / (3 * DEMO_ENGINEERING_COUNT);
+
+        if(pass == 4){
+            puts("Rendered all engineering tabs in both themes at both test scales.");
+
+            return false;
+        }
+
+        app->engineering.page = (loop->frames / 3) % DEMO_ENGINEERING_COUNT;
+        app->applied.theme = pass & 1 ? W95_THEME_DARK : W95_THEME_CLASSIC;
+        app->scale = 1 + pass / 2;
+    }
+
+    if(loop->widgets_smoke || loop->gallery_smoke || loop->engineering_smoke){
         scale = (float)app->scale;
     }
 
@@ -1419,7 +1444,7 @@ static bool demo_step(s_demo_loop *loop){
     }
 #endif
 
-    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && loop->frames == smoke_frames){
+    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && !loop->engineering_smoke && loop->frames == smoke_frames){
         printf("Rendered %zu batches, %zu vertices, %zu indices.\n", app->last.command_count, app->last.vertex_count, app->last.index_count);
         return false;
     }
@@ -1461,6 +1486,10 @@ static void demo_cleanup(s_demo_loop *loop){
         free(app->gallery.cloud);
         w95_glfw_delete_texture(backend, app->gallery.target[0].texture);
         w95_glfw_delete_texture(backend, app->gallery.target[1].texture);
+#endif
+#ifndef W95_NO_RESAMPLE
+        demo_scientific_cleanup();
+        w95_image_viewer_free(&app->engineering.image);
 #endif
         free(app->gallery.large);
     }
@@ -1592,6 +1621,7 @@ static int demo_run(int argc, char **argv){
 #ifndef W95_NO_SCENE3
     int scene = 0;
 #endif
+    bool engineering_open = false;
     bool gallery_open = false, widgets_open = false, sheet_open = false, dock_open = false;
 #ifndef W95_NO_NODES
     bool nodes_open = false;
@@ -1614,6 +1644,10 @@ static int demo_run(int argc, char **argv){
             loop.smoke = true;
         }else if(!strcmp(argv[i], "--dark")){
             dark = true;
+        }else if(!strcmp(argv[i], "--engineering")){
+            engineering_open = true;
+        }else if(!strcmp(argv[i], "--engineering-smoke")){
+            loop.engineering_smoke = engineering_open = loop.smoke = true;
         }else if(!strcmp(argv[i], "--gallery")){
             gallery_open = true;
 #ifndef W95_NO_SCENE3
@@ -1664,7 +1698,7 @@ static int demo_run(int argc, char **argv){
                 return EXIT_FAILURE;
             }
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1755,6 +1789,7 @@ static int demo_run(int argc, char **argv){
     snprintf(app->status, sizeof(app->status), "Ready");
     app->staged = app->applied;
     demo_files(app);
+    app->engineering.open = engineering_open;
     app->gallery.open = gallery_open;
 #ifndef W95_NO_SCENE3
     app->gallery.target[0].backend = app->gallery.target[1].backend = backend;

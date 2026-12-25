@@ -224,6 +224,57 @@ def check_demo(browser, url):
     click(232, 168)
     wait.until(lambda _: axes_delta() > 1000, "Perspective did not change the axes example")
 
+    browser.get(url + "?engineering")
+    wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+    wait.until(lambda _: surface(200, 465, 600, 260)[0] > 6, "Missing technical drawing")
+    click(123, 102)
+    wait.until(lambda _: surface(260, 475, 500, 280)[0] > 20, "Missing model geometry")
+    click(190, 102)
+    wait.until(lambda driver: preview_color(driver, [102, 149, 202]), "Missing layer stack")
+    click(260, 102)
+    wait.until(lambda _: surface(170, 465, 420, 230)[0] > 128, "Missing scientific image")
+    click(354, 102)
+    wait.until(lambda _: surface(75, 460, 420, 230)[0] > 60, "Missing linked 3D plot")
+    click(435, 102)
+    wait.until(lambda driver: preview_color(driver, [255, 39, 119]), "Missing linked selection")
+    colors, error = surface(20, 565, 290, 140)
+    assert colors > 60 and not error, f"Missing scan or WebGL error: {colors}, {error}"
+
+    def linked_rows():
+        # Locate the selected table row and the pink outlines in the three views above it.
+        rows, error = browser.execute_async_script("""
+            const done = arguments[0];
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                const gl = document.querySelector("canvas").getContext("webgl2");
+                const height = gl.drawingBufferHeight;
+                const pixels = new Uint8Array(1000 * height * 4);
+                gl.readPixels(0, 0, 1000, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                const sums = [0, 0, 0, 0], counts = [0, 0, 0, 0];
+                for (let y = 130; y < height; ++y) {
+                    for (let x = 30; x < 1000; ++x) {
+                        const i = ((height - 1 - y) * 1000 + x) * 4;
+                        const [r, g, b] = [pixels[i], pixels[i+1], pixels[i+2]];
+                        let col;
+                        if (x === 500 && r === 0 && g === 0 && b === 128) col = 3;
+                        else if (r >= 251 && Math.abs(g - 39) <= 4 && Math.abs(b - 119) <= 4)
+                            col = x < 350 ? 0 : x < 675 ? 1 : 2;
+                        else continue;
+                        counts[col]++;
+                        sums[col] += y;
+                    }
+                }
+                done([sums.map((s, i) => s / (counts[i] || 1)), gl.getError()]);
+            }));
+        """)
+        assert not error, f"WebGL error reading linked views: {error}"
+        return rows
+
+    before = linked_rows()
+    assert min(before) > 130, f"Missing linked highlights: {before}"
+    click(445, round(before[3]) - 44)
+    wait.until(lambda _: all(130 < y < old - 10 for y, old in zip(linked_rows(), before)),
+               "Selecting the first table row did not move the model, drawing and stack highlights")
+
     browser.get(url + "?nodes&dark")
     wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
     # The purple mixer title straddles the center of the initial studio view.
@@ -277,7 +328,7 @@ def main(directory):
                 check_demo(browser, f"http://127.0.0.1:{server.server_port}/{directory.name}/")
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, bitmap and TrueType fonts, theme switching, axis labels, camera controls, plot exports and node editor tabs passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, bitmap and TrueType fonts, theme switching, axis labels, camera controls, plot exports, engineering tabs and node editor tabs passed.")
 
 
 if __name__ == "__main__":

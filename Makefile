@@ -58,7 +58,7 @@ TEST_SOURCES = tests/layout.c tests/core.c tests/focus.c tests/windows.c tests/w
 $(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h demos/demo_symbols.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-test: $(BUILD)/test-core test-fonts test-images test-resample test-nodes test-science
+test: $(BUILD)/test-core test-fonts test-images test-resample test-nodes test-science test-engineering
 	$(BUILD)/test-core
 
 .PHONY: test-fonts
@@ -142,6 +142,25 @@ gallery-smoke: $(BUILD)/demo
 widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
 
+.PHONY: engineering-smoke test-engineering bench-engineering
+
+engineering-smoke: $(BUILD)/demo
+	$< --engineering-smoke
+
+ENGINEERING_TESTS = engineering model_viewer scientific_image gizmo geometry_import
+ENGINEERING_BINS = $(addprefix $(BUILD)/test-,$(ENGINEERING_TESTS))
+
+$(ENGINEERING_BINS): $(BUILD)/test-%: tests/%.c w95.h tests/layout_fixture.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+test-engineering: $(ENGINEERING_BINS)
+	@set -e; for test in $^; do "$$test"; done
+
+bench-engineering: $(ENGINEERING_BINS)
+	$(BUILD)/test-engineering --bench
+	$(BUILD)/test-model_viewer --bench
+	$(BUILD)/test-scientific_image --bench
+
 SCENE_TESTS = themes colors camera ticks axes3 fit_edges scene3 scene_edges scene_cache geometry_export
 SCENE_BINS = $(addprefix $(BUILD)/test-,$(SCENE_TESTS))
 
@@ -169,7 +188,7 @@ bench-ui: $(BUILD)/ui_bench
 
 clean:
 	$(RM) demo
-	$(RM) $(FONT_TESTS) $(SCENE_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
+	$(RM) $(FONT_TESTS) $(SCENE_BINS) $(ENGINEERING_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-glfw-focus $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)
