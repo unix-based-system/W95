@@ -107,7 +107,9 @@ static void bench_plot(size_t count, int kind){
 
     double ms = 1000.0 * (clock() - start) / CLOCKS_PER_SEC / frames;
     s_w95_draw_data draw = w95_draw_data(ctx);
-    printf("%d %zu %.3f %zu %zu %zu %zu %zu\n", kind, count, ms, w95_memory_used(ctx), calls, draw.command_count, draw.vertex_count, draw.index_count);
+    printf("%d %llu %.3f %llu %llu %llu %llu %llu\n", kind, (unsigned long long)count, ms,
+        (unsigned long long)w95_memory_used(ctx), (unsigned long long)calls, (unsigned long long)draw.command_count,
+        (unsigned long long)draw.vertex_count, (unsigned long long)draw.index_count);
     w95_destroy(ctx);
     free(indices);
     free(data);

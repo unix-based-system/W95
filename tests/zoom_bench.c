@@ -138,10 +138,10 @@ static void zoom_run(s_zoom_case config, int zoom){
     uint32_t hash = zoom_checksum(2166136261u, r.rgba, 4 * pixels);
     hash = zoom_checksum(hash, r.depth, pixels * sizeof(*r.depth));
     hash = zoom_checksum(hash, r.ids, pixels * sizeof(*r.ids));
-    printf("%s,%dx%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.1f,%zu,%zu,%zu,%08lx\n",
+    printf("%s,%dx%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.1f,%llu,%llu,%llu,%08lx\n",
         config.indexed ? "mesh" : config.motion ? "orbit" : "surface", r.width, r.height, config.views, faces, zoom,
         total / BENCH_FRAMES, samples[(BENCH_FRAMES - 1) / 2], samples[(BENCH_FRAMES * 95 - 1) / 100], samples[(BENCH_FRAMES * 99 - 1) / 100],
-        1000 * BENCH_FRAMES / total, w95_memory_used(ctx), calls, covered, (unsigned long)hash);
+        1000 * BENCH_FRAMES / total, (unsigned long long)w95_memory_used(ctx), (unsigned long long)calls, (unsigned long long)covered, (unsigned long)hash);
     free(r.ids);
     free(r.depth);
     free(r.rgba);

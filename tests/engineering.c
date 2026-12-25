@@ -429,8 +429,8 @@ static void stress(s_w95 *ctx, bool bench){
     }
 
     if(bench){
-        printf("100000 markers + 5000 layers, 800x600, %.3f ms/frame, %zu context bytes (%zu after warmup)\n",
-               1000.0 * (clock() - start) / CLOCKS_PER_SEC / (frames - 1), w95_memory_used(ctx), bytes);
+        printf("100000 markers + 5000 layers, 800x600, %.3f ms/frame, %llu context bytes (%llu after warmup)\n",
+               1000.0 * (clock() - start) / CLOCKS_PER_SEC / (frames - 1), (unsigned long long)w95_memory_used(ctx), (unsigned long long)bytes);
     }
 
     free(points);
@@ -462,7 +462,7 @@ static void bench_layers(void){
     }
 
     double ms = 1000.0 * (clock() - start) / CLOCKS_PER_SEC / frames;
-    printf("5000 hatched layers at 100x, 800x600, %.3f ms/frame, %zu vertices\n", ms, w95_draw_data(ctx).vertex_count);
+    printf("5000 hatched layers at 100x, 800x600, %.3f ms/frame, %llu vertices\n", ms, (unsigned long long)w95_draw_data(ctx).vertex_count);
     w95_destroy(ctx);
 }
 

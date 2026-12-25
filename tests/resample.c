@@ -862,7 +862,7 @@ static void benchmark(bool callback){
             }
         }
 
-        printf("%-15s %8.2f ms  %8.2f ms  %10zu bytes\n", cases[k].name, first, times[TRIALS / 2], w95_resampler_bytes(&cache));
+        printf("%-15s %8.2f ms  %8.2f ms  %10llu bytes\n", cases[k].name, first, times[TRIALS / 2], (unsigned long long)w95_resampler_bytes(&cache));
         assert(w95_resampler_bytes(&cache) < cache.sample_budget + 32u * 1024u * 1024u);
         w95_resampler_free(&cache);
     }

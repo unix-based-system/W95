@@ -326,9 +326,10 @@ static void bench_run(e_bench_case kind, const char *label, int theme){
     qsort(times, BENCH_BATCHES, sizeof(times[0]), bench_compare);
     qsort(samples, BENCH_SAMPLES, sizeof(samples[0]), bench_compare);
     s_w95_draw_data draw = w95_draw_data(ui.ctx);
-    printf("%s,%.2f,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%.2f,%.2f,%.2f,%.2f\n", label, times[BENCH_BATCHES / 2], heap.bytes, heap.peak, setup_calls,
-        heap.calls - setup_calls, draw.command_count, draw.vertex_count, draw.index_count, ui.cells, total / BENCH_BATCHES,
-        (samples[BENCH_SAMPLES / 2 - 1] + samples[BENCH_SAMPLES / 2]) * 0.5, samples[BENCH_SAMPLES * 95 / 100 - 1], samples[BENCH_SAMPLES * 99 / 100 - 1]);
+    printf("%s,%.2f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.2f,%.2f,%.2f,%.2f\n", label, times[BENCH_BATCHES / 2],
+        (unsigned long long)heap.bytes, (unsigned long long)heap.peak, (unsigned long long)setup_calls, (unsigned long long)(heap.calls - setup_calls),
+        (unsigned long long)draw.command_count, (unsigned long long)draw.vertex_count, (unsigned long long)draw.index_count, (unsigned long long)ui.cells,
+        total / BENCH_BATCHES, (samples[BENCH_SAMPLES / 2 - 1] + samples[BENCH_SAMPLES / 2]) * 0.5, samples[BENCH_SAMPLES * 95 / 100 - 1], samples[BENCH_SAMPLES * 99 / 100 - 1]);
     w95_code_destroy(ui.code);
     w95_hierarchy_destroy(ui.hierarchy);
     free(ui.tree);

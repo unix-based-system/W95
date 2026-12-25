@@ -417,8 +417,8 @@ static void benchmark(void){
         }
 
         double ms = (clock() - start) * 1000.0 / CLOCKS_PER_SEC / frames;
-        printf("cache %d, %.5f ms/frame, %zu ctx bytes, %zu allocations, %dx%d raster\n",
-               cached, ms, w95_memory_used(ctx), memory.calls - calls, test.scene.area.w, test.scene.area.h);
+        printf("cache %d, %.5f ms/frame, %llu ctx bytes, %llu allocations, %dx%d raster\n",
+               cached, ms, (unsigned long long)w95_memory_used(ctx), (unsigned long long)(memory.calls - calls), test.scene.area.w, test.scene.area.h);
         w95_destroy(ctx);
         assert(!memory.live);
     }

@@ -47152,7 +47152,7 @@ void w95_diagnostics_window(s_w95 *ctx, bool *open, s_w95_rect initial, double f
 
         snprintf(text, sizeof(text), "%.1f FPS    %.1f average    %.2f ms/frame", 1000 / frame_ms, 1000 * history->count / total, frame_ms);
         w95_label(ctx, text);
-        snprintf(text, sizeof(text), "Min %.2f ms    Max %.2f ms    n = %zu", low, high, history->count);
+        snprintf(text, sizeof(text), "Min %.2f ms    Max %.2f ms    n = %u", low, high, (unsigned)history->count);
         w95_label(ctx, text);
         w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y = {.preferred = 56, .maximum = 56, .policy = W95_SIZE_FIXED}});
         w95_sparkline(ctx, "Frame history", (s_w95_xy){.y = w95_values(history->samples, history->count), .x_step = 1}, ctx->style.accent);
@@ -47160,17 +47160,17 @@ void w95_diagnostics_window(s_w95 *ctx, bool *open, s_w95_rect initial, double f
 
     snprintf(text, sizeof(text), "GUI %.2f ms    Backend %.2f ms", gui_ms, render_ms);
     w95_label(ctx, text);
-    snprintf(text, sizeof(text), "%zu of %zu interaction regions in clip", stats.visible_interactions, stats.interactions);
+    snprintf(text, sizeof(text), "%llu of %llu interaction regions in clip", (unsigned long long)stats.visible_interactions, (unsigned long long)stats.interactions);
     w95_label(ctx, text);
-    snprintf(text, sizeof(text), "%zu commands    %zu draw triangles", stats.commands, stats.triangles);
+    snprintf(text, sizeof(text), "%llu commands    %llu draw triangles", (unsigned long long)stats.commands, (unsigned long long)stats.triangles);
     w95_label(ctx, text);
 #ifndef W95_NO_SCENE3
-    snprintf(text, sizeof(text), "3D    %zu of %zu faces rejected", stats.scene_rejected, stats.scene_faces);
+    snprintf(text, sizeof(text), "3D    %llu of %llu faces rejected", (unsigned long long)stats.scene_rejected, (unsigned long long)stats.scene_faces);
     w95_label(ctx, text);
-    snprintf(text, sizeof(text), "%zu raster triangles    %zu scene cache hits", stats.scene_triangles, stats.scene_hits);
+    snprintf(text, sizeof(text), "%llu raster triangles    %llu scene cache hits", (unsigned long long)stats.scene_triangles, (unsigned long long)stats.scene_hits);
     w95_label(ctx, text);
 #endif
-    snprintf(text, sizeof(text), "%zu KiB in context    %zu allocations", stats.bytes / 1024u, stats.allocations);
+    snprintf(text, sizeof(text), "%llu KiB in context    %llu allocations", (unsigned long long)(stats.bytes / 1024u), (unsigned long long)stats.allocations);
     w95_label(ctx, text);
     w95_end_window(ctx);
 }

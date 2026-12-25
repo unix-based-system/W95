@@ -341,8 +341,9 @@ static void stress(s_w95 *ctx, s_display *display, bool benchmark){
         }
 
         if(benchmark){
-            printf("%s %d: render %.3f ms, warm mean %.5f ms, context %zu bytes\n", i ? "triangles" : "points",
-                i ? 2 * (SIDE - 1) * (SIDE - 1) : COUNT, 1000.0 * (drawn - start) / CLOCKS_PER_SEC, 1000.0 * (clock() - drawn) / ((double)frames * CLOCKS_PER_SEC), w95_memory_used(ctx));
+            printf("%s %d: render %.3f ms, warm mean %.5f ms, context %llu bytes\n", i ? "triangles" : "points",
+                i ? 2 * (SIDE - 1) * (SIDE - 1) : COUNT, 1000.0 * (drawn - start) / CLOCKS_PER_SEC,
+                1000.0 * (clock() - drawn) / ((double)frames * CLOCKS_PER_SEC), (unsigned long long)w95_memory_used(ctx));
         }
 
         object.data.kind = W95_3D_SURFACE;

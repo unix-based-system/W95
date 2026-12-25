@@ -388,8 +388,8 @@ static void benchmark_labels(void){
         }
 
         double elapsed = (double)(clock() - start) / CLOCKS_PER_SEC;
-        printf("XYZ labels %s, %d frames, %.3f us/frame, %zu bytes of tick storage\n",
-            reuse ? "reused" : "regenerated", frames, 1e6 * elapsed / frames, 3 * sizeof(*frame.ticks));
+        printf("XYZ labels %s, %d frames, %.3f us/frame, %llu bytes of tick storage\n",
+            reuse ? "reused" : "regenerated", frames, 1e6 * elapsed / frames, (unsigned long long)(3 * sizeof(*frame.ticks)));
     }
 
     w95_destroy(ctx);
