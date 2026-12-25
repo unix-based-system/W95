@@ -11,6 +11,7 @@ void test_sheet_model(void);
 void test_sheet_edit(void);
 void test_sheet_view(void);
 void test_windows(void);
+void test_focus_management(void);
 void test_widgets(void);
 void test_navigation(void);
 void test_value_controls(void);
@@ -312,6 +313,7 @@ int main(void){
     test_sheet_edit();
     test_sheet_view();
     test_windows();
+    test_focus_management();
     test_widgets();
     test_navigation();
     test_value_controls();

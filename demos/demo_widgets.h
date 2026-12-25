@@ -77,6 +77,7 @@ static void demo_light_selector(s_w95 *ctx, e_w95_light *color, bool list){
 #define WIDGETS_TITLE "Widget Gallery"
 #define SAMPLE_WINDOW_TITLE "Sample Window"
 
+#include "widgets/demo_widget_focus.h"
 #include "widgets/demo_widget_properties.h"
 #include "widgets/demo_widget_commands.h"
 #include "widgets/demo_widget_logs.h"
@@ -98,6 +99,7 @@ enum{
     WIDGET_TABLES,
     WIDGET_MENUS,
     WIDGET_WINDOWS,
+    WIDGET_FOCUS,
     WIDGET_NAVIGATION,
     WIDGET_EDITORS,
     WIDGET_METERS,
@@ -124,6 +126,7 @@ enum{
 typedef struct{
     s_demo_widget_controls controls;
     s_demo_widget_data data;
+    s_demo_focus focus;
     s_demo_widget_tree tree;
     s_demo_widget_editors editors;
     s_demo_widget_meters meters;
@@ -161,6 +164,7 @@ static void demo_widgets_init(s_demo_widgets *g){
     g->layouts = (s_demo_layouts){.name = "Signal preview", .split = 275, .columns = {{"Channel", W95_COL_WEIGHT, 2, 0}, {"Gain", W95_COL_WEIGHT, 1, 0}}, .table = {.selected_row = -1}};
     demo_widget_controls_init(&g->controls);
     demo_widget_data_init(&g->data);
+    demo_focus_reset(&g->focus);
     demo_widget_tree_init(&g->tree);
     demo_widget_editors_init(&g->editors);
     demo_widget_meters_init(&g->meters);
@@ -317,7 +321,7 @@ static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
 /*========================================================================*/
 
 static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_w95_image image){
-    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet", "Hierarchies and virtual lists", "Source editor", "Docked workspace", "Search and completion", "Calendar", "Toolbox and commands", "Standard dialogs", "Hierarchical layouts",
+    static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Focus management", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet", "Hierarchies and virtual lists", "Source editor", "Docked workspace", "Search and completion", "Calendar", "Toolbox and commands", "Standard dialogs", "Hierarchical layouts",
 #ifndef W95_NO_IMAGES
         "PNG and JPEG"
 #endif
@@ -360,6 +364,9 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
                     break;
                 case WIDGET_WINDOWS:
                     demo_widget_window_settings(ctx, g);
+                    break;
+                case WIDGET_FOCUS:
+                    demo_widget_focus(ctx, &g->focus);
                     break;
                 case WIDGET_NAVIGATION:
                     demo_widget_tree(ctx, &g->tree);
@@ -423,6 +430,13 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
         }
 
         w95_end_window(ctx);
+    }
+
+    if(g->open && g->page == WIDGET_FOCUS){
+        demo_focus_windows(ctx, &g->focus, workspace);
+    }else{
+        g->focus.notes_open = false;
+        g->focus.reset_open = false;
     }
 
     if(!g->open){

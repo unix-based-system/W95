@@ -18,6 +18,8 @@ typedef struct{
     bool checkbox;
     bool checked;
     bool disabled;
+    bool cancel_first;
+    bool cancelled;
 } s_sheet_probe;
 
 /*========================================================================*/
@@ -58,6 +60,12 @@ static void sheet_probe_frame(s_sheet_probe *p, s_w95_input input){
     p->first_scrolling = INT_MAX;
     w95_begin_frame(p->ctx, 480, 260, &input);
     w95_set_disabled(p->ctx, p->disabled);
+
+    if(p->cancel_first){
+        test_layout_fixture(p->ctx, (s_w95_rect){2, 242, 90, 18});
+        p->cancelled = w95_button_ex(p->ctx, "Cancel", W95_BUTTON_CANCEL);
+    }
+
     test_layout_fixture(p->ctx, (s_w95_rect){2, 2, 470, 240});
     w95_sheet_view(p->ctx, "ledger", p->sheet, &p->view, &p->config);
     w95_end_frame(p->ctx);
@@ -123,6 +131,74 @@ static void test_sheet_controls_and_headers(void){
     sheet_probe_frame(&p, (s_w95_input){.mx = x, .my = y, .wheel_x = -2, .wheel_y = -2});
     assert(p.first.x == fixed_x && p.first.y == fixed_y);
     assert(p.view.first_column > 2 && p.first_scrolling > 2);
+    w95_sheet_destroy(p.sheet);
+    w95_destroy(p.ctx);
+}
+
+/*========================================================================*/
+
+static void test_sheet_capture(void){
+    s_sheet_probe p = {.ctx = w95_create(NULL), .sheet = w95_sheet_create(40, 20)};
+    p.config = (s_w95_sheet_config){.row_height = 22, .column_width = 64, .draw = sheet_probe_cell, .user = &p};
+    assert(p.ctx && p.sheet);
+    sheet_probe_frame(&p, (s_w95_input){0});
+    int x = p.first.x + 8;
+    int y = p.first.y + 8;
+    sheet_probe_frame(&p, (s_w95_input){.mx = x, .my = y, .pressed = {true}, .down = {true}});
+    s_w95_id grid = w95_focused_widget(p.ctx);
+    assert(grid && w95_mouse_capture(p.ctx) == grid);
+    sheet_probe_frame(&p, (s_w95_input){.mx = 600, .my = 400, .down = {true}});
+    assert(w95_mouse_capture(p.ctx) == grid && w95_sheet_selected(&p.view, 2, 2));
+    int row = p.view.row;
+    int column = p.view.column;
+    sheet_probe_frame(&p, (s_w95_input){.mx = x, .my = y, .unfocused = true, .down = {true}, .key = {[W95_KEY_HOME] = true}});
+    assert(!w95_mouse_capture(p.ctx) && !w95_wants_keyboard(p.ctx));
+    sheet_probe_frame(&p, (s_w95_input){.mx = x, .my = y, .released = {true}});
+    assert(p.view.row == row && p.view.column == column);
+    sheet_probe_frame(&p, (s_w95_input){.key = {[W95_KEY_F2] = true}});
+    assert(p.view.editing && w95_focused_widget(p.ctx) != grid);
+    assert(w95_sheet_set_access(p.sheet, (s_w95_sheet_range){row, column, row, column}, W95_SHEET_READ_ONLY));
+    sheet_probe_frame(&p, (s_w95_input){.text = "bad"});
+    assert(!p.view.editing && w95_widget_is_focused(p.ctx, grid));
+    sheet_probe_frame(&p, (s_w95_input){.key = {[W95_KEY_ENTER] = true}});
+    assert(w95_sheet_get(p.sheet, row, column).type == W95_SHEET_EMPTY);
+    w95_sheet_destroy(p.sheet);
+    w95_destroy(p.ctx);
+}
+
+/*========================================================================*/
+
+static void test_sheet_focus(void){
+    s_sheet_probe p = {.ctx = w95_create(NULL), .sheet = w95_sheet_create(40, 20), .frame_step = 0.06, .checkbox = true, .cancel_first = true};
+    p.config = (s_w95_sheet_config){.row_height = 22, .column_width = 64, .draw = sheet_probe_cell, .user = &p};
+    assert(p.ctx && p.sheet);
+    sheet_probe_frame(&p, (s_w95_input){0});
+    s_w95_id grid = w95_last_widget_id(p.ctx);
+    assert(grid);
+    w95_request_focus(p.ctx, grid);
+    sheet_probe_frame(&p, (s_w95_input){0});
+    assert(w95_widget_is_focused(p.ctx, grid));
+    int x = p.first.x + 8;
+    int y = p.first.y + 8;
+    sheet_probe_click(&p, x, y, false);
+    sheet_probe_click(&p, x, y, false);
+    assert(p.view.editing && w95_focused_widget(p.ctx) != grid);
+    assert(w95_widget_is_focused(p.ctx, w95_last_widget_id(p.ctx)));
+    sheet_probe_frame(&p, (s_w95_input){.text = "first"});
+    sheet_probe_frame(&p, (s_w95_input){.key = {[W95_KEY_ENTER] = true}});
+    assert(w95_widget_is_focused(p.ctx, grid) && !p.view.editing);
+    s_w95_sheet_value value = w95_sheet_get(p.sheet, 0, 0);
+    assert(value.type == W95_SHEET_TEXT && !strcmp(value.text, "first"));
+    sheet_probe_frame(&p, (s_w95_input){.key = {[W95_KEY_F2] = true}});
+    assert(p.view.editing);
+    sheet_probe_frame(&p, (s_w95_input){.key = {[W95_KEY_ESCAPE] = true}});
+    assert(!p.view.editing && !p.cancelled && w95_widget_is_focused(p.ctx, grid));
+    sheet_probe_frame(&p, (s_w95_input){.key = {[W95_KEY_ESCAPE] = true}});
+    assert(p.cancelled);
+    sheet_probe_click(&p, p.third.x + 8, p.third.y + 8, false);
+    assert(p.checked && !w95_widget_is_focused(p.ctx, grid));
+    sheet_probe_frame(&p, (s_w95_input){.key = {[W95_KEY_SPACE] = true}});
+    assert(!p.checked && p.view.row == 2 && p.view.column == 2);
     w95_sheet_destroy(p.sheet);
     w95_destroy(p.ctx);
 }
@@ -237,6 +313,8 @@ void test_sheet_view(void){
     w95_sheet_destroy(p.sheet);
     w95_destroy(p.ctx);
     test_sheet_controls_and_headers();
+    test_sheet_capture();
+    test_sheet_focus();
     test_sheet_sort();
     test_table_after_sheet();
 }

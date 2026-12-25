@@ -53,7 +53,7 @@ $(WEB_DIR)/font-license.md: docs/font-license.md | $(WEB_DIR)
 $(WEB_DIR)/%.js $(WEB_DIR)/%.wasm: $(DEMO_SOURCES) Makefile | $(WEB_DIR)
 	$(EMCC) $(CPPFLAGS) $(C99) $(CFLAGS) demos/demo.c $(LDFLAGS) $(WEB_FLAGS) -lm $(LDLIBS) -o $(WEB_DIR)/$*.js
 
-TEST_SOURCES = tests/layout.c tests/core.c tests/windows.c tests/widgets.c tests/navigation.c tests/value_controls.c tests/dialog_controls.c tests/views.c tests/editors.c tests/meters.c tests/file_dialog.c tests/properties.c tests/commands.c tests/logs.c tests/series.c tests/plot_engine.c tests/plot_charts.c tests/plot_fields.c tests/plot_spatial.c tests/plot_analysis.c tests/plot_layout.c tests/sheet_model.c tests/sheet_edit.c tests/sheet_view.c tests/extended_controls.c tests/hierarchy.c tests/code_editor.c tests/arrangement.c
+TEST_SOURCES = tests/layout.c tests/core.c tests/focus.c tests/windows.c tests/widgets.c tests/navigation.c tests/value_controls.c tests/dialog_controls.c tests/views.c tests/editors.c tests/meters.c tests/file_dialog.c tests/properties.c tests/commands.c tests/logs.c tests/series.c tests/plot_engine.c tests/plot_charts.c tests/plot_fields.c tests/plot_spatial.c tests/plot_analysis.c tests/plot_layout.c tests/sheet_model.c tests/sheet_edit.c tests/sheet_view.c tests/extended_controls.c tests/hierarchy.c tests/code_editor.c tests/arrangement.c
 
 $(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
@@ -110,6 +110,13 @@ $(BUILD)/test-gl: tests/gl.c w95.h | $(BUILD)
 test-gl: $(BUILD)/test-gl
 	$(BUILD)/test-gl
 
+.PHONY: test-glfw-focus
+$(BUILD)/test-glfw-focus: tests/glfw_focus.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(shell pkg-config --cflags glfw3) $< $(LDFLAGS) $(shell pkg-config --libs glfw3) -lm $(LDLIBS) -o $@
+
+test-glfw-focus: $(BUILD)/test-glfw-focus
+	$<
+
 smoke: $(BUILD)/demo
 	$(BUILD)/demo --smoke
 	$(BUILD)/demo --smoke --nodes
@@ -151,7 +158,7 @@ clean:
 	$(RM) demo
 	$(RM) $(SCENE_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
-	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
+	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-glfw-focus $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)
 
 distclean:

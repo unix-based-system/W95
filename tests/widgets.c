@@ -337,7 +337,138 @@ static void test_multiselect(void){
 
 /*========================================================================*/
 
+static void test_cell_control(s_w95 *ctx, int row, int column, void *user){
+    if(!row && !column){
+        w95_checkbox(ctx, "Enabled", user);
+    }
+}
+
+/*========================================================================*/
+
+static void test_table_focus(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_column columns[] = {{"One", W95_COL_FIXED, 100, 0}, {"Two", W95_COL_WEIGHT, 1, 0}};
+    s_w95_table_state state = {0, 0, -1, false};
+    unsigned flags = W95_TABLE_HEADER | W95_TABLE_FIXED_HEADER | W95_TABLE_SELECT_CELL | W95_TABLE_SORT;
+    bool checked = false;
+    assert(ctx);
+
+    for(int frame = 0; frame < 5; ++frame){
+        s_w95_input input = {.key = {[W95_KEY_DOWN] = frame > 0 && frame != 3}};
+        w95_begin_frame(ctx, 420, 270, &input);
+
+        if(!frame || frame == 3){
+            w95_focus_next(ctx);
+        }else if(frame == 2){
+            w95_set_next_focusable(ctx, false);
+        }else if(frame == 4){
+            assert(w95_push_clip(ctx, (s_w95_rect){0}));
+        }
+
+        test_layout_fixture(ctx, (s_w95_rect){0, 10, 400, 150});
+        assert(!w95_table(ctx, "Grid", columns, 2, 100, 24, flags, &state, test_cell_control, &checked));
+        s_w95_id grid = w95_last_widget_id(ctx);
+
+        if(frame == 4){
+            w95_pop_clip(ctx);
+        }
+
+        w95_end_frame(ctx);
+
+        assert(!w95_error(ctx) && !checked && state.sort_column == -1);
+        assert(w95_widget_is_focused(ctx, grid) == (frame < 2 || frame == 3));
+        assert(state.selected_column == 0 && state.selected_row == (frame > 0));
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
+static void test_radio_focus(void){
+    s_w95 *ctx = w95_create(NULL);
+    int choice = 1;
+    int other = 0;
+    s_w95_input frames[] = {
+        {0},
+        {.key = {[W95_KEY_RIGHT] = true}},
+        {.key = {[W95_KEY_DOWN] = true}},
+        {.key = {[W95_KEY_LEFT] = true}},
+        {.key = {[W95_KEY_UP] = true}}
+    };
+    assert(ctx);
+
+    for(size_t frame = 0; frame < sizeof(frames) / sizeof(frames[0]); ++frame){
+        w95_begin_frame(ctx, 360, 260, &frames[frame]);
+
+        if(!frame){
+            w95_focus_next(ctx);
+        }
+
+        bool first = w95_radio(ctx, "One", &choice, 1);
+        s_w95_id one = w95_last_widget_id(ctx);
+        w95_set_disabled(ctx, true);
+        assert(!w95_radio(ctx, "Disabled", &choice, 2));
+        w95_set_disabled(ctx, false);
+        assert(!w95_radio(ctx, "Different group", &other, 1));
+        bool last = w95_radio(ctx, "Three", &choice, 3);
+        s_w95_id three = w95_last_widget_id(ctx);
+        w95_end_frame(ctx);
+
+        assert(!w95_error(ctx) && other == 0);
+        assert(w95_widget_is_focused(ctx, (frame % 2) ? three : one));
+        assert(choice == ((frame % 2) ? 3 : 1));
+        assert(first == (frame && !(frame % 2)) && last == (frame % 2 != 0));
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
+static void test_editor_focus(void){
+    s_w95 *ctx = w95_create(NULL);
+    char first[16] = "abcdef";
+    char second[16] = "";
+    s_w95_input frames[] = {
+        {.mx = 14, .my = 20, .pressed = {true}, .down = {true}},
+        {.mx = 400, .my = 76, .released = {true}},
+        {.text = "a"},
+        {.key = {[W95_KEY_ENTER] = true}},
+        {.key = {[W95_KEY_TAB] = true}},
+        {.text = "b"},
+        {.key = {[W95_KEY_ENTER] = true}}
+    };
+    assert(ctx);
+
+    for(size_t frame = 0; frame < sizeof(frames) / sizeof(frames[0]); ++frame){
+        w95_begin_frame(ctx, 360, 260, &frames[frame]);
+        test_layout_fixture(ctx, (s_w95_rect){10, 10, 200, 46});
+        w95_edit(ctx, "Text", first, sizeof(first), true);
+        s_w95_id notes = w95_last_widget_id(ctx);
+        test_layout_fixture(ctx, (s_w95_rect){10, 64, 200, 26});
+        w95_edit(ctx, "Text", second, sizeof(second), false);
+        s_w95_id name = w95_last_widget_id(ctx);
+        test_layout_fixture(ctx, (s_w95_rect){10, 96, 100, 26});
+        bool accepted = w95_button_ex(ctx, "OK", W95_BUTTON_DEFAULT);
+        w95_end_frame(ctx);
+
+        assert(!w95_error(ctx) && notes && name && notes != name);
+        assert(w95_focused_widget(ctx) == (frame < 4 ? notes : name));
+        assert(w95_mouse_capture(ctx) == (frame ? 0u : notes));
+        assert(accepted == (frame == 6));
+    }
+
+    assert(!strcmp(first, "a\n") && !strcmp(second, "b"));
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 void test_widgets(void){
+    test_table_focus();
+    test_radio_focus();
+    test_editor_focus();
     test_cell_growth();
     test_multiselect();
     test_password_render();

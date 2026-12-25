@@ -46,7 +46,7 @@
 
         var Module = {
             canvas: demoCanvas,
-            arguments: ["images", "dark", "scene", "axes", "gallery", "widgets", "sheet", "nodes"].filter(key => new URLSearchParams(location.search).has(key)).map(key => "--" + key),
+            arguments: ["images", "dark", "scene", "axes", "gallery", "widgets", "focus", "sheet", "nodes"].filter(key => new URLSearchParams(location.search).has(key)).map(key => "--" + key),
             onDemoState(state) {
                 if (state === "ready") {
                     panel.hidden = true;
@@ -64,7 +64,7 @@
         demoCanvas.addEventListener("pointerdown", () => demoCanvas.focus());
         demoCanvas.addEventListener("contextmenu", event => event.preventDefault());
         demoCanvas.addEventListener("keydown", event => {
-            if (event.ctrlKey && !event.altKey && ["f", "h"].includes(event.key.toLowerCase())) {
+            if (["Tab", "F10"].includes(event.key) || (event.ctrlKey && !event.altKey && ["f", "h", "f6"].includes(event.key.toLowerCase()))) {
                 event.preventDefault();
             }
         });

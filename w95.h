@@ -154,6 +154,8 @@ typedef struct{
     bool alt;
     char text[256];
     double time;
+    //<----- set while the host is inactive. no synthetic button release is needed.
+    bool unfocused;
 } s_w95_input;
 
 typedef struct{
@@ -391,6 +393,24 @@ bool w95_layout_pending(const s_w95 *ctx);
 const char *w95_error(const s_w95 *ctx);
 bool w95_wants_mouse(const s_w95 *ctx);
 bool w95_wants_keyboard(const s_w95 *ctx);
+
+//<----- widget ids come from w95_last_widget_id or a custom control's w95_id.
+//<----- setting focus uses registered controls. requests are resolved on the next frame.
+s_w95_id w95_focused_widget(const s_w95 *ctx);
+s_w95_id w95_last_widget_id(const s_w95 *ctx);
+bool w95_widget_is_focused(const s_w95 *ctx, s_w95_id id);
+bool w95_set_widget_focus(s_w95 *ctx, s_w95_id id);
+void w95_request_focus(s_w95 *ctx, s_w95_id id);
+void w95_focus_next(s_w95 *ctx);
+void w95_set_next_focusable(s_w95 *ctx, bool focusable);
+void w95_set_next_tab_order(s_w95 *ctx, int order);
+void w95_set_next_mnemonic(s_w95 *ctx, e_w95_key key);
+void w95_set_keyboard_navigation(s_w95 *ctx, bool enabled);
+bool w95_focus_gained(const s_w95 *ctx, s_w95_id id);
+bool w95_focus_lost(const s_w95 *ctx, s_w95_id id);
+bool w95_restore_focus(s_w95 *ctx);
+void w95_clear_focus(s_w95 *ctx);
+s_w95_id w95_mouse_capture(const s_w95 *ctx);
 e_w95_cursor w95_cursor(const s_w95 *ctx);
 const s_w95_input *w95_input(const s_w95 *ctx);
 bool w95_double_clicked(const s_w95 *ctx);
@@ -504,6 +524,11 @@ void w95_window_limits(s_w95 *ctx, const char *title, int min_w, int min_h, int 
 void w95_window_content_size(s_w95 *ctx, int w, int h);
 //<----- restore a minimized window, recover an unreachable title bar, and bring it to the foreground.
 void w95_window_raise(s_w95 *ctx, const char *title);
+s_w95_id w95_window_id(const char *title);
+s_w95_id w95_focused_window(const s_w95 *ctx);
+bool w95_set_window_focus(s_w95 *ctx, const char *title);
+bool w95_window_focus_gained(const s_w95 *ctx, const char *title);
+bool w95_window_focus_lost(const s_w95 *ctx, const char *title);
 //<----- submit after the child windows. choosing a task raises or restores its window.
 bool w95_task_strip(s_w95 *ctx, const char *label);
 bool w95_window_get_placement(s_w95 *ctx, const char *title, s_w95_window_placement *placement);
@@ -559,7 +584,8 @@ typedef enum{
 typedef enum{
     W95_BUTTON_NORMAL,
     W95_BUTTON_DEFAULT,
-    W95_BUTTON_TEXT
+    W95_BUTTON_TEXT,
+    W95_BUTTON_CANCEL
 } e_w95_button_kind;
 
 typedef struct{
@@ -841,6 +867,7 @@ typedef struct{
 
 typedef bool (*w95_shortcut_conflict_fn)(s_w95_shortcut proposed, void *user);
 
+bool w95_accelerator(s_w95 *ctx, s_w95_shortcut shortcut);
 bool w95_shortcut_editor(s_w95 *ctx, const char *label, s_w95_shortcut *shortcut, w95_shortcut_conflict_fn conflict, void *user);
 size_t w95_shortcut_format(s_w95_shortcut shortcut, char *buffer, size_t capacity);
 
@@ -2625,6 +2652,7 @@ typedef struct{
     s_w95_rect last;
     s_w95_rect selected;
     s_w95_scroll *panel_scroll;
+    s_w95_id *page_focus;
     s_w95_client_cache *cache;
     size_t cursor;
     int64_t next_cell;
@@ -2664,7 +2692,24 @@ typedef struct{
 typedef struct{
     s_w95_id id;
     s_w95_id owner;
+    s_w95_id group;
+    int order;
+    bool editor;
+    bool accepts_enter;
+    bool accepts_escape;
 } s_w95_focus_entry;
+
+typedef struct{
+    int order;
+    e_w95_key mnemonic;
+    bool skip;
+    bool request;
+} s_w95_focus_options;
+
+typedef struct{
+    s_w95_rect draw;
+    s_w95_rect reachable;
+} s_w95_clip;
 
 typedef struct s_w95_log_cache{
     struct s_w95_log_cache *next;
@@ -2698,6 +2743,7 @@ enum{
 
 typedef struct{
     s_w95_id id;
+    s_w95_id last_focus;
     s_w95_id return_focus;
     s_w95_id return_owner;
     uint64_t seen;
@@ -2729,12 +2775,14 @@ typedef struct{
     bool minimized;
     bool maximized;
     bool title_active;
+    bool appearing;
 } s_w95_window_state;
 
 typedef struct{
     s_w95_id owner;
     s_w95_rect clip;
     int layer;
+    s_w95_rect reachable;
 } s_w95_surface;
 
 typedef struct{
@@ -2748,6 +2796,8 @@ typedef struct{
     s_w95_id hit;
     s_w95_id modal;
     s_w95_id front;
+    s_w95_id desktop_focus;
+    bool desktop_active;
     s_w95_id drag_id;
     s_w95_id layout_capture;
     s_w95_rect drag_bounds;
@@ -2778,6 +2828,7 @@ typedef struct{
     int content_h;
     bool in_popup;
     bool popup_seen;
+    bool list_popup;
     bool menu;
     bool context_menu;
     bool discard_mouse;
@@ -3733,6 +3784,7 @@ typedef struct{
     s_w95_rect area;
     s_w95_rect legend;
     s_w95_plot_view *view;
+    s_w95_focus_options focus_options;
     s_w95_plot_item *items;
     size_t *order;
     size_t order_cap;
@@ -3857,15 +3909,40 @@ struct s_w95{
     bool double_click;
     bool last_hovered;
     bool capture_mouse;
-    bool focus_seen;
+    bool capture_keyboard;
+    bool pointer_pending;
+    bool navigation_disabled;
     bool active_seen;
     bool unordered;
     s_w95_rect clip;
-    s_w95_rect *clips;
+    s_w95_rect reachable;
+    s_w95_clip *clips;
     size_t clip_capacity;
     s_w95_id owner;
     s_w95_id focus_owner;
+    s_w95_id active_owner;
+    s_w95_id last_widget;
+    s_w95_id bounds_widget;
+    s_w95_rect focus_bounds;
+    s_w95_id completed_widget;
+    s_w95_id completed_window;
+    s_w95_id previous_widget;
+    s_w95_id previous_window;
+    s_w95_id restore_widget;
+    s_w95_id restore_owner;
+    s_w95_id request_widget;
+    s_w95_id pending_widget;
+    s_w95_id tab_origin;
+    s_w95_id tab_target;
+    s_w95_id radio_target;
+    s_w95_focus_options next_focus;
+    bool focus_delivered;
+    bool focus_editor;
+    bool focus_accepts_enter;
+    bool focus_accepts_escape;
+    bool reveal_focus;
     s_w95_id tab_input_owner;
+    s_w95_id shortcut_owner;
     bool capture_ctrl_tab;
     s_w95_id active;
     s_w95_id focus;
@@ -3928,6 +4005,9 @@ static void w95_wm_begin(s_w95 *ctx);
 static void w95_wm_end(s_w95 *ctx);
 static bool w95_wm_hit(s_w95 *ctx);
 static bool w95_wm_keys(s_w95 *ctx);
+static int w95_window_slot(s_w95 *ctx, s_w95_id id, bool create);
+static void w95_window_raise_slot(s_w95 *ctx, int slot);
+static void w95_radio_navigate(s_w95 *ctx);
 
 /*========================================================================*/
 
@@ -6089,11 +6169,15 @@ e_w95_cursor w95_cursor(const s_w95 *ctx){ return ctx->cursor; }
 
 /*========================================================================*/
 
-bool w95_wants_mouse(const s_w95 *ctx){ return ctx->capture_mouse || ctx->active || ctx->wm.hit || ctx->wm.modal || ctx->wm.popup || ctx->wm.discard_mouse; }
+bool w95_wants_mouse(const s_w95 *ctx){
+    return ctx && !ctx->input.unfocused && (ctx->capture_mouse || ctx->active || ctx->wm.hit || ctx->wm.modal || ctx->wm.popup || ctx->wm.discard_mouse);
+}
 
 /*========================================================================*/
 
-bool w95_wants_keyboard(const s_w95 *ctx){ return ctx->focus || ctx->wm.modal || ctx->wm.popup; }
+bool w95_wants_keyboard(const s_w95 *ctx){
+    return ctx && !ctx->input.unfocused && (ctx->capture_keyboard || ctx->focus || ctx->wm.modal || ctx->wm.popup);
+}
 
 /*========================================================================*/
 
@@ -6222,7 +6306,8 @@ bool w95_push_clip(s_w95 *ctx, s_w95_rect rect){
         return false;
     }
 
-    ctx->clips[ctx->clip_depth++] = ctx->clip;
+    ctx->clips[ctx->clip_depth++] = (s_w95_clip){ctx->clip, ctx->reachable};
+    ctx->reachable = w95_intersection(ctx->reachable, rect);
     ctx->clip = w95_intersection(ctx->clip, rect);
 
     return true;
@@ -6236,7 +6321,9 @@ void w95_pop_clip(s_w95 *ctx){
         return;
     }
 
-    ctx->clip = ctx->clips[--ctx->clip_depth];
+    const s_w95_clip *saved = &ctx->clips[--ctx->clip_depth];
+    ctx->clip = saved->draw;
+    ctx->reachable = saved->reachable;
 }
 
 /*========================================================================*/
@@ -7803,42 +7890,545 @@ static void w95_client_finish(s_w95 *ctx, s_w95_layout *scope){
 
 /*========================================================================*/
 
-//<----- input routing and frame lifecycle
-static void w95_tab_focus(s_w95 *ctx){
-    if(!ctx->input.key[W95_KEY_TAB] || !ctx->focus_count || (ctx->focus && ctx->focus == ctx->tab_input_owner && (!ctx->input.ctrl || ctx->capture_ctrl_tab))){
-        return;
-    }
-
-    size_t index = ctx->input.shift ? 0u : ctx->focus_count - 1u;
-
-    for(size_t i = 0; i < ctx->focus_count; ++i){
-        if(ctx->focus_list[i].id == ctx->focus){
-            index = i;
-            break;
-        }
-    }
-
-    for(size_t i = 0; i < ctx->focus_count; ++i){
-        index = ctx->input.shift ? (index + ctx->focus_count - 1u) % ctx->focus_count : (index + 1u) % ctx->focus_count;
-        s_w95_focus_entry entry = ctx->focus_list[index];
-        ctx->owner = entry.owner;
-
-        if(w95_wm_keys(ctx)){
-            ctx->focus = entry.id;
-            ctx->focus_owner = entry.owner;
-            break;
-        }
-    }
-
-    ctx->owner = 0;
+//<----- only an owner and an id survive a frame. never retain widget or layout addresses.
+static bool w95_focus_matches(const s_w95 *ctx, s_w95_id id){
+    return id && ctx->focus == id && ctx->focus_owner == ctx->owner;
 }
 
 /*========================================================================*/
 
-static s_w95_action w95_interact_button(s_w95 *ctx, s_w95_id id, s_w95_rect r, bool focusable, e_w95_mouse button){
+static bool w95_focus_registered(const s_w95 *ctx, s_w95_id id){
+    if(!ctx->focus_count){
+        return false;
+    }
+
+    const s_w95_focus_entry *last = &ctx->focus_list[ctx->focus_count - 1u];
+
+    return last->id == id && last->owner == ctx->owner;
+}
+
+/*========================================================================*/
+
+static s_w95_focus_entry *w95_focus_find(s_w95 *ctx, s_w95_id id){
+    for(size_t i = 0; id && i < ctx->focus_count; ++i){
+        if(ctx->focus_list[i].id == id){
+            return &ctx->focus_list[i];
+        }
+    }
+
+    return NULL;
+}
+
+/*========================================================================*/
+
+static void w95_focus_remember(s_w95 *ctx){
+    int slot = w95_window_slot(ctx, ctx->focus_owner, false);
+
+    if(slot >= 0){
+        ctx->wm.windows[slot].last_focus = ctx->focus;
+    }else if(!ctx->focus_owner){
+        ctx->wm.desktop_focus = ctx->focus;
+    }
+}
+
+/*========================================================================*/
+
+//<----- a mid-frame transfer must not replay text or key presses that the first
+//<----- recipient could already have acted on. keep modifiers for pointer gestures.
+static void w95_focus_finish_keys(s_w95 *ctx){
+    if(ctx->in_frame && ctx->focus_delivered){
+        memset(ctx->input.key, 0, sizeof(ctx->input.key));
+        ctx->input.text[0] = 0;
+        ctx->capture_keyboard = true;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_focus_assign(s_w95 *ctx, s_w95_id owner, s_w95_id id){
+    if(ctx->focus == id && ctx->focus_owner == owner){
+        return;
+    }
+
+    if(ctx->focus_owner != owner){
+        w95_focus_remember(ctx);
+
+        if(!ctx->wm.popup){
+            w95_focus_finish_keys(ctx);
+        }
+    }
+
+    if(!owner && id && !ctx->wm.modal && !ctx->wm.popup){
+        ctx->wm.front = 0;
+        ctx->wm.desktop_active = true;
+    }
+
+    if((ctx->focus || ctx->focus_owner) && (!ctx->wm.popup || ctx->focus_owner != ctx->wm.popup)){
+        ctx->restore_widget = ctx->focus;
+        ctx->restore_owner = ctx->focus_owner;
+    }
+
+    ctx->focus_owner = owner;
+    ctx->focus = id;
+    ctx->reveal_focus = id != 0;
+    ctx->focus_editor = false;
+    ctx->focus_accepts_enter = false;
+    ctx->focus_accepts_escape = false;
+}
+
+/*========================================================================*/
+
+static void w95_focus_editor(s_w95 *ctx, s_w95_id id, bool accepts_enter){
+    if(w95_focus_registered(ctx, id)){
+        s_w95_focus_entry *entry = &ctx->focus_list[ctx->focus_count - 1u];
+        entry->editor = true;
+        entry->accepts_enter = accepts_enter;
+
+        if(w95_focus_matches(ctx, id)){
+            ctx->focus_editor = true;
+            ctx->focus_accepts_enter = accepts_enter;
+        }
+    }
+}
+
+/*========================================================================*/
+
+//<----- an inline edit consumes escape before its dialog, even if the cancel
+//<----- button is submitted first. record the claim with the widget's tab entry.
+static void w95_focus_inline(s_w95 *ctx, s_w95_id id){
+    if(!w95_focus_registered(ctx, id)){
+        return;
+    }
+
+    w95_focus_editor(ctx, id, true);
+    ctx->focus_list[ctx->focus_count - 1u].accepts_escape = true;
+
+    if(w95_focus_matches(ctx, id)){
+        ctx->focus_accepts_escape = true;
+    }
+}
+
+/*========================================================================*/
+
+s_w95_id w95_focused_widget(const s_w95 *ctx){
+    return ctx && !ctx->input.unfocused ? ctx->focus : 0;
+}
+
+/*========================================================================*/
+
+s_w95_id w95_last_widget_id(const s_w95 *ctx){
+    return ctx ? ctx->last_widget : 0;
+}
+
+/*========================================================================*/
+
+s_w95_id w95_mouse_capture(const s_w95 *ctx){
+    return ctx ? ctx->active : 0;
+}
+
+/*========================================================================*/
+
+bool w95_widget_is_focused(const s_w95 *ctx, s_w95_id id){
+    return id && id == w95_focused_widget(ctx);
+}
+
+/*========================================================================*/
+
+bool w95_focus_gained(const s_w95 *ctx, s_w95_id id){
+    return w95_widget_is_focused(ctx, id) && ctx->previous_widget != id;
+}
+
+/*========================================================================*/
+
+bool w95_focus_lost(const s_w95 *ctx, s_w95_id id){
+    return ctx && id && ctx->previous_widget == id && !w95_widget_is_focused(ctx, id);
+}
+
+/*========================================================================*/
+
+s_w95_id w95_focused_window(const s_w95 *ctx){
+    return ctx && !ctx->input.unfocused ? ctx->wm.front : 0;
+}
+
+/*========================================================================*/
+
+bool w95_window_focus_gained(const s_w95 *ctx, const char *title){
+    return w95_window_is_active(ctx, title) && ctx->previous_window != w95_window_id(title);
+}
+
+/*========================================================================*/
+
+bool w95_window_focus_lost(const s_w95 *ctx, const char *title){
+    return ctx && title && ctx->previous_window == w95_window_id(title) && !w95_window_is_active(ctx, title);
+}
+
+/*========================================================================*/
+
+static bool w95_focus_allowed(const s_w95 *ctx, s_w95_id owner){
+    if(ctx->input.unfocused || (ctx->active && ctx->active_owner != owner)){
+        return false;
+    }
+    if(ctx->wm.popup){
+        return ctx->wm.popup == owner;
+    }
+
+    return !ctx->wm.modal || ctx->wm.modal == owner;
+}
+
+/*========================================================================*/
+
+static bool w95_focus_window(s_w95 *ctx, s_w95_id owner){
+    if(!w95_focus_allowed(ctx, owner)){
+        return false;
+    }
+
+    if(!owner){
+        ctx->wm.front = 0;
+        ctx->wm.desktop_active = true;
+        w95_focus_assign(ctx, 0, 0);
+    }else if(owner != ctx->wm.popup){
+        int slot = w95_window_slot(ctx, owner, false);
+
+        if(slot < 0 || !ctx->wm.windows[slot].seen || ctx->wm.windows[slot].seen + (unsigned)ctx->in_frame < ctx->wm.frame){
+            return false;
+        }
+
+        w95_window_raise_slot(ctx, slot);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_set_window_focus(s_w95 *ctx, const char *title){
+    return ctx && w95_focus_window(ctx, w95_window_id(title));
+}
+
+/*========================================================================*/
+
+bool w95_set_widget_focus(s_w95 *ctx, s_w95_id id){
+    if(!ctx || ctx->input.unfocused){
+        return false;
+    }
+    if(!id){
+        w95_focus_assign(ctx, ctx->wm.popup ? ctx->wm.popup : ctx->wm.front, 0);
+        return true;
+    }
+
+    const s_w95_focus_entry *entry = w95_focus_find(ctx, id);
+    s_w95_id previous_owner = ctx->focus_owner;
+    s_w95_id previous_widget = ctx->focus;
+
+    if(!entry || !w95_focus_allowed(ctx, entry->owner)){
+        return false;
+    }
+    if(!ctx->wm.popup && entry->owner != ctx->wm.front && !w95_focus_window(ctx, entry->owner)){
+        return false;
+    }
+
+    if(ctx->focus != id){
+        w95_focus_finish_keys(ctx);
+    }
+
+    w95_focus_assign(ctx, entry->owner, id);
+
+    //<----- raising the window may have briefly restored a different child.
+    if(previous_owner != entry->owner && (previous_owner || previous_widget)){
+        ctx->restore_owner = previous_owner;
+        ctx->restore_widget = previous_widget;
+    }
+
+    ctx->focus_editor = entry->editor;
+    ctx->focus_accepts_enter = entry->accepts_enter;
+    ctx->focus_accepts_escape = entry->accepts_escape;
+    ctx->reveal_focus = true;
+
+    return true;
+}
+
+/*========================================================================*/
+
+void w95_request_focus(s_w95 *ctx, s_w95_id id){
+    if(ctx){
+        ctx->request_widget = id;
+        ctx->layout_pending |= id != 0;
+    }
+}
+
+/*========================================================================*/
+
+void w95_focus_next(s_w95 *ctx){
+    if(ctx){
+        ctx->next_focus.request = true;
+    }
+}
+
+/*========================================================================*/
+
+void w95_set_next_focusable(s_w95 *ctx, bool focusable){
+    if(ctx){
+        ctx->next_focus.skip = !focusable;
+    }
+}
+
+/*========================================================================*/
+
+void w95_set_next_tab_order(s_w95 *ctx, int order){
+    if(ctx){
+        ctx->next_focus.order = order;
+    }
+}
+
+/*========================================================================*/
+
+void w95_set_next_mnemonic(s_w95 *ctx, e_w95_key key){
+    if(ctx){
+        ctx->next_focus.mnemonic = key >= W95_KEY_A && key <= W95_KEY_Z ? key : W95_KEY_TAB;
+    }
+}
+
+/*========================================================================*/
+
+void w95_set_keyboard_navigation(s_w95 *ctx, bool enabled){
+    if(ctx){
+        ctx->navigation_disabled = !enabled;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_restore_focus(s_w95 *ctx){
+    if(!ctx){
+        return false;
+    }
+
+    if(ctx->restore_widget){
+        return w95_set_widget_focus(ctx, ctx->restore_widget);
+    }
+
+    return ctx->restore_owner && w95_focus_window(ctx, ctx->restore_owner);
+}
+
+/*========================================================================*/
+
+void w95_clear_focus(s_w95 *ctx){
+    if(!ctx){
+        return;
+    }
+
+    w95_popup_close(ctx);
+    ctx->active = ctx->wm.drag_id = ctx->wm.layout_capture = 0;
+    ctx->pending_widget = ctx->request_widget = 0;
+    ctx->next_focus.request = false;
+    ctx->capture_keyboard = false;
+    ctx->wm.front = ctx->wm.modal;
+    ctx->wm.desktop_active = !ctx->wm.modal;
+    w95_focus_assign(ctx, ctx->wm.front, 0);
+}
+
+/*========================================================================*/
+
+bool w95_accelerator(s_w95 *ctx, s_w95_shortcut shortcut){
+    if(!ctx || !ctx->in_frame || !shortcut.assigned || (unsigned)shortcut.key >= W95_KEY_COUNT){
+        return false;
+    }
+    if(ctx->disabled || ctx->active || (ctx->focus && ctx->shortcut_owner == ctx->focus) || !w95_wm_keys(ctx)){
+        return false;
+    }
+
+    s_w95_input *in = &ctx->input;
+
+    if(!in->key[shortcut.key] || in->ctrl != shortcut.ctrl || in->alt != shortcut.alt || in->shift != shortcut.shift){
+        return false;
+    }
+
+    //<----- editing gets first refusal, even if a command bar precedes the editor.
+    if(ctx->focus_editor && !in->alt){
+        switch(shortcut.key){
+            case W95_KEY_A:
+            case W95_KEY_C:
+            case W95_KEY_D:
+            case W95_KEY_V:
+            case W95_KEY_X:
+            case W95_KEY_Y:
+            case W95_KEY_Z:
+            case W95_KEY_F:
+            case W95_KEY_H:
+                return false;
+            default:
+                if(!in->ctrl || shortcut.key < W95_KEY_A){
+                    return false;
+                }
+        }
+    }
+
+    in->key[shortcut.key] = false;
+    in->text[0] = 0;
+    ctx->capture_keyboard = true;
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- use submission order as the stable tie breaker. no sorting on idle frames.
+static bool w95_focus_before(const s_w95_focus_entry *a, const s_w95_focus_entry *b){
+    return a->order == b->order ? a < b : a->order < b->order;
+}
+
+/*========================================================================*/
+
+static void w95_tab_focus(s_w95 *ctx, s_w95_id origin){
+    s_w95_id owner = ctx->wm.popup ? ctx->wm.popup : ctx->wm.front;
+    const s_w95_focus_entry *current = w95_focus_find(ctx, origin);
+    const s_w95_focus_entry *next = NULL;
+    const s_w95_focus_entry *wrap = NULL;
+    bool reverse = ctx->input.shift;
+
+    for(size_t i = 0; i < ctx->focus_count; ++i){
+        const s_w95_focus_entry *entry = &ctx->focus_list[i];
+
+        if(entry->owner != owner){
+            continue;
+        }
+
+        if(!wrap || w95_focus_before(entry, wrap) != reverse){
+            wrap = entry;
+        }
+
+        if(current && entry != current && w95_focus_before(current, entry) != reverse && (!next || w95_focus_before(entry, next) != reverse)){
+            next = entry;
+        }
+    }
+
+    if(next || wrap){
+        ctx->tab_origin = origin;
+        ctx->tab_target = (next ? next : wrap)->id;
+        w95_set_widget_focus(ctx, ctx->tab_target);
+        ctx->input.key[W95_KEY_TAB] = false;
+        ctx->capture_keyboard = true;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_window_cycle(s_w95 *ctx){
+    s_w95_wm *wm = &ctx->wm;
+
+    if(wm->modal || wm->popup || !ctx->input.ctrl || !ctx->input.key[W95_KEY_F6]){
+        return;
+    }
+
+    int slot = w95_window_slot(ctx, wm->front, false);
+
+    if(slot < 0){
+        slot = ctx->input.shift ? 0 : wm->count - 1;
+    }
+
+    for(int i = 0; i < wm->count; ++i){
+        slot = (slot + (ctx->input.shift ? wm->count - 1 : 1)) % wm->count;
+        const s_w95_window_state *win = &wm->windows[slot];
+
+        if(win->seen && win->seen == wm->frame - 1u && !win->minimized){
+            w95_window_raise_slot(ctx, slot);
+            ctx->input.key[W95_KEY_F6] = false;
+            ctx->capture_keyboard = true;
+            break;
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void w95_focus_scroll_axis(s_w95 *ctx, int *offset, int *position, int size, int start, int page, int length){
+    int64_t delta = (int64_t)*position - start;
+    int64_t end = delta + size - page;
+
+    if(delta >= 0 && end <= 0){
+        return;
+    }
+
+    int next = w95_clamp(w95_coord(*offset + (delta < 0 || size >= page ? delta : end)), 0, w95_max(0, length - page));
+    ctx->layout_pending |= next != *offset;
+    *position = w95_coord((int64_t)*position + *offset - next);
+    *offset = next;
+}
+
+/*========================================================================*/
+
+//<----- adjust from the innermost viewport out. layout uses the new offsets next frame.
+static void w95_focus_reveal(s_w95 *ctx, s_w95_rect rect){
+    ctx->reveal_focus = false;
+
+    if(ctx->wm.in_popup){
+        return;
+    }
+
+    for(int i = ctx->layout_depth - 1; i > 0; --i){
+        s_w95_layout *layout = &ctx->layouts[i];
+
+        if(layout->panel_scroll){
+            s_w95_rect area = ctx->layouts[i - 1].bounds;
+            w95_focus_scroll_axis(ctx, &layout->panel_scroll->x, &rect.x, rect.w, area.x, area.w, layout->bounds.w);
+            w95_focus_scroll_axis(ctx, &layout->panel_scroll->y, &rect.y, rect.h, area.y, area.h, layout->bounds.h);
+        }
+    }
+
+    if(ctx->wm.current >= 0){
+        s_w95_window_state *win = &ctx->wm.windows[ctx->wm.current];
+
+        if(win->flags & W95_WINDOW_SCROLL_X){
+            w95_focus_scroll_axis(ctx, &win->scroll_x, &rect.x, rect.w, win->client.x, win->client.w, win->content_w);
+        }
+
+        if(win->flags & W95_WINDOW_SCROLL_Y){
+            w95_focus_scroll_axis(ctx, &win->scroll_y, &rect.y, rect.h, win->client.y, win->client.h, win->content_h);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_focus_eligible(const s_w95 *ctx, s_w95_rect r, s_w95_focus_options options){
+    return !options.skip && !ctx->disabled && w95_overlaps(r, ctx->reachable);
+}
+
+/*========================================================================*/
+
+static bool w95_focus_register(s_w95 *ctx, s_w95_id id, s_w95_rect r, s_w95_focus_options options){
+    if(!w95_focus_eligible(ctx, r, options)){
+        return false;
+    }
+
+    ctx->focus_list = w95_grow(ctx, ctx->focus_list, ctx->focus_count + 1u, &ctx->focus_cap, sizeof(*ctx->focus_list));
+
+    if(ctx->focus_count >= ctx->focus_cap){
+        return false;
+    }
+
+    ctx->focus_list[ctx->focus_count++] = (s_w95_focus_entry){.id = id, .owner = ctx->owner, .order = options.order};
+
+    if(options.request || ctx->pending_widget == id){
+        ctx->pending_widget = 0;
+        w95_set_widget_focus(ctx, id);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static s_w95_action w95_interact_masked(s_w95 *ctx, s_w95_id id, s_w95_rect r, bool focusable, e_w95_mouse button, bool pointer){
     s_w95_action a = {.disabled = ctx->disabled};
-    bool under_mouse = w95_contains(r, ctx->input.mx, ctx->input.my) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my) && w95_wm_hit(ctx);
+    bool under_mouse = pointer && w95_contains(r, ctx->input.mx, ctx->input.my) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my) && w95_wm_hit(ctx);
+    s_w95_focus_options options = ctx->next_focus;
     ctx->last_hovered = false;
+
+    if(focusable){
+        ctx->last_widget = id;
+        ctx->next_focus = (s_w95_focus_options){0};
+    }
 
     if(!id){
         return a;
@@ -7848,23 +8438,23 @@ static s_w95_action w95_interact_button(s_w95 *ctx, s_w95_id id, s_w95_rect r, b
         ctx->capture_mouse = true;
     }
 
+    bool captured = ctx->active == id && ctx->active_owner == ctx->owner && ctx->active_button == button;
+    focusable = focusable && w95_focus_register(ctx, id, r, options);
+
     if(ctx->disabled){
-        if(ctx->active == id){
+        if(under_mouse && ctx->pointer_pending){
+            ctx->wm.discard_mouse = true;
+        }
+
+        if(captured){
             ctx->active = 0;
+            ctx->wm.discard_mouse = true;
         }
 
         return a;
     }
 
-    if(focusable && w95_overlaps(r, ctx->clip)){
-        ctx->focus_list = w95_grow(ctx, ctx->focus_list, ctx->focus_count + 1u, &ctx->focus_cap, sizeof(*ctx->focus_list));
-
-        if(ctx->focus_count < ctx->focus_cap){
-            ctx->focus_list[ctx->focus_count++] = (s_w95_focus_entry){id, ctx->owner};
-        }
-    }
-
-    a.hovered = under_mouse && (!ctx->active || ctx->active == id);
+    a.hovered = under_mouse && (captured || (!ctx->active && !ctx->hovered));
 
     if(a.hovered){
         ctx->last_hovered = true;
@@ -7876,17 +8466,19 @@ static s_w95_action w95_interact_button(s_w95 *ctx, s_w95_id id, s_w95_rect r, b
 
         if(ctx->input.pressed[button] && !ctx->active){
             ctx->active = id;
+            ctx->active_owner = ctx->owner;
             ctx->active_button = button;
+            ctx->pointer_pending = false;
+            captured = true;
             a.pressed = true;
 
             if(focusable){
-                ctx->focus = id;
-                ctx->focus_owner = ctx->owner;
+                w95_focus_assign(ctx, ctx->owner, id);
             }
         }
     }
 
-    if(ctx->active == id){
+    if(captured){
         ctx->active_seen = true;
         a.held = ctx->input.down[button];
 
@@ -7894,20 +8486,51 @@ static s_w95_action w95_interact_button(s_w95 *ctx, s_w95_id id, s_w95_rect r, b
             a.released = true;
             a.clicked = a.hovered;
             ctx->active = 0;
+            ctx->wm.discard_mouse = true;
             ctx->input.pressed[button] = false;
         }
     }
 
-    if(ctx->focus == id && w95_wm_keys(ctx)){
-        ctx->focus_seen = true;
-        a.focused = true;
-
-        if(focusable && (ctx->input.key[W95_KEY_ENTER] || ctx->input.key[W95_KEY_SPACE])){
+    if(focusable && w95_wm_keys(ctx)){
+        if(options.mnemonic && (!ctx->focus || ctx->focus != ctx->shortcut_owner) && ctx->input.alt && !ctx->input.ctrl && ctx->input.key[options.mnemonic]){
+            w95_focus_assign(ctx, ctx->owner, id);
+            ctx->input.key[options.mnemonic] = false;
+            ctx->input.text[0] = 0;
+            ctx->wm.alt_pending = false;
             a.clicked = true;
+        }
+
+        if(w95_focus_matches(ctx, id)){
+            a.focused = true;
+            ctx->focus_delivered = true;
+            ctx->bounds_widget = id;
+            ctx->focus_bounds = w95_intersection(ctx->clip, r);
+
+            if(!ctx->wm.in_popup){
+                for(int i = ctx->layout_depth - 1; i > 0; --i){
+                    if(ctx->layouts[i].page_focus){
+                        *ctx->layouts[i].page_focus = id;
+                    }
+                }
+            }
+
+            if(ctx->reveal_focus){
+                w95_focus_reveal(ctx, r);
+            }
+
+            if(!ctx->active && (ctx->input.key[W95_KEY_ENTER] || ctx->input.key[W95_KEY_SPACE])){
+                a.clicked = true;
+            }
         }
     }
 
     return a;
+}
+
+/*========================================================================*/
+
+static s_w95_action w95_interact_button(s_w95 *ctx, s_w95_id id, s_w95_rect r, bool focusable, e_w95_mouse button){
+    return w95_interact_masked(ctx, id, r, focusable, button, true);
 }
 
 /*========================================================================*/
@@ -7987,15 +8610,39 @@ bool w95_image_pan(s_w95_image_transform *t, double dx, double dy){
 void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input){
     W95_ASSERT(ctx && !ctx->in_frame);
     ctx->in_frame = true;
+    ctx->focus_delivered = false;
     ctx->layout_pending = false;
     ctx->error = NULL;
     ++ctx->frame;
     ctx->split_count = 0u;
+    ctx->previous_widget = ctx->completed_widget;
+    ctx->previous_window = ctx->completed_window;
     ctx->input = input ? *input : (s_w95_input){0};
+
+    if(ctx->input.unfocused){
+        //<----- cancellation is distinct from a release, which could commit a drag or click.
+        ctx->input = (s_w95_input){.mx = -1, .my = -1, .time = ctx->input.time, .unfocused = true};
+        ctx->active = ctx->wm.drag_id = ctx->wm.layout_capture = 0;
+        ctx->wm.alt_pending = false;
+        ctx->last_click = -1.0;
+        w95_popup_close(ctx);
+    }
+
+    ctx->pointer_pending = false;
+
+    for(int i = 0; i < W95_MOUSE_COUNT; ++i){
+        ctx->pointer_pending |= ctx->input.pressed[i] && !ctx->active;
+    }
+
+    if(ctx->active && ctx->active == ctx->wm.layout_capture){
+        ctx->input.wheel_x = ctx->input.wheel_y = 0;
+    }
+
     ctx->input.text[sizeof(ctx->input.text) - 1u] = '\0';
     ctx->width = w95_max(0, width);
     ctx->height = w95_max(0, height);
     ctx->clip = (s_w95_rect){0, 0, ctx->width, ctx->height};
+    ctx->reachable = ctx->clip;
     ctx->clip_depth = 0;
     ctx->layout_depth = ctx->id_depth = 1;
     ctx->layouts[0] = (s_w95_layout){.bounds = ctx->clip};
@@ -8006,7 +8653,11 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
     ctx->occurrence_count = ctx->vertex_count = ctx->index_count = ctx->command_count = 0;
     ctx->previous_hover = ctx->hovered;
     ctx->hovered = 0;
-    ctx->capture_mouse = ctx->last_hovered = ctx->focus_seen = ctx->active_seen = false;
+    ctx->capture_mouse = ctx->last_hovered = ctx->capture_keyboard = ctx->active_seen = false;
+    ctx->next_focus = (s_w95_focus_options){0};
+    ctx->last_widget = ctx->radio_target = 0;
+    ctx->pending_widget = ctx->pointer_pending || ctx->active ? 0 : ctx->request_widget;
+    ctx->request_widget = 0;
     ctx->disabled = ctx->double_click = ctx->unordered = false;
 
     if(ctx->input.pressed[W95_MOUSE_LEFT]){
@@ -8019,7 +8670,24 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
     }
 
     w95_wm_begin(ctx);
-    w95_tab_focus(ctx);
+
+    ctx->tab_target = 0;
+    ctx->shortcut_owner = ctx->capture_ctrl_tab ? ctx->tab_input_owner : 0;
+
+    if(ctx->pending_widget && !ctx->pointer_pending && w95_set_widget_focus(ctx, ctx->pending_widget)){
+        ctx->pending_widget = 0;
+    }
+
+    if(!ctx->navigation_disabled && (!ctx->focus || ctx->focus != ctx->shortcut_owner) && !ctx->input.unfocused && !ctx->active && !ctx->pointer_pending){
+        w95_window_cycle(ctx);
+
+        if(ctx->input.key[W95_KEY_TAB] && (!ctx->focus || ctx->focus != ctx->tab_input_owner || ctx->input.ctrl)){
+            w95_tab_focus(ctx, ctx->focus);
+        }
+
+        w95_radio_navigate(ctx);
+    }
+
     ctx->tab_input_owner = 0;
     ctx->capture_ctrl_tab = false;
     ctx->focus_count = 0;
@@ -8076,9 +8744,29 @@ void w95_end_frame(s_w95 *ctx){
         ctx->error = "unclosed container, clip or id scope";
     }
 
-    if(!ctx->focus_seen){
-        ctx->focus = 0;
+    const s_w95_focus_entry *focused = w95_focus_find(ctx, ctx->focus);
+
+    if(!focused && ctx->tab_target && ctx->focus == ctx->tab_target){
+        //<----- a target may have disappeared or become disabled since the last frame.
+        w95_tab_focus(ctx, ctx->tab_origin);
+        focused = w95_focus_find(ctx, ctx->focus);
+        ctx->layout_pending |= focused != NULL;
     }
+
+    if(!focused || focused->owner != ctx->focus_owner){
+        w95_focus_assign(ctx, ctx->wm.popup ? ctx->wm.popup : ctx->wm.front, 0);
+    }else{
+        ctx->focus_editor = focused->editor;
+        ctx->focus_accepts_enter = focused->accepts_enter;
+        ctx->focus_accepts_escape = focused->accepts_escape;
+    }
+
+    if(!ctx->wm.popup){
+        w95_focus_remember(ctx);
+    }
+
+    ctx->completed_widget = w95_focused_widget(ctx);
+    ctx->completed_window = w95_focused_window(ctx);
 
     if(!ctx->active_seen || !ctx->input.down[ctx->active_button]){
         ctx->active = 0;
@@ -8509,7 +9197,7 @@ void w95_text(s_w95 *ctx, int x, int y, const char *str, s_w95_color color){
 
 //<----- window ordering and surfaces
 static s_w95_surface w95_surface_save(const s_w95 *ctx){
-    return (s_w95_surface){ctx->owner, ctx->clip, ctx->layer};
+    return (s_w95_surface){ctx->owner, ctx->clip, ctx->layer, ctx->reachable};
 }
 
 /*========================================================================*/
@@ -8517,6 +9205,7 @@ static s_w95_surface w95_surface_save(const s_w95 *ctx){
 static void w95_surface_set(s_w95 *ctx, s_w95_surface surface){
     ctx->owner = surface.owner;
     ctx->clip = surface.clip;
+    ctx->reachable = surface.reachable;
     ctx->layer = surface.layer;
 }
 
@@ -8580,6 +9269,11 @@ static void w95_window_front(s_w95 *ctx, int slot){
 
     wm->order[wm->count - 1] = slot;
     wm->front = wm->windows[slot].id;
+    wm->desktop_active = false;
+
+    if(!wm->popup && ctx->focus_owner != wm->front){
+        w95_focus_assign(ctx, wm->front, wm->windows[slot].last_focus);
+    }
 }
 
 /*========================================================================*/
@@ -8650,7 +9344,7 @@ static s_w95_rect w95_window_display(s_w95 *ctx, int slot){
 static bool w95_wm_hit(s_w95 *ctx){
     s_w95_wm *wm = &ctx->wm;
 
-    if(wm->discard_mouse){
+    if(ctx->input.unfocused || wm->discard_mouse || (ctx->active && ctx->active_owner != ctx->owner)){
         return false;
     }
     if(wm->popup){
@@ -8668,14 +9362,11 @@ static bool w95_wm_hit(s_w95 *ctx){
 static bool w95_wm_keys(s_w95 *ctx){
     s_w95_wm *wm = &ctx->wm;
 
-    if(wm->popup){
-        return ctx->owner == wm->popup;
-    }
-    if(wm->modal){
-        return ctx->owner == wm->modal;
+    if(ctx->input.unfocused || ctx->pointer_pending || (ctx->active && ctx->active_owner != ctx->owner)){
+        return false;
     }
 
-    return ctx->owner == (ctx->focus && !ctx->focus_owner ? 0 : wm->front);
+    return ctx->owner == (wm->popup ? wm->popup : wm->front);
 }
 
 /*========================================================================*/
@@ -8690,11 +9381,23 @@ void w95_popup_close(s_w95 *ctx){
     s_w95_wm *wm = &ctx->wm;
 
     if(wm->popup){
-        ctx->focus = wm->popup_focus;
-        ctx->focus_owner = wm->popup_focus_owner;
-        ctx->focus_seen = ctx->focus != 0;
+        if(ctx->active && ctx->active_owner == wm->popup){
+            ctx->active = 0;
+            wm->discard_mouse = true;
+        }
+
+        //<----- a completion editor moves into its popup and back without changing id.
+        s_w95_focus_entry *entry = w95_focus_find(ctx, wm->popup_focus);
+
+        if(entry && entry->owner == wm->popup){
+            entry->owner = wm->popup_focus_owner;
+        }
+
+        ctx->capture_keyboard = true;
+        w95_focus_assign(ctx, wm->popup_focus_owner, wm->popup_focus);
         wm->popup = 0;
         wm->completion_anchor = (s_w95_rect){0};
+        wm->list_popup = false;
         wm->menu = false;
         wm->context_menu = false;
         wm->menu_depth = 0;
@@ -8707,7 +9410,7 @@ void w95_popup_close(s_w95 *ctx){
 void w95_popup_open(s_w95 *ctx, s_w95_id id){
     s_w95_wm *wm = &ctx->wm;
 
-    if(!id || wm->in_popup || (wm->modal && ctx->owner != wm->modal) || wm->popup == id){
+    if(!id || ctx->input.unfocused || wm->in_popup || (ctx->active && ctx->active_owner != ctx->owner) || (wm->modal && ctx->owner != wm->modal) || wm->popup == id){
         return;
     }
 
@@ -8716,6 +9419,8 @@ void w95_popup_open(s_w95 *ctx, s_w95_id id){
     wm->popup_parent = ctx->owner;
     wm->popup_focus = ctx->focus;
     wm->popup_focus_owner = ctx->focus_owner;
+    ctx->active = 0;
+    w95_focus_assign(ctx, id, 0);
     wm->popup_seen = true;
     wm->popup_anchor = (s_w95_rect){0};
     wm->popup_rect = (s_w95_rect){0};
@@ -8762,7 +9467,7 @@ bool w95_popup_begin(s_w95 *ctx, s_w95_id id, s_w95_rect anchor, int width, int 
     wm->popup_seen = true;
     wm->popup_surface = w95_surface_save(ctx);
     wm->in_popup = true;
-    w95_surface_set(ctx, (s_w95_surface){id, wm->popup_rect, 3 * W95_MAX_WINDOWS + 2});
+    w95_surface_set(ctx, (s_w95_surface){id, wm->popup_rect, 3 * W95_MAX_WINDOWS + 2, wm->popup_rect});
     if(actual){
         *actual = wm->popup_rect;
     }
@@ -8792,7 +9497,7 @@ void w95_popup_end(s_w95 *ctx){
 
 static void w95_overlay_begin(s_w95 *ctx, s_w95_rect rect){
     ctx->wm.tip_surface = w95_surface_save(ctx);
-    w95_surface_set(ctx, (s_w95_surface){ctx->owner, w95_intersection(ctx->wm.desktop, rect), W95_OVERLAY_LAYER});
+    w95_surface_set(ctx, (s_w95_surface){ctx->owner, w95_intersection(ctx->wm.desktop, rect), W95_OVERLAY_LAYER, rect});
 }
 
 /*========================================================================*/
@@ -8806,11 +9511,8 @@ static void w95_overlay_end(s_w95 *ctx){
 static void w95_wm_begin(s_w95 *ctx){
     s_w95_wm *wm = &ctx->wm;
     const s_w95_input *in = &ctx->input;
-    s_w95_id previous_modal = wm->modal;
 
-    if(wm->layout_capture && ctx->active == wm->layout_capture){
-        ctx->input.wheel_x = ctx->input.wheel_y = 0;
-    }else{
+    if(ctx->active != wm->layout_capture){
         wm->layout_capture = 0;
     }
 
@@ -8835,21 +9537,12 @@ static void w95_wm_begin(s_w95 *ctx){
             wm->modal = win->id;
         }
 
-        if(!wm->front){
+        if(!wm->front && !wm->desktop_active && !win->minimized){
             wm->front = win->id;
         }
 
         if(!wm->hit && w95_contains(win->visible, in->mx, in->my)){
             wm->hit = win->id;
-        }
-    }
-
-    if(previous_modal && previous_modal != wm->modal && (!ctx->focus || ctx->focus_owner == previous_modal)){
-        int slot = w95_window_slot(ctx, previous_modal, false);
-
-        if(slot >= 0){
-            ctx->focus = wm->windows[slot].return_focus;
-            ctx->focus_owner = wm->windows[slot].return_owner;
         }
     }
 
@@ -8859,7 +9552,12 @@ static void w95_wm_begin(s_w95 *ctx){
         wm->front = wm->modal;
     }
 
-    if(wm->popup && wm->completion_anchor.w && in->key[W95_KEY_TAB]){
+    if(!wm->popup && ctx->focus_owner != wm->front){
+        int slot = w95_window_slot(ctx, wm->front, false);
+        w95_focus_assign(ctx, wm->front, slot < 0 ? wm->desktop_focus : wm->windows[slot].last_focus);
+    }
+
+    if(wm->popup && wm->list_popup && in->key[W95_KEY_TAB] && !ctx->navigation_disabled && !ctx->active && !ctx->pointer_pending){
         w95_popup_close(ctx);
     }
 
@@ -8878,26 +9576,17 @@ static void w95_wm_begin(s_w95 *ctx){
             }
         }
 
-        if(in->pressed[W95_MOUSE_LEFT] && !inside){
+        if(ctx->pointer_pending && !inside){
             w95_popup_close(ctx);
             wm->discard_mouse = true;
-        }else if(wm->context_menu && in->pressed[W95_MOUSE_RIGHT] && !inside){
-            w95_popup_close(ctx);
         }else if(in->key[W95_KEY_ESCAPE] && (!wm->menu || wm->menu_depth == 1)){
             w95_popup_close(ctx);
             ctx->input.key[W95_KEY_ESCAPE] = false;
         }
     }
 
-    if(!wm->popup && !wm->discard_mouse && wm->hit && in->pressed[W95_MOUSE_LEFT] && !ctx->active){
-        int slot = w95_window_slot(ctx, wm->hit, false);
-
-        if(ctx->focus_owner != wm->hit){
-            ctx->focus = 0;
-            ctx->focus_owner = wm->hit;
-        }
-
-        w95_window_front(ctx, slot);
+    if(!wm->popup && !wm->discard_mouse && wm->hit && ctx->pointer_pending){
+        w95_window_front(ctx, w95_window_slot(ctx, wm->hit, false));
     }
 }
 
@@ -8945,6 +9634,52 @@ static void w95_wm_end(s_w95 *ctx){
         wm->drag_id = 0;
     }
 
+    //<----- omissions, minimization and late dismissals are known only after submission.
+    s_w95_id modal = 0;
+    s_w95_id front = 0;
+
+    for(int i = wm->count - 1; i >= 0; --i){
+        const s_w95_window_state *win = &wm->windows[wm->order[i]];
+
+        if(win->seen != wm->frame || win->minimized){
+            continue;
+        }
+
+        if(!front && !wm->desktop_active){
+            front = win->id;
+        }
+
+        if(win->flags & W95_WINDOW_MODAL){
+            modal = front = win->id;
+            break;
+        }
+    }
+
+    if(wm->modal && modal != wm->modal){
+        int slot = w95_window_slot(ctx, wm->modal, false);
+
+        if(slot >= 0 && !modal && !wm->windows[slot].return_owner){
+            wm->desktop_active = true;
+            front = 0;
+        }
+    }
+
+    if(wm->front != front){
+        int slot = w95_window_slot(ctx, front, false);
+        int closed = w95_window_slot(ctx, wm->modal, false);
+        s_w95_id target = slot < 0 ? wm->desktop_focus : wm->windows[slot].last_focus;
+
+        if(closed >= 0 && wm->windows[closed].return_owner == front){
+            target = wm->windows[closed].return_focus;
+        }
+
+        w95_popup_close(ctx);
+        wm->front = front;
+        w95_focus_assign(ctx, front, target);
+    }
+
+    wm->modal = modal;
+
     //<----- a later submission can change which earlier window is active or in front.
     int ranks[W95_MAX_WINDOWS];
     bool reordered = false;
@@ -8954,7 +9689,7 @@ static void w95_wm_end(s_w95 *ctx){
         ranks[slot] = i;
         reordered |= slot != i;
         s_w95_window_state *win = &wm->windows[slot];
-        bool active = wm->front == win->id;
+        bool active = w95_focused_window(ctx) == win->id;
 
         if(win->seen == wm->frame && (win->flags & W95_WINDOW_TITLE) && win->title_active != active){
             w95_window_title_background(ctx, win, win->alternate_title, win->alternate_end);
@@ -8990,8 +9725,8 @@ void w95_workspace(s_w95 *ctx, s_w95_rect rect){
 
 /*========================================================================*/
 
-static s_w95_id w95_window_id(const char *title){
-    return w95_hash(UINT64_C(1469598103934665603), title);
+s_w95_id w95_window_id(const char *title){
+    return title ? w95_hash(UINT64_C(1469598103934665603), title) : 0;
 }
 
 /*========================================================================*/
@@ -9060,7 +9795,7 @@ bool w95_window_set_placement(s_w95 *ctx, const char *title, s_w95_window_placem
 /*========================================================================*/
 
 bool w95_window_is_active(const s_w95 *ctx, const char *title){
-    return title && ctx->wm.front == w95_window_id(title);
+    return title && w95_focused_window(ctx) == w95_window_id(title);
 }
 
 /*========================================================================*/
@@ -9176,7 +9911,7 @@ static void w95_arrow(s_w95 *ctx, s_w95_rect r, int dx, int dy, s_w95_color colo
 
 /*========================================================================*/
 
-static bool w95_scrollbar_draw(s_w95 *ctx, const char *label, s_w95_rect r, bool vertical, int *offset, int content, int page){
+static bool w95_scrollbar_control(s_w95 *ctx, const char *label, s_w95_rect r, bool vertical, int *offset, int content, int page, bool focusable){
     if(!offset || r.w <= 0 || r.h <= 0){
         return false;
     }
@@ -9195,7 +9930,7 @@ static bool w95_scrollbar_draw(s_w95 *ctx, const char *label, s_w95_rect r, bool
     int at = vertical ? ctx->input.my - r.y : ctx->input.mx - r.x;
     int part = at < arrow ? -1 : at >= total - arrow ? 1 : at < arrow + pos ? -2 : at >= arrow + pos + thumb ? 2 : 0;
     s_w95_id id = w95_id(ctx, label);
-    s_w95_action action = w95_interact(ctx, id, r, limit > 0);
+    s_w95_action action = w95_interact(ctx, id, r, focusable && limit > 0);
     int step = w95_max(1, page / 14);
 
     if(action.pressed){
@@ -9250,8 +9985,15 @@ static bool w95_scrollbar_draw(s_w95 *ctx, const char *label, s_w95_rect r, bool
 
 /*========================================================================*/
 
+//<----- an embedded scrollbar shares the enclosing control's keyboard navigation.
+static bool w95_scrollbar_draw(s_w95 *ctx, const char *label, s_w95_rect r, bool vertical, int *offset, int content, int page){
+    return w95_scrollbar_control(ctx, label, r, vertical, offset, content, page, false);
+}
+
+/*========================================================================*/
+
 bool w95_scrollbar(s_w95 *ctx, const char *label, bool vertical, int *offset, int content, int page){
-    return ctx && w95_scrollbar_draw(ctx, label, w95_place(ctx, vertical ? ctx->style.scrollbar : 96, vertical ? 96 : ctx->style.scrollbar), vertical, offset, content, page);
+    return ctx && w95_scrollbar_control(ctx, label, w95_place(ctx, vertical ? ctx->style.scrollbar : 96, vertical ? 96 : ctx->style.scrollbar), vertical, offset, content, page, true);
 }
 
 /*========================================================================*/
@@ -9293,7 +10035,7 @@ static s_w95_rect w95_window_grip(s_w95 *ctx, const s_w95_window_state *win, s_w
 /*========================================================================*/
 
 static void w95_window_raise_slot(s_w95 *ctx, int slot){
-    if(slot < 0 || (ctx->wm.modal && ctx->wm.windows[slot].id != ctx->wm.modal)){
+    if(slot < 0 || ctx->wm.popup || !w95_focus_allowed(ctx, ctx->wm.windows[slot].id)){
         return;
     }
 
@@ -9319,11 +10061,6 @@ static void w95_window_raise_slot(s_w95 *ctx, int slot){
         if(w95_contains(area, ctx->input.mx, ctx->input.my) && w95_contains(r, ctx->input.mx, ctx->input.my)){
             ctx->wm.hit = win->id;
         }
-    }
-
-    if(ctx->focus_owner != win->id){
-        ctx->focus = 0;
-        ctx->focus_owner = win->id;
     }
 }
 
@@ -9509,7 +10246,7 @@ static void w95_caption_button(s_w95 *ctx, s_w95_rect r, int kind, bool pressed,
 static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, const char *title, bool *open){
     const unsigned masks[] = {W95_WINDOW_CLOSE, W95_WINDOW_MAXIMIZE, W95_WINDOW_MINIMIZE};
     const char *ids[] = {"##close", "##maximize", "##minimize"};
-    bool active = ctx->wm.front == win->id;
+    bool active = w95_focused_window(ctx) == win->id;
     int right = r.x + r.w - 2;
     int size = w95_window_button_w(ctx);
     win->title_active = active;
@@ -9628,6 +10365,7 @@ bool w95_begin_window(s_w95 *ctx, const char *title, s_w95_rect initial, bool *o
     }
 
     win->flags = flags;
+    win->appearing = appearing;
 
     if((flags & W95_WINDOW_MODAL) && (appearing || !wm->modal)){
         if(wm->popup && wm->popup_parent != id){
@@ -9639,18 +10377,20 @@ bool w95_begin_window(s_w95 *ctx, const char *title, s_w95_rect initial, bool *o
         wm->modal = id;
         wm->hit = w95_contains(w95_window_display(ctx, slot), ctx->input.mx, ctx->input.my) ? id : 0;
         ctx->active = 0;
-        ctx->focus = 0;
-        ctx->focus_owner = id;
+        w95_focus_assign(ctx, id, 0);
+        memset(ctx->input.key, 0, sizeof(ctx->input.key));
+        ctx->input.text[0] = 0;
+        wm->discard_mouse = true;
     }
 
-    if(appearing && (!wm->modal || wm->modal == id)){
+    if(appearing && !win->minimized && (!wm->modal || wm->modal == id)){
         w95_window_front(ctx, slot);
     }
 
     win->seen = wm->frame;
     wm->window_surface = w95_surface_save(ctx);
     int layer = 1 + slot + ((flags & W95_WINDOW_MODAL) ? W95_MAX_WINDOWS : 0);
-    w95_surface_set(ctx, (s_w95_surface){id, wm->workspace, layer});
+    w95_surface_set(ctx, (s_w95_surface){id, wm->workspace, layer, wm->workspace});
 
     win->title_bg_start = win->title_bg_end = 0;
     win->title_text_start = win->title_text_end = 0;
@@ -9681,7 +10421,7 @@ bool w95_begin_window(s_w95 *ctx, const char *title, s_w95_rect initial, bool *o
         return false;
     }
 
-    ctx->clip = win->visible;
+    ctx->clip = ctx->reachable = win->visible;
     s_w95_rect inner = w95_inset(r, border);
     s_w95_rect bar = {inner.x, inner.y, inner.w, w95_min(inner.h, title_h)};
     w95_fill(ctx, r, ctx->style.face);
@@ -9713,13 +10453,13 @@ bool w95_begin_window(s_w95 *ctx, const char *title, s_w95_rect initial, bool *o
     client.h = w95_max(0, client.h - (scroll_x ? scroll : 0));
 
     if(scroll_y){
-        w95_scrollbar_draw(ctx, "##vertical", (s_w95_rect){client.x + client.w, client.y, scroll, client.h}, true, &win->scroll_y, win->content_h, client.h);
+        w95_scrollbar_control(ctx, "##vertical", (s_w95_rect){client.x + client.w, client.y, scroll, client.h}, true, &win->scroll_y, win->content_h, client.h, true);
     }else{
         win->scroll_y = 0;
     }
 
     if(scroll_x){
-        w95_scrollbar_draw(ctx, "##horizontal", (s_w95_rect){client.x, client.y + client.h, client.w, scroll}, false, &win->scroll_x, win->content_w, client.w);
+        w95_scrollbar_control(ctx, "##horizontal", (s_w95_rect){client.x, client.y + client.h, client.w, scroll}, false, &win->scroll_x, win->content_w, client.w, true);
     }else{
         win->scroll_x = 0;
     }
@@ -9735,6 +10475,9 @@ bool w95_begin_window(s_w95 *ctx, const char *title, s_w95_rect initial, bool *o
     if(scroll_y){
         content.h = win->content_h;
     }
+
+    //<----- reachable content includes offscreen controls that scrolling can expose.
+    ctx->reachable = content;
 
     if(!w95_region_begin(ctx, "##client", content, ctx->style.padding)){
         w95_pop_id(ctx);
@@ -9775,7 +10518,7 @@ void w95_end_window(s_w95 *ctx){
     win->layout_min_w = w95_coord((int64_t)content_w + border);
     win->layout_min_h = w95_coord((int64_t)content_h + border + title);
 
-    if(w95_wm_hit(ctx) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my)){
+    if(!ctx->active && w95_wm_hit(ctx) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my)){
         int limit_x = w95_max(0, win->content_w - win->client.w);
         int limit_y = w95_max(0, win->content_h - win->client.h);
         int step = 3 * ctx->style.row_h;
@@ -9981,6 +10724,7 @@ static int w95_menu_keys(s_w95 *ctx, s_w95_id id, const s_w95_menu *roots, int c
             int mnemonic = w95_menu_letter(&items[i]);
 
             if(mnemonic >= 0 && ctx->input.key[mnemonic] && w95_menu_enabled(&items[i])){
+                ctx->input.text[0] = 0;
                 *pick = i;
                 commit = true;
                 ctx->input.key[mnemonic] = false;
@@ -10008,6 +10752,7 @@ static int w95_menu_keys(s_w95 *ctx, s_w95_id id, const s_w95_menu *roots, int c
         wm->menu_keyboard = true;
     }else if(commit && *pick >= 0){
         int command = items[*pick].command;
+        ctx->input.text[0] = 0;
         ctx->input.key[W95_KEY_ENTER] = false;
         ctx->input.key[W95_KEY_SPACE] = false;
         w95_popup_close(ctx);
@@ -10113,7 +10858,7 @@ static int w95_menu_panels(s_w95 *ctx, const s_w95_menu *roots, s_w95_rect ancho
         int width = max_caption + max_shortcut + 2 * ctx->style.icon_size + 3 * ctx->style.padding;
         s_w95_rect panel = w95_popup_place(wm->desktop, anchor, width, h, d != 0);
         wm->menu_rects[d] = panel;
-        w95_surface_set(ctx, (s_w95_surface){wm->popup, panel, 3 * W95_MAX_WINDOWS + 2 + d});
+        w95_surface_set(ctx, (s_w95_surface){wm->popup, panel, 3 * W95_MAX_WINDOWS + 2 + d, panel});
         w95_fill(ctx, panel, ctx->style.face);
         w95_bevel(ctx, panel, false);
         int first = w95_clamp(wm->menu_first[d], 0, count - 1);
@@ -10201,7 +10946,7 @@ int w95_menu_bar(s_w95 *ctx, const s_w95_menu *items, int count){
     s_w95_id id = w95_id(ctx, "##menu-bar");
     bool opened = w95_popup_is_open(ctx, id);
     bool eligible = !ctx->disabled && (!wm->modal || wm->modal == ctx->owner) && (!wm->popup || opened);
-    bool keys = eligible && (ctx->owner == 0 || opened || w95_wm_keys(ctx));
+    bool keys = eligible && !ctx->active && (!ctx->focus || ctx->focus != ctx->shortcut_owner) && (ctx->owner == 0 || opened || w95_wm_keys(ctx));
     bool hit = eligible && !ctx->active && !wm->discard_mouse && (opened || w95_wm_hit(ctx)) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my);
     if(!w95_push_clip(ctx, r)){
         return 0;
@@ -10232,6 +10977,11 @@ int w95_menu_bar(s_w95 *ctx, const s_w95_menu *items, int count){
 
     bool alt_tap = wm->alt_pending && !ctx->input.alt && !ctx->input.key_down[W95_KEY_ALT];
 
+    if(keys && ctx->input.key[W95_KEY_F10] && !ctx->input.shift && !ctx->input.ctrl && !ctx->input.alt){
+        ctx->input.key[W95_KEY_F10] = false;
+        alt_tap = true;
+    }
+
     if(keys && (ctx->input.alt || alt_tap)){
         int pick = -1;
 
@@ -10255,8 +11005,16 @@ int w95_menu_bar(s_w95 *ctx, const s_w95_menu *items, int count){
             }
         }
 
-        if(pick >= 0 && w95_menu_children(&items[pick])){
-            w95_menu_select_top(ctx, id, pick, items, true);
+        if(pick >= 0){
+            ctx->input.text[0] = 0;
+            ctx->capture_keyboard = true;
+
+            if(w95_menu_children(&items[pick])){
+                w95_menu_select_top(ctx, id, pick, items, true);
+            }else{
+                command = items[pick].command;
+                w95_popup_close(ctx);
+            }
         }
     }
 
@@ -10314,6 +11072,16 @@ int w95_menu_bar(s_w95 *ctx, const s_w95_menu *items, int count){
 
 /*========================================================================*/
 
+static bool w95_context_key(s_w95 *ctx){
+    if(!ctx->input.key[W95_KEY_F10] || !ctx->input.shift || ctx->input.ctrl || ctx->input.alt || ctx->active || ctx->wm.popup){
+        return false;
+    }
+
+    return ctx->focus && ctx->focus != ctx->shortcut_owner && w95_wm_keys(ctx);
+}
+
+/*========================================================================*/
+
 int w95_context_menu(s_w95 *ctx, const char *label, s_w95_rect target, const s_w95_menu *entries, int count){
     if(!ctx || !label || ctx->wm.in_popup){
         return 0;
@@ -10334,11 +11102,18 @@ int w95_context_menu(s_w95 *ctx, const char *label, s_w95_rect target, const s_w
     s_w95_menu root = {.children = entries, .count = count};
     s_w95_rect visible = w95_intersection(target, ctx->clip);
 
-    if(!opened && ctx->input.pressed[W95_MOUSE_RIGHT] && !ctx->active && w95_wm_hit(ctx) && w95_contains(visible, ctx->input.mx, ctx->input.my)){
-        w95_menu_select_top(ctx, id, 0, &root, false);
+    bool pointer = ctx->input.pressed[W95_MOUSE_RIGHT] && w95_wm_hit(ctx) && w95_contains(visible, ctx->input.mx, ctx->input.my);
+    bool keyboard = w95_context_key(ctx) && w95_focus_matches(ctx, ctx->bounds_widget) && w95_overlaps(ctx->focus_bounds, visible);
+
+    if(!wm->popup && !ctx->active && (pointer || keyboard)){
+        w95_menu_select_top(ctx, id, 0, &root, keyboard);
         wm->context_menu = true;
         wm->menu_bar = (s_w95_rect){0};
-        wm->popup_anchor = (s_w95_rect){ctx->input.mx, ctx->input.my, 1, 1};
+        wm->popup_anchor = keyboard ? w95_intersection(ctx->focus_bounds, visible) : (s_w95_rect){ctx->input.mx, ctx->input.my, 1, 1};
+
+        if(keyboard){
+            ctx->input.key[W95_KEY_F10] = false;
+        }
     }
 
     if(!w95_popup_is_open(ctx, id) || ctx->owner != wm->popup_parent){
@@ -10423,6 +11198,11 @@ static e_w95_dialog_result w95_dialog_box(s_w95 *ctx, const char *title, const c
         w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_IGNORED});
         w95_label_ex(ctx, text, W95_LEFT, ctx->style.text, 0, true);
         w95_dialog_button_cell(ctx, 1, 0);
+
+        if(appearing){
+            w95_focus_next(ctx);
+        }
+
         bool yes = w95_button_ex(ctx, confirm ? "Yes" : "OK", W95_BUTTON_DEFAULT);
         bool no = false;
         bool cancel = false;
@@ -10431,15 +11211,15 @@ static e_w95_dialog_result w95_dialog_box(s_w95 *ctx, const char *title, const c
             w95_dialog_button_cell(ctx, 1, 1);
             no = w95_button(ctx, "No");
             w95_dialog_button_cell(ctx, 1, 2);
-            cancel = w95_button(ctx, "Cancel");
+            cancel = w95_button_ex(ctx, "Cancel", W95_BUTTON_CANCEL);
         }
 
-        if(!appearing && w95_wm_keys(ctx)){
+        if(!appearing && !ctx->disabled && w95_wm_keys(ctx)){
             if(ctx->input.key[W95_KEY_ESCAPE] || cancel){
                 result = W95_DIALOG_CANCEL;
             }else if(no){
                 result = W95_DIALOG_NO;
-            }else if(yes || ctx->input.key[W95_KEY_ENTER]){
+            }else if(yes){
                 result = W95_DIALOG_YES;
             }
         }
@@ -10780,6 +11560,22 @@ static bool w95_widget_button(s_w95 *ctx, const char *label, e_w95_button_kind k
     s_w95_rect r = w95_place(ctx, width, height);
     s_w95_action a = w95_interact(ctx, w95_id(ctx, label), r, true);
     bool down = latched || (a.held && a.hovered);
+    bool appearing = ctx->wm.current >= 0 && ctx->wm.windows[ctx->wm.current].appearing;
+    bool keys = !a.disabled && !appearing && !ctx->active && w95_wm_keys(ctx) && w95_focus_registered(ctx, ctx->last_widget);
+
+    if(keys && kind == W95_BUTTON_DEFAULT && (!ctx->focus || (ctx->focus_editor && !ctx->focus_accepts_enter)) && ctx->input.key[W95_KEY_ENTER]){
+        a.clicked = true;
+    }
+
+    if(keys && kind == W95_BUTTON_CANCEL && !ctx->focus_accepts_escape && (!ctx->focus || ctx->focus != ctx->shortcut_owner) && ctx->input.key[W95_KEY_ESCAPE]){
+        ctx->input.key[W95_KEY_ESCAPE] = false;
+        a.clicked = true;
+    }
+
+    if(a.clicked && !a.released){
+        ctx->capture_keyboard = true;
+        ctx->input.key[W95_KEY_ENTER] = ctx->input.key[W95_KEY_SPACE] = false;
+    }
 
     if(kind == W95_BUTTON_DEFAULT){
         w95_outline(ctx, r, ctx->style.dark);
@@ -10907,7 +11703,39 @@ static void w95_item_check_mark(s_w95 *ctx, s_w95_rect mark, int value, bool dis
 
 /*========================================================================*/
 
-static bool w95_widget_choice(s_w95 *ctx, const char *label, int value, bool radio){
+//<----- resolve radio arrows against the preceding frame so movement works in either
+//<----- direction. the destination applies its current choice when it is submitted.
+static void w95_radio_navigate(s_w95 *ctx){
+    const bool *key = ctx->input.key;
+    int step = (key[W95_KEY_RIGHT] || key[W95_KEY_DOWN]) - (key[W95_KEY_LEFT] || key[W95_KEY_UP]);
+
+    if(!step || ctx->input.ctrl || ctx->input.alt){
+        return;
+    }
+
+    const s_w95_focus_entry *current = w95_focus_find(ctx, ctx->focus);
+
+    if(!current || !current->group || current->owner != ctx->focus_owner || !w95_focus_allowed(ctx, current->owner)){
+        return;
+    }
+
+    size_t next = (size_t)(current - ctx->focus_list);
+
+    for(size_t j = 1; j < ctx->focus_count; ++j){
+        next = step > 0 ? (next + 1u) % ctx->focus_count : (next ? next - 1u : ctx->focus_count - 1u);
+        const s_w95_focus_entry *entry = &ctx->focus_list[next];
+
+        if(entry->owner == current->owner && entry->group == current->group){
+            ctx->radio_target = entry->id;
+            w95_focus_assign(ctx, entry->owner, entry->id);
+            break;
+        }
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_widget_choice(s_w95 *ctx, const char *label, int value, const int *group){
     if(!ctx || !label){
         return false;
     }
@@ -10920,9 +11748,19 @@ static bool w95_widget_choice(s_w95 *ctx, const char *label, int value, bool rad
         return false;
     }
 
-    s_w95_action a = w95_interact(ctx, w95_id(ctx, label), r, true);
+    s_w95_id id = w95_id(ctx, label);
+    s_w95_action a = w95_interact(ctx, id, r, true);
     s_w95_rect mark = {r.x, r.y + (r.h - d) / 2, d, d};
-    if(radio){
+
+    if(group){
+        if(w95_focus_registered(ctx, id)){
+            ctx->focus_list[ctx->focus_count - 1u].group = (s_w95_id)(uintptr_t)group;
+        }
+
+        if(a.focused && ctx->radio_target == id){
+            a.clicked = true;
+        }
+
         w95_widget_radio_mark(ctx, mark, value != 0, a.disabled);
     }else{
         w95_item_check_mark(ctx, mark, value, a.disabled, a.held);
@@ -10946,7 +11784,7 @@ static bool w95_widget_choice(s_w95 *ctx, const char *label, int value, bool rad
 /*========================================================================*/
 
 bool w95_checkbox(s_w95 *ctx, const char *label, bool *value){
-    if(value && w95_widget_choice(ctx, label, *value, false)){
+    if(value && w95_widget_choice(ctx, label, *value, NULL)){
         *value = !*value;
         return true;
     }
@@ -10957,7 +11795,7 @@ bool w95_checkbox(s_w95 *ctx, const char *label, bool *value){
 /*========================================================================*/
 
 bool w95_check3(s_w95 *ctx, const char *label, int *value){
-    if(value && w95_widget_choice(ctx, label, *value, false)){
+    if(value && w95_widget_choice(ctx, label, *value, NULL)){
         *value = (*value >= 0 && *value < 2) ? *value + 1 : 0;
         return true;
     }
@@ -10968,7 +11806,7 @@ bool w95_check3(s_w95 *ctx, const char *label, int *value){
 /*========================================================================*/
 
 bool w95_radio(s_w95 *ctx, const char *label, int *value, int choice){
-    if(value && w95_widget_choice(ctx, label, *value == choice, true) && *value != choice){
+    if(value && w95_widget_choice(ctx, label, *value == choice, value) && *value != choice){
         *value = choice;
         return true;
     }
@@ -11106,8 +11944,8 @@ bool w95_slider(s_w95 *ctx, const char *label, float *value, float minimum, floa
         pos = 1;
     }
 
-    if(a.pressed || a.held){
-        pos = (double)w95_clamp(ctx->input.mx - r.x - thumb / 2, 0, span) / span;
+    if(a.pressed || a.held || a.released){
+        pos = (double)w95_clamp(w95_coord((int64_t)ctx->input.mx - r.x - thumb / 2), 0, span) / span;
     }else if(a.focused && !a.disabled){
         if(ctx->input.key[W95_KEY_LEFT] || ctx->input.key[W95_KEY_DOWN]){
             pos -= 0.01;
@@ -11372,6 +12210,7 @@ typedef struct{
     int first;
     int active;
     int width;
+    s_w95_id *page;
 } s_w95_tab_scroll;
 
 /*========================================================================*/
@@ -11394,6 +12233,25 @@ static bool w95_tabs_page(s_w95 *ctx, const char *label, const s_w95_tab *tabs, 
     }
 
     int h = ctx->style.control_h;
+    s_w95_id strip = w95_id(ctx, "##tab strip");
+    s_w95_rect header = {r.x, r.y, r.w, h};
+    s_w95_action bar = w95_interact_masked(ctx, strip, header, *selected >= 0, W95_MOUSE_LEFT, false);
+    bool focusable = w95_focus_registered(ctx, strip);
+    bool keyboard = false;
+
+    if(bar.focused && !ctx->active && !ctx->navigation_disabled){
+        const bool *key = ctx->input.key;
+        int direction = key[W95_KEY_RIGHT] - key[W95_KEY_LEFT];
+
+        if(key[W95_KEY_HOME] || key[W95_KEY_END] || direction){
+            int step = key[W95_KEY_HOME] ? 1 : key[W95_KEY_END] ? -1 : direction;
+            int edge = step > 0 ? -1 : count;
+            int next = w95_widget_next_tab(tabs, count, key[W95_KEY_HOME] || key[W95_KEY_END] ? edge : *selected, step);
+            *selected = next >= 0 ? next : w95_widget_next_tab(tabs, count, edge, step);
+            keyboard = true;
+        }
+    }
+
     s_w95_rect body = {r.x, r.y + h, r.w, w95_max(0, r.h - h)};
     w95_bevel(ctx, body, false);
     int64_t total = 0;
@@ -11405,7 +12263,7 @@ static bool w95_tabs_page(s_w95 *ctx, const char *label, const s_w95_tab *tabs, 
     }
 
     int *first = &scroll->first;
-    bool reveal = scroll->active != *selected || scroll->width != r.w;
+    bool reveal = scroll->active != *selected || scroll->width != r.w || w95_focus_gained(ctx, strip);
     scroll->active = *selected;
     scroll->width = r.w;
     *first = w95_clamp(*first, 0, count - 1);
@@ -11489,7 +12347,11 @@ static bool w95_tabs_page(s_w95 *ctx, const char *label, const s_w95_tab *tabs, 
         }
 
         s_w95_id choose = w95_id(ctx, "choose");
-        s_w95_action a = w95_interact(ctx, choose, target, true);
+        s_w95_action a = w95_interact(ctx, choose, target, false);
+
+        if(focusable && a.pressed){
+            w95_focus_assign(ctx, ctx->owner, strip);
+        }
 
         if(tracks){
             tracks[i] = (s_w95_tab_track){target, choose, a.pressed};
@@ -11497,7 +12359,7 @@ static bool w95_tabs_page(s_w95 *ctx, const char *label, const s_w95_tab *tabs, 
 
         w95_widget_caption(ctx, w95_inset(target, 2), tabs[i].label, w < preferred ? W95_LEFT : W95_CENTER, a.disabled);
 
-        if(a.focused){
+        if(active && bar.focused){
             w95_focus_ring(ctx, w95_inset(target, 3));
         }
 
@@ -11518,7 +12380,19 @@ static bool w95_tabs_page(s_w95 *ctx, const char *label, const s_w95_tab *tabs, 
         return false;
     }
 
-    ctx->layouts[ctx->layout_depth - 1].measure_parent = true;
+    //<----- page memory lives in scoped widget storage. arrow navigation stays on the strip.
+    s_w95_layout *layout = &ctx->layouts[ctx->layout_depth - 1];
+    layout->measure_parent = true;
+    layout->page_focus = w95_state(ctx, w95_id(ctx, "##page focus"), sizeof(*layout->page_focus));
+
+    if(scroll->page && scroll->page != layout->page_focus && focusable && !keyboard && w95_wm_keys(ctx)){
+        if(w95_focus_matches(ctx, *scroll->page) || w95_focus_matches(ctx, strip) || !ctx->focus){
+            s_w95_id saved = layout->page_focus ? *layout->page_focus : 0;
+            w95_focus_assign(ctx, ctx->owner, saved ? saved : strip);
+        }
+    }
+
+    scroll->page = layout->page_focus;
 
     return true;
 }
@@ -11548,7 +12422,7 @@ typedef struct{
 /*========================================================================*/
 
 static bool w95_widget_under_mouse(s_w95 *ctx, s_w95_rect r){
-    return !ctx->disabled && w95_wm_hit(ctx) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my) && w95_contains(r, ctx->input.mx, ctx->input.my);
+    return !ctx->disabled && !ctx->active && w95_wm_hit(ctx) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my) && w95_contains(r, ctx->input.mx, ctx->input.my);
 }
 
 /*========================================================================*/
@@ -11657,6 +12531,7 @@ static bool w95_widget_list(s_w95 *ctx, s_w95_rect r, s_w95_id id, const char *c
     w95_fill(ctx, r, ctx->style.field);
 
     if(popup){
+        ctx->wm.list_popup = true;
         w95_outline(ctx, r, ctx->style.dark);
     }else{
         w95_bevel(ctx, r, true);
@@ -11703,7 +12578,7 @@ static bool w95_widget_list(s_w95 *ctx, s_w95_rect r, s_w95_id id, const char *c
     bool navigate = keys && (ctx->input.key[W95_KEY_HOME] || ctx->input.key[W95_KEY_END] || ctx->input.key[W95_KEY_UP] || ctx->input.key[W95_KEY_DOWN] || ctx->input.key[W95_KEY_PAGE_UP] || ctx->input.key[W95_KEY_PAGE_DOWN]);
     bool changed = bits && count && (keys || click) && w95_list_select(&ctx->input, view, bits, count, keys, click, navigate);
 
-    if(*selected != old || new_popup){
+    if(*selected != old || new_popup || (a.focused && *selected >= 0 && w95_focus_gained(ctx, id))){
         w95_widget_reveal(&view->first, *selected, page, count);
     }
 
@@ -11726,7 +12601,7 @@ static bool w95_widget_list(s_w95 *ctx, s_w95_rect r, s_w95_id id, const char *c
                 w95_fill(ctx, line, ctx->style.selection);
             }
 
-            if(a.focused && !popup && row == *selected){
+            if((a.focused || (popup && keys)) && row == *selected){
                 w95_focus_ring(ctx, line);
             }
 
@@ -11754,6 +12629,10 @@ static bool w95_widget_list(s_w95 *ctx, s_w95_rect r, s_w95_id id, const char *c
         }
 
         w95_pop_clip(ctx);
+    }
+
+    if(a.focused && (*selected < view->first || *selected >= count || *selected - view->first >= page)){
+        w95_focus_ring(ctx, area);
     }
 
     return bits ? changed : click || (keys && (ctx->input.key[W95_KEY_ENTER] || ctx->input.key[W95_KEY_SPACE]));
@@ -11867,6 +12746,7 @@ bool w95_bitmap_combo(s_w95 *ctx, const char *label, const char *const *items, c
 
         if(commit){
             *selected = view->candidate;
+            ctx->input.key[W95_KEY_ENTER] = ctx->input.key[W95_KEY_SPACE] = false;
             w95_popup_close(ctx);
         }
     }
@@ -12027,7 +12907,7 @@ bool w95_tree(s_w95 *ctx, const char *label, s_w95_tree_node *nodes, int count, 
         }
     }
 
-    if(row >= 0 && (*selected != old || toggle >= 0)){
+    if(row >= 0 && (*selected != old || toggle >= 0 || (action.focused && w95_focus_gained(ctx, id)))){
         w95_widget_reveal(first, row, page, visible);
     }
 
@@ -12083,6 +12963,10 @@ bool w95_tree(s_w95 *ctx, const char *label, s_w95_tree_node *nodes, int count, 
         }
 
         w95_pop_clip(ctx);
+    }
+
+    if(action.focused && (row < *first || row - *first >= page)){
+        w95_focus_ring(ctx, body);
     }
 
     w95_pop_id(ctx);
@@ -13141,11 +14025,11 @@ static bool w95_scroll_panel_open(s_w95 *ctx, const char *label, s_w95_rect fram
     offset->y = w95_clamp(offset->y, 0, content_h - area.h);
 
     if(horizontal){
-        w95_scrollbar_draw(ctx, "horizontal", (s_w95_rect){area.x, area.y + area.h, area.w, bar_h}, false, &offset->x, content_w, area.w);
+        w95_scrollbar_control(ctx, "horizontal", (s_w95_rect){area.x, area.y + area.h, area.w, bar_h}, false, &offset->x, content_w, area.w, true);
     }
 
     if(vertical){
-        w95_scrollbar_draw(ctx, "vertical", (s_w95_rect){area.x + area.w, area.y, bar_w, area.h}, true, &offset->y, content_h, area.h);
+        w95_scrollbar_control(ctx, "vertical", (s_w95_rect){area.x + area.w, area.y, bar_w, area.h}, true, &offset->y, content_h, area.h, true);
     }
 
     if(horizontal && vertical){
@@ -13156,7 +14040,10 @@ static bool w95_scroll_panel_open(s_w95 *ctx, const char *label, s_w95_rect fram
     ctx->clip = w95_intersection(ctx->clip, area);
     s_w95_rect canvas = {w95_coord((int64_t)area.x - offset->x), w95_coord((int64_t)area.y - offset->y), content_w, content_h};
 
-    if(!ctx->clip.w || !ctx->clip.h || !w95_region_begin(ctx, "content", canvas, 0)){
+    bool reachable = w95_overlaps(ctx->reachable, area);
+    ctx->reachable = canvas;
+
+    if(!reachable || !w95_region_begin(ctx, "content", canvas, 0)){
         w95_end_container(ctx);
         return false;
     }
@@ -13364,7 +14251,7 @@ bool w95_icon_view(s_w95 *ctx, const char *label, int count, int cell_w, int cel
             changed = w95_list_select(&ctx->input, &view->list, selection, count, keys, clicked, navigated);
         }
 
-        if(clicked || navigated){
+        if(clicked || navigated || (a.focused && w95_focus_gained(ctx, id))){
             w95_widget_reveal(&view->list.first, target / columns, page, rows);
         }
     }
@@ -13403,6 +14290,10 @@ bool w95_icon_view(s_w95 *ctx, const char *label, int count, int cell_w, int cel
         }
 
         w95_pop_clip(ctx);
+    }
+
+    if(a.focused && (target < 0 || target / columns < view->list.first || target / columns - view->list.first >= page)){
+        w95_focus_ring(ctx, area);
     }
 
     w95_pop_id(ctx);
@@ -13445,7 +14336,7 @@ bool w95_reorder_list(s_w95 *ctx, const char *label, const char *const *items, i
     int row_h = w95_max(1, ctx->style.row_h), page = w95_max(1, area.h / row_h);
     *selected = w95_clamp(*selected, -1, count - 1);
     int previous = *selected;
-    bool captured = ctx->active == id;
+    bool captured = ctx->active == id && ctx->active_owner == ctx->owner;
 
     if(count > page){
         area.w -= w95_min(area.w, ctx->style.scrollbar);
@@ -13455,7 +14346,7 @@ bool w95_reorder_list(s_w95 *ctx, const char *label, const char *const *items, i
         view->source = -1;
     }
 
-    bool over = w95_widget_under_mouse(ctx, area);
+    bool over = captured ? w95_wm_hit(ctx) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my) && w95_contains(area, ctx->input.mx, ctx->input.my) : w95_widget_under_mouse(ctx, area);
     bool activate = w95_widget_list(ctx, frame, id, items, NULL, count, selected, &view->list, NULL, false, false, NULL, NULL);
     int pointed = over ? w95_coord(view->list.first + ((int64_t)ctx->input.my - area.y) / row_h) : -1;
 
@@ -13474,7 +14365,7 @@ bool w95_reorder_list(s_w95 *ctx, const char *label, const char *const *items, i
         }
 
         view->source = -1;
-    }else if(ctx->focus == id && w95_wm_keys(ctx) && !ctx->disabled && ctx->input.ctrl && (ctx->input.key[W95_KEY_UP] || ctx->input.key[W95_KEY_DOWN]) && previous >= 0 && *selected != previous){
+    }else if(w95_focus_matches(ctx, id) && w95_wm_keys(ctx) && !ctx->disabled && ctx->input.ctrl && (ctx->input.key[W95_KEY_UP] || ctx->input.key[W95_KEY_DOWN]) && previous >= 0 && *selected != previous){
         *move = (s_w95_list_move){previous, *selected};
     }
 
@@ -13675,7 +14566,7 @@ bool w95_log_view(s_w95 *ctx, const char *label, int count, s_w95_log_filter fil
         next = w95_widget_list_key(ctx, picked, cache->matches, page);
     }
 
-    if(next >= 0 && next != picked){
+    if(next >= 0 && (next != picked || (action.focused && w95_focus_gained(ctx, id)))){
         w95_widget_reveal(&cache->first, next, page, cache->matches);
     }
 
@@ -13698,6 +14589,10 @@ bool w95_log_view(s_w95 *ctx, const char *label, int count, s_w95_log_filter fil
             }
 
             w95_log_draw_row(ctx, (s_w95_rect){area.x, (int)y, area.w, row_h}, entry(rows ? rows[i] : i, user), i == next, action.focused);
+        }
+
+        if(action.focused && (next < cache->first || next - cache->first >= page)){
+            w95_focus_ring(ctx, area);
         }
 
         w95_pop_clip(ctx);
@@ -13885,6 +14780,10 @@ static void w95_edit_clipboard_copy(s_w95 *ctx, char *text, size_t start, size_t
 /*========================================================================*/
 
 static bool w95_edit_keys(s_w95 *ctx, char *buf, size_t capacity, size_t *len, s_w95_edit_view *v, bool multiline, bool masked){
+    if(ctx->input.alt){
+        return false;
+    }
+
     const bool *key = ctx->input.key;
     w95_edit_move(ctx, buf, *len, v);
 
@@ -14054,6 +14953,7 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, s_w95_rect r, char *buf, si
         buf[n] = 0;
     }
 
+    s_w95_rect frame = r;
     int line_h = W95_FONT_LINE + 1;
     w95_fill(ctx, r, ctx->disabled ? ctx->style.face : ctx->style.field);
     w95_bevel(ctx, r, true);
@@ -14075,7 +14975,13 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, s_w95_rect r, char *buf, si
     }
 
     s_w95_action a = w95_interact(ctx, id, r, true);
+    w95_focus_editor(ctx, id, multiline);
     *focused = a.focused;
+
+    if(a.focused){
+        w95_outline(ctx, w95_inset(frame, 1), ctx->style.text);
+    }
+
     v->caret = v->caret > n ? n : v->caret;
     v->anchor = v->anchor > n ? n : v->anchor;
 
@@ -14093,10 +14999,10 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, s_w95_rect r, char *buf, si
         w95_set_cursor(ctx, W95_CURSOR_TEXT);
     }
 
-    if(a.pressed || a.held){
-        int row = multiline ? w95_clamp(v->first_line + (ctx->input.my - r.y) / line_h, 0, lines - 1) : 0;
+    if(a.pressed || a.held || a.released){
+        int row = multiline ? w95_clamp(w95_coord(v->first_line + ((int64_t)ctx->input.my - r.y) / line_h), 0, lines - 1) : 0;
         size_t start = w95_edit_find_line(buf, n, row);
-        int x = ctx->input.mx - r.x + v->x_scroll;
+        int x = w95_coord((int64_t)ctx->input.mx - r.x + v->x_scroll);
         size_t pos = masked ? w95_password_pick(buf, n, advance, x) : w95_edit_pick_x(ctx, buf, n, start, x);
 
         if(a.pressed && ctx->double_click){
@@ -14123,7 +15029,7 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, s_w95_rect r, char *buf, si
 
     bool changed = a.focused && !a.disabled && w95_edit_keys(ctx, buf, capacity, &n, v, multiline, masked);
 
-    if(a.focused && (a.pressed || changed || previous != v->caret)){
+    if(a.focused && (a.pressed || changed || previous != v->caret || w95_focus_gained(ctx, id))){
         size_t start = w95_edit_line_start(buf, v->caret);
         int x = masked ? w95_password_width(buf, v->caret, advance) : w95_text_width_n(ctx, buf + start, v->caret - start);
         v->x_scroll = w95_clamp(v->x_scroll, w95_max(0, x - r.w + 2), x);
@@ -15676,15 +16582,14 @@ static void w95_code_gutter(s_w95 *ctx, const s_w95_code *code, int line, s_w95_
 /*========================================================================*/
 
 static void w95_code_pointer(s_w95 *ctx, s_w95_code *code, s_w95_rect body, int gutter, s_w95_action a, int page, unsigned flags){
-    if(!a.pressed && !a.held){
+    if(!a.pressed && !a.held && !a.released){
+        return;
+    }
+    if(!a.pressed && ctx->click_x < body.x){
         return;
     }
 
-    if(!a.pressed && a.held && ctx->click_x < body.x){
-        return;
-    }
-
-    int row = w95_clamp(w95_coord((int64_t)code->view.first_line + (ctx->input.my - body.y) / 16), 0, code->rows - 1);
+    int row = w95_clamp(w95_coord(code->view.first_line + ((int64_t)ctx->input.my - body.y) / 16), 0, code->rows - 1);
     int line = w95_code_physical(code, row);
 
     if(a.pressed && ctx->input.mx < body.x){
@@ -15701,7 +16606,7 @@ static void w95_code_pointer(s_w95 *ctx, s_w95_code *code, s_w95_rect body, int 
         return;
     }
 
-    if(a.held && !a.pressed){
+    if(!a.pressed){
         if(ctx->input.my < body.y){
             row = w95_max(0, code->view.first_line - 1);
         }else if(ctx->input.my >= body.y + body.h){
@@ -15712,7 +16617,7 @@ static void w95_code_pointer(s_w95 *ctx, s_w95_code *code, s_w95_rect body, int 
     }
 
     int left = code->wrap ? (row - w95_code_top(code, line)) * code->wrap : code->view.x_scroll;
-    int target = w95_coord((int64_t)left + w95_max(0, ctx->input.mx - body.x + 4) / 8);
+    int target = w95_coord((int64_t)left + w95_max(0, w95_coord((int64_t)ctx->input.mx - body.x + 4)) / 8);
     int col;
     size_t pos = w95_code_offset(code, line, target, &col);
 
@@ -15771,7 +16676,12 @@ bool w95_code_editor(s_w95 *ctx, const char *label, s_w95_code *code, const s_w9
     s_w95_edit_view *v = &code->view;
     s_w95_id id = w95_id(ctx, "source");
     s_w95_action a = w95_interact(ctx, id, area, true);
+    w95_focus_editor(ctx, id, true);
     size_t previous = v->caret;
+
+    if(a.focused){
+        w95_outline(ctx, w95_inset(box, 1), ctx->style.text);
+    }
 
     if(a.hovered && ctx->input.mx >= body.x){
         w95_set_cursor(ctx, W95_CURSOR_TEXT);
@@ -15836,7 +16746,7 @@ bool w95_code_editor(s_w95 *ctx, const char *label, s_w95_code *code, const s_w9
 
     int column = w95_code_column(code, line, v->caret);
 
-    if(code->reveal || previous != v->caret){
+    if(code->reveal || previous != v->caret || (a.focused && w95_focus_gained(ctx, id))){
         w95_widget_reveal(&v->first_line, w95_code_visual(code, line, column), page, code->rows);
 
         if(!wrap){
@@ -15940,7 +16850,7 @@ static bool w95_widget_number(s_w95 *ctx, s_w95_id id, s_w95_rect r, int *intege
         return false;
     }
 
-    if(refresh || !v->editing || ctx->focus != id){
+    if(refresh || !v->editing || !w95_focus_matches(ctx, id)){
         if(integer){
             snprintf(v->text, sizeof(v->text), "%d", *integer);
         }else{
@@ -15989,9 +16899,7 @@ static bool w95_dialog_begin(s_w95 *ctx, const char *title, bool *open, bool mod
 
 static void w95_dialog_focus(s_w95 *ctx, size_t first, bool appearing){
     if(appearing && first < ctx->focus_count && !ctx->wm.popup && ctx->owner == ctx->wm.front && (!ctx->wm.modal || ctx->owner == ctx->wm.modal)){
-        ctx->focus = ctx->focus_list[first].id;
-        ctx->focus_owner = ctx->owner;
-        ctx->focus_seen = true;
+        w95_set_widget_focus(ctx, ctx->focus_list[first].id);
     }
 }
 
@@ -16011,7 +16919,6 @@ e_w95_dialog_result w95_input_dialog(s_w95 *ctx, const char *title, bool *open, 
     }
 
     bool disabled = ctx->disabled;
-    bool keys = !appearing && !disabled && w95_wm_keys(ctx) && !ctx->wm.popup;
     bool valid = true;
     size_t first = ctx->focus_count;
     w95_layout_grid(ctx, 2);
@@ -16066,12 +16973,12 @@ e_w95_dialog_result w95_input_dialog(s_w95 *ctx, const char *title, bool *open, 
     bool accept = w95_button_ex(ctx, "OK", W95_BUTTON_DEFAULT);
     w95_set_disabled(ctx, disabled);
     w95_dialog_button_cell(ctx, 2, 1);
-    bool cancel = w95_button(ctx, "Cancel");
+    bool cancel = w95_button_ex(ctx, "Cancel", W95_BUTTON_CANCEL);
     e_w95_dialog_result result = W95_DIALOG_NONE;
 
-    if(cancel || (keys && ctx->input.key[W95_KEY_ESCAPE])){
+    if(cancel){
         result = W95_DIALOG_CANCEL;
-    }else if(valid && (accept || (keys && !ctx->wm.popup && ctx->input.key[W95_KEY_ENTER]))){
+    }else if(valid && accept){
         result = W95_DIALOG_YES;
     }
 
@@ -16112,7 +17019,7 @@ e_w95_dialog_result w95_progress_dialog(s_w95 *ctx, const char *title, bool *ope
 
     if(cancellable){
         w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
-        cancel = w95_button(ctx, "Cancel") || (!appearing && !ctx->disabled && w95_wm_keys(ctx) && ctx->input.key[W95_KEY_ESCAPE]);
+        cancel = w95_button_ex(ctx, "Cancel", W95_BUTTON_CANCEL);
     }
 
     e_w95_dialog_result result = cancel ? W95_DIALOG_CANCEL : fraction >= 1 ? W95_DIALOG_YES : W95_DIALOG_NONE;
@@ -16142,7 +17049,6 @@ e_w95_find_action w95_find_dialog(s_w95 *ctx, const char *title, bool *open, boo
         return *open ? W95_FIND_NONE : W95_FIND_CLOSED;
     }
 
-    bool keys = !appearing && !ctx->disabled && w95_wm_keys(ctx);
     size_t first = ctx->focus_count;
     int columns = replace ? 4 : 2;
     w95_layout_grid(ctx, columns);
@@ -16152,15 +17058,12 @@ e_w95_find_action w95_find_dialog(s_w95 *ctx, const char *title, bool *open, boo
     w95_edit(ctx, "Find text", draft->query, draft->query_capacity, false);
 
     w95_dialog_focus(ctx, first, appearing);
-    bool text_focus = ctx->focus_count > first && ctx->focus == ctx->focus_list[first].id;
 
     if(replace){
         w95_layout_next_cell(ctx, (s_w95_cell){.row = 2, .column = 0, .column_span = columns});
         w95_label(ctx, "Replace with");
-        size_t field = ctx->focus_count;
         w95_layout_next_cell(ctx, (s_w95_cell){.row = 3, .column = 0, .column_span = columns});
         w95_edit(ctx, "Replacement", draft->replacement, draft->replacement_capacity, false);
-        text_focus |= ctx->focus_count > field && ctx->focus == ctx->focus_list[field].id;
     }
 
     int options_row = replace ? 4 : 2;
@@ -16183,17 +17086,17 @@ e_w95_find_action w95_find_dialog(s_w95 *ctx, const char *title, bool *open, boo
 
     w95_set_disabled(ctx, disabled);
     w95_dialog_button_cell(ctx, options_row + 1, columns - 1);
-    bool close = w95_button(ctx, "Close");
+    bool close = w95_button_ex(ctx, "Close", W95_BUTTON_CANCEL);
     e_w95_find_action action = W95_FIND_NONE;
 
-    if(close || (keys && ctx->input.key[W95_KEY_ESCAPE])){
+    if(close){
         w95_dialog_dismiss(ctx, open);
         action = W95_FIND_CLOSED;
     }else if(all){
         action = W95_FIND_ALL;
     }else if(one){
         action = W95_FIND_REPLACE;
-    }else if(next || (keys && text_focus && draft->query[0] && ctx->input.key[W95_KEY_ENTER])){
+    }else if(next){
         action = W95_FIND_NEXT;
     }
 
@@ -16211,11 +17114,15 @@ static int w95_stepper_arrows(s_w95 *ctx, s_w95_id id, s_w95_rect r, int arrow_w
     bool plus = w95_widget_arrow_button(ctx, "increment", up, 0, -1);
     bool minus = w95_widget_arrow_button(ctx, "decrement", down, 0, 1);
     int direction = (int)plus - (int)minus;
+    r.w -= arrow_width;
+
+    if(!w95_focus_eligible(ctx, w95_inset(r, 3), ctx->next_focus)){
+        return direction;
+    }
 
     if(direction){
-        ctx->focus = id;
-        ctx->focus_owner = ctx->owner;
-    }else if(!ctx->disabled && ctx->focus == id && w95_wm_keys(ctx)){
+        w95_focus_assign(ctx, ctx->owner, id);
+    }else if(w95_focus_matches(ctx, id) && w95_wm_keys(ctx)){
         direction = (int)ctx->input.key[W95_KEY_UP] - (int)ctx->input.key[W95_KEY_DOWN];
     }
 
@@ -16462,7 +17369,7 @@ static bool w95_completion_field(s_w95 *ctx, const char *label, char *buffer, si
     int icon_w = search || (options && options->images) ? w95_min(r.w - arrow_w, ctx->style.icon_size + 2) : 0;
     s_w95_rect arrow = {r.x + r.w - arrow_w, r.y, arrow_w, r.h};
     s_w95_rect field = {r.x + icon_w, r.y, r.w - arrow_w - icon_w, r.h};
-    bool editing = ctx->focus == edit || open || (ctx->input.pressed[W95_MOUSE_LEFT] && w95_widget_under_mouse(ctx, field));
+    bool editing = w95_focus_matches(ctx, edit) || open || ctx->next_focus.request || ctx->pending_widget == edit || (ctx->input.pressed[W95_MOUSE_LEFT] && w95_widget_under_mouse(ctx, field));
     char *text = buffer;
 
     if(!ctx->disabled && !memchr(buffer, 0, capacity)){
@@ -16519,8 +17426,7 @@ static bool w95_completion_field(s_w95 *ctx, const char *label, char *buffer, si
 
         if(clear.clicked && text[0]){
             text[0] = 0;
-            ctx->focus = edit;
-            ctx->focus_owner = parent;
+            w95_focus_assign(ctx, ctx->owner, edit);
             cleared = true;
         }
     }
@@ -16558,10 +17464,18 @@ static bool w95_completion_field(s_w95 *ctx, const char *label, char *buffer, si
     }
 
     if(opened){
-        ctx->focus = edit;
-        ctx->focus_owner = parent;
+        if(w95_focus_registered(ctx, edit)){
+            w95_focus_assign(ctx, parent, edit);
+        }
+
         w95_popup_open(ctx, id);
         open = w95_popup_is_open(ctx, id);
+
+        if(open && w95_focus_registered(ctx, edit)){
+            ctx->focus_list[ctx->focus_count - 1u].owner = id;
+            w95_focus_assign(ctx, id, edit);
+        }
+
         view->filter = typed;
     }
 
@@ -17423,9 +18337,7 @@ static unsigned w95_calendar_grid(s_w95 *ctx, s_w95_rect panel, s_w95_calendar *
             accept = true;
 
             if(!popup){
-                ctx->focus = grid;
-                ctx->focus_owner = ctx->owner;
-                ctx->focus_seen = true;
+                w95_focus_assign(ctx, ctx->owner, grid);
             }
         }
     }
@@ -17666,7 +18578,7 @@ static bool w95_widget_time(s_w95 *ctx, const char *label, int *value, int minim
         *value = w95_clamp(*value, minimum, maximum);
     }
 
-    bool focused = ctx->focus == id && w95_wm_keys(ctx);
+    bool focused = w95_focus_matches(ctx, id) && w95_wm_keys(ctx);
     bool refresh = !focused || !view->focused || view->last != *value || view->seconds != seconds;
     int arrow_width = w95_min(r.w / 2, ctx->style.scrollbar);
     int direction = w95_stepper_arrows(ctx, id, r, arrow_width);
@@ -18182,8 +19094,7 @@ static bool w95_virtual_rows(s_w95 *ctx, const char *label, s_w95_rect frame, in
     }
 
     if(navigation && navigation->focus && !ctx->disabled && w95_wm_keys(ctx)){
-        ctx->focus = id;
-        ctx->focus_owner = ctx->owner;
+        w95_focus_assign(ctx, ctx->owner, id);
     }
 
     s_w95_action a = w95_interact(ctx, id, area, true);
@@ -18231,7 +19142,7 @@ static bool w95_virtual_rows(s_w95 *ctx, const char *label, s_w95_rect frame, in
     changed |= w95_item_select(&ctx->input, &order, target, &v->anchor, bits, clicked, navigated, keys && !check);
     *current = target;
 
-    if(target >= 0 && (clicked || navigated || target + 1 != v->previous_plus_one)){
+    if(target >= 0 && (clicked || navigated || target + 1 != v->previous_plus_one || (a.focused && w95_focus_gained(ctx, id)))){
         int64_t top = w95_list_boundary(rows, target), bottom = w95_list_boundary(rows, target + 1);
 
         if(top < v->top || bottom - top > area.h){
@@ -18250,6 +19161,7 @@ static bool w95_virtual_rows(s_w95 *ctx, const char *label, s_w95_rect frame, in
         int64_t first_y = v->top + w95_max(0, clip.y - area.y);
         int first = w95_list_row_at(rows, count, first_y);
         int64_t top = w95_list_boundary(rows, first);
+        bool focus_visible = false;
 
         for(int i = first; i < count && clip.h && clip.w && top < first_y + clip.h; ++i){
             int64_t bottom = w95_list_boundary(rows, i + 1);
@@ -18265,8 +19177,9 @@ static bool w95_virtual_rows(s_w95 *ctx, const char *label, s_w95_rect frame, in
                 w95_fill(ctx, r, ctx->style.selection);
             }
 
-            if(a.focused && i == target){
+            if(a.focused && i == target && w95_item_enabled(&order, i)){
                 w95_focus_ring(ctx, r);
+                focus_visible = true;
             }
 
             r = w95_inset(r, 1);
@@ -18283,6 +19196,10 @@ static bool w95_virtual_rows(s_w95 *ctx, const char *label, s_w95_rect frame, in
 
             w95_widget_image(ctx, r, icon.image, icon.label, icon.label ? strlen(icon.label) : 0, W95_LEFT, selected ? ctx->style.selection_text : ctx->style.text, disabled);
             top = bottom;
+        }
+
+        if(a.focused && !focus_visible){
+            w95_focus_ring(ctx, area);
         }
 
         w95_pop_clip(ctx);
@@ -18589,10 +19506,12 @@ typedef struct{
     s_w95_tree_control *control;
     s_w95_id id;
     s_w95_id editor;
+    s_w95_rect focus_rect;
     int point_row;
     int point_column;
     bool changed;
     bool focus_editor;
+    bool skip_focus;
 } s_w95_tree_run;
 
 /*========================================================================*/
@@ -18708,13 +19627,13 @@ static void w95_tree_cell_paint(s_w95 *ctx, s_w95_tree_run *run, s_w95_rect rect
     bool disabled = ctx->disabled || (cell.flags & W95_ITEM_DISABLED);
     bool writable = !disabled && !(cell.flags & W95_ITEM_READ_ONLY);
     bool pointed = run->point_row == row && run->point_column == col && !disabled;
-    bool keys = active && !disabled && ctx->focus == run->id && w95_wm_keys(ctx);
+    bool keys = active && !disabled && !run->skip_focus && w95_focus_matches(ctx, run->id) && w95_wm_keys(ctx);
     s_w95_color ink = selected ? ctx->style.selection_text : cell.foreground ? cell.foreground : ctx->style.text;
     w95_fill(ctx, rect, selected ? ctx->style.selection : cell.background ? cell.background : ctx->style.field);
     w95_table_grid(ctx, rect, grid, ctx->style.face);
 
-    if(active && ctx->focus == run->id && w95_wm_keys(ctx)){
-        w95_focus_ring(ctx, w95_inset(rect, 1));
+    if(active && !disabled){
+        run->focus_rect = rect;
     }
 
     s_w95_rect line = w95_inset(rect, 2);
@@ -18753,7 +19672,7 @@ static void w95_tree_cell_paint(s_w95 *ctx, s_w95_tree_run *run, s_w95_rect rect
         line.w -= skip;
     }
 
-    bool editable = writable && cell.edit && cell.capacity;
+    bool editable = writable && cell.edit && cell.capacity && !run->skip_focus;
     bool start = editable && ((pointed && w95_double_clicked(ctx)) || (keys && (ctx->input.key[W95_KEY_F2] || ctx->input.key[W95_KEY_ENTER])));
     s_w95_tree_control *ctl = run->control;
 
@@ -18764,22 +19683,28 @@ static void w95_tree_cell_paint(s_w95 *ctx, s_w95_tree_run *run, s_w95_rect rect
             *v = (s_w95_edit_view){.caret = cell.capacity};
             ctl->editing_plus_one = node + 1;
             ctl->editing_column = col;
-            ctx->focus = run->editor;
-            ctx->focus_owner = ctx->owner;
+            w95_focus_assign(ctx, ctx->owner, run->editor);
             run->focus_editor = true;
         }
     }
 
     if(ctl->editing_plus_one == node + 1 && ctl->editing_column == col){
-        if(!active || !editable || ctx->focus != run->editor || (!start && w95_wm_keys(ctx) && (ctx->input.key[W95_KEY_ENTER] || ctx->input.key[W95_KEY_ESCAPE]))){
+        bool finish = !start && w95_focus_matches(ctx, run->editor) && w95_wm_keys(ctx) && (ctx->input.key[W95_KEY_ENTER] || ctx->input.key[W95_KEY_ESCAPE]);
+
+        if(!active || !editable || !w95_focus_matches(ctx, run->editor) || finish){
             ctl->editing_plus_one = 0;
 
-            if(ctx->focus == run->editor){
-                ctx->focus = run->id;
+            if(finish){
+                ctx->input.key[W95_KEY_ENTER] = ctx->input.key[W95_KEY_ESCAPE] = false;
+            }
+
+            if(w95_focus_matches(ctx, run->editor)){
+                w95_focus_assign(ctx, ctx->owner, run->id);
             }
         }else if(w95_region_begin(ctx, "cell editor", line, 0)){
             bool focused = false;
             run->changed |= w95_widget_edit(ctx, run->editor, line, cell.edit, cell.capacity, false, false, &focused);
+            w95_focus_inline(ctx, run->editor);
             w95_end_container(ctx);
             return;
         }
@@ -18918,14 +19843,24 @@ static bool w95_table_core(s_w95 *ctx, const char *label, s_w95_column *columns,
 
     s_w95_id table_id = w95_id(ctx, "selection");
     bool selectable = state && (flags & (W95_TABLE_SELECT_ROW | W95_TABLE_SELECT_CELL));
+    s_w95_focus_options options = ctx->next_focus;
+    bool eligible = selectable && w95_focus_eligible(ctx, area, options);
+
+    //<----- reserve the caller's options for the grid. headers and callback controls
+    //<----- still register independently and get first refusal on pointer presses.
+    if(selectable){
+        ctx->next_focus = (s_w95_focus_options){0};
+    }
 
     if(tree){
         tree->id = table_id;
         tree->editor = w95_hash(table_id, "inline tree editor");
+        tree->skip_focus = !eligible;
     }
 
-    bool keys = selectable && row_count && ctx->focus == table_id && w95_wm_keys(ctx) && !ctx->disabled;
+    bool keys = eligible && row_count && w95_focus_matches(ctx, table_id) && w95_wm_keys(ctx);
     bool reveal = tree && (tree->control->previous_plus_one != tree->config->node + 1 || tree->control->previous_row_plus_one != state->selected_row + 1);
+    reveal |= keys && w95_focus_gained(ctx, table_id) && state->selected_row >= 0 && state->selected_row < row_count;
 
     if(keys || reveal){
         int row = state->selected_row;
@@ -19038,6 +19973,13 @@ static bool w95_table_core(s_w95 *ctx, const char *label, s_w95_column *columns,
     int extra = w95_max(0, data_w - content_w);
     int64_t weights = widths.weights;
     bool sorted = false;
+    s_w95_rect focus = {area.x, data.y, area.w, data.h};
+    bool visible = selectable && state->selected_row >= first && state->selected_row < last;
+
+    if(visible && !tree && (flags & W95_TABLE_SELECT_ROW)){
+        focus.y = w95_coord((int64_t)data.y + (int64_t)(state->selected_row - first) * row_height);
+        focus.h = row_height;
+    }
 
     if(w95_push_clip(ctx, area)){
         for(int c = 0; c < column_count && x < (int64_t)area.x + area.w; ++c){
@@ -19074,6 +20016,12 @@ static bool w95_table_core(s_w95 *ctx, const char *label, s_w95_column *columns,
             }
 
             w95_table_cells(ctx, (s_w95_rect){left, data.y, width, row_height}, c, first, last, flags, state, cell, user, tree);
+
+            if(visible && !tree && !(flags & W95_TABLE_SELECT_ROW) && state->selected_column == c){
+                int y = w95_coord((int64_t)data.y + (int64_t)(state->selected_row - first) * row_height);
+                focus = (s_w95_rect){left, y, width, row_height};
+            }
+
             w95_pop_id(ctx);
         }
 
@@ -19085,11 +20033,17 @@ static bool w95_table_core(s_w95 *ctx, const char *label, s_w95_column *columns,
     }
 
     if(selectable){
-        w95_interact(ctx, table_id, data, true);
+        ctx->next_focus = options;
+        s_w95_action action = w95_interact(ctx, table_id, data, true);
 
         if(tree && tree->focus_editor){
-            ctx->focus = tree->editor;
-            ctx->focus_owner = ctx->owner;
+            w95_focus_assign(ctx, ctx->owner, tree->editor);
+        }else if(action.focused){
+            if(tree && tree->focus_rect.w){
+                focus = tree->focus_rect;
+            }
+
+            w95_focus_ring(ctx, w95_inset(w95_intersection(focus, (s_w95_rect){area.x, data.y, area.w, data.h}), 1));
         }
     }
 
@@ -21045,9 +21999,9 @@ static bool w95_sheet_finish_edit(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_vi
     if(!control || control->editor != editor){
         view->editing = false;
 
-        if(ctx->focus == editor){
-            ctx->focus = ctx->tab_input_owner = id;
-            ctx->focus_owner = ctx->owner;
+        if(w95_focus_matches(ctx, editor)){
+            w95_focus_assign(ctx, ctx->owner, id);
+            ctx->tab_input_owner = id;
         }
 
         w95_sheet_notify(config, sheet, W95_SHEET_EDIT_CANCELLED, view->row, view->column);
@@ -21071,9 +22025,8 @@ static bool w95_sheet_finish_edit(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_vi
         }
     }
 
-    if(ctx->focus == control->editor){
-        ctx->focus = id;
-        ctx->focus_owner = ctx->owner;
+    if(w95_focus_matches(ctx, control->editor)){
+        w95_focus_assign(ctx, ctx->owner, id);
         ctx->tab_input_owner = id;
     }
 
@@ -21119,8 +22072,8 @@ static void w95_sheet_begin_edit(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_vie
     control->column = view->column;
     control->editor = editor;
     *cursor = (s_w95_edit_view){.caret = bytes, .anchor = bytes};
-    ctx->focus = ctx->tab_input_owner = editor;
-    ctx->focus_owner = ctx->owner;
+    w95_focus_assign(ctx, ctx->owner, editor);
+    ctx->tab_input_owner = editor;
     view->editing = true;
     w95_sheet_notify(config, sheet, W95_SHEET_EDIT_STARTED, view->row, view->column);
 }
@@ -21137,7 +22090,7 @@ static void w95_sheet_editor(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *v
 
     size_t length = strlen(control->buffer);
     size_t extra = sizeof(ctx->input.text);
-    bool paste = ctx->input.ctrl && ctx->input.key[W95_KEY_V] && ctx->platform.get_clipboard;
+    bool paste = w95_focus_matches(ctx, control->editor) && w95_wm_keys(ctx) && ctx->input.ctrl && ctx->input.key[W95_KEY_V] && ctx->platform.get_clipboard;
 
     if(paste){
         const char *clip = ctx->platform.get_clipboard(ctx->platform.user);
@@ -21152,6 +22105,7 @@ static void w95_sheet_editor(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *v
     if(w95_region_begin(ctx, "inline cell", rect, 0)){
         bool focused = false;
         w95_widget_edit(ctx, control->editor, rect, control->buffer, control->capacity, false, false, &focused);
+        w95_focus_inline(ctx, control->editor);
 
         if(focused){
             ctx->tab_input_owner = control->editor;
@@ -21172,11 +22126,12 @@ static int w95_sheet_reachable(const s_w95_sheet *sheet, bool rows, int fixed, i
 
 /*========================================================================*/
 
-static void w95_sheet_keyboard(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *config, s_w95_id id, int page_rows){
+static void w95_sheet_keyboard(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *view, const s_w95_sheet_config *config, s_w95_id id, s_w95_rect area, int page_rows){
     bool request = view->edit_requested;
     view->edit_requested = false;
     s_w95_id editor = w95_hash(id, "inline");
-    bool keys = (ctx->focus == id || ctx->focus == editor) && w95_wm_keys(ctx) && !ctx->disabled;
+    bool eligible = w95_focus_eligible(ctx, area, ctx->next_focus);
+    bool keys = eligible && (w95_focus_matches(ctx, id) || w95_focus_matches(ctx, editor)) && w95_wm_keys(ctx);
     const bool *key = ctx->input.key;
     bool tab = !ctx->input.ctrl && key[W95_KEY_TAB];
     bool enter = key[W95_KEY_ENTER];
@@ -21184,6 +22139,10 @@ static void w95_sheet_keyboard(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view 
     if(view->editing){
         s_w95_sheet_control *control = sheet->control;
         bool valid = control && control->editor == editor && control->revision == sheet->revision && control->row == view->row && control->column == view->column;
+
+        if(!keys && valid && eligible && w95_focus_matches(ctx, editor)){
+            return;
+        }
 
         if(!keys || !valid || key[W95_KEY_ESCAPE]){
             if(keys && key[W95_KEY_ESCAPE]){
@@ -21198,6 +22157,8 @@ static void w95_sheet_keyboard(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view 
             ctx->tab_input_owner = editor;
             return;
         }
+
+        ctx->input.key[W95_KEY_ENTER] = false;
 
         if(!w95_sheet_finish_edit(ctx, sheet, view, config, id, true)){
             return;
@@ -21538,7 +22499,7 @@ static const char *w95_sheet_heading_label(const s_w95_sheet_span *span, int ind
 
 /*========================================================================*/
 
-static const char *w95_sheet_content(s_w95 *ctx, s_w95_sheet *sheet, const s_w95_sheet_config *cfg, int row, int column, s_w95_rect rect, bool selected, bool hovered, bool active){
+static const char *w95_sheet_content(s_w95 *ctx, s_w95_sheet *sheet, const s_w95_sheet_config *cfg, int row, int column, s_w95_rect rect, bool selected, bool hovered, s_w95_rect *focus_cell){
     e_w95_sheet_access access = w95_sheet_access(sheet, row, column);
 
     if(access == W95_SHEET_HIDDEN){
@@ -21618,11 +22579,10 @@ static const char *w95_sheet_content(s_w95 *ctx, s_w95_sheet *sheet, const s_w95
         }
     }
 
-    if(active && !disabled){
-        w95_outline(ctx, rect, ctx->style.dark);
-        w95_outline(ctx, w95_inset(rect, 1), ctx->style.selection_text);
+    if(focus_cell && !disabled){
+        *focus_cell = rect;
     }else if(hovered && !disabled){
-        w95_focus_ring(ctx, w95_inset(rect, 1));
+        w95_outline(ctx, w95_inset(rect, 1), ctx->style.shadow);
     }
 
     return hovered ? style.tooltip : NULL;
@@ -21788,7 +22748,7 @@ static void w95_sheet_pointer(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *
     }
 
     s_w95_input *in = &ctx->input;
-    bool held = ctx->active == id && (in->down[W95_MOUSE_LEFT] || in->released[W95_MOUSE_LEFT]);
+    bool held = ctx->active == id && ctx->active_owner == ctx->owner && (in->down[W95_MOUSE_LEFT] || in->released[W95_MOUSE_LEFT]);
     bool over = w95_widget_under_mouse(ctx, area);
     bool pressed = over && !ctx->active && in->pressed[W95_MOUSE_LEFT];
 
@@ -21890,8 +22850,8 @@ static void w95_sheet_pointer(s_w95 *ctx, s_w95_sheet *sheet, s_w95_sheet_view *
         view->drag_mode = mode;
         w95_sheet_point_select(sheet, view, cfg, row.index, col.index, mode, in->shift, in->ctrl);
 
-        if(same && w95_double_clicked(ctx) && w95_sheet_access(sheet, row.index, col.index) == W95_SHEET_EDITABLE){
-            view->edit_requested = true;
+        if(same && w95_double_clicked(ctx) && !ctx->next_focus.skip && w95_focus_matches(ctx, id)){
+            w95_sheet_begin_edit(ctx, sheet, view, cfg, id, false);
         }
     }else if(drag){
         w95_sheet_point_select(sheet, view, cfg, row.index, col.index, mode, true, false);
@@ -22021,9 +22981,9 @@ void w95_sheet_view(s_w95 *ctx, const char *label, s_w95_sheet *sheet, s_w95_she
 
     int old_row = view->row;
     int old_col = view->column;
-    w95_sheet_keyboard(ctx, sheet, view, cfg, id, w95_max(1, rows.length / rows.base));
+    w95_sheet_keyboard(ctx, sheet, view, cfg, id, area, w95_max(1, rows.length / rows.base));
 
-    if(old_row != view->row || old_col != view->column || view->editing){
+    if(old_row != view->row || old_col != view->column || view->editing || (view->range_count && w95_focus_gained(ctx, id))){
         w95_sheet_reveal_slot(&rows, view->row);
         w95_sheet_reveal_slot(&cols, view->column);
     }
@@ -22031,6 +22991,9 @@ void w95_sheet_view(s_w95 *ctx, const char *label, s_w95_sheet *sheet, s_w95_she
     view->first_row = rows.first;
     view->first_column = cols.first;
 
+    s_w95_focus_options options = ctx->next_focus;
+    ctx->next_focus = (s_w95_focus_options){0};
+    s_w95_rect focus_cell = {0};
     const char *tooltip = NULL;
     int hover_row = -1;
     int hover_column = -1;
@@ -22060,10 +23023,12 @@ void w95_sheet_view(s_w95 *ctx, const char *label, s_w95_sheet *sheet, s_w95_she
                 bool active = view->range_count && row.index == view->row && col.index == view->column;
 
                 if(active && view->editing){
+                    ctx->next_focus = options;
                     w95_sheet_editor(ctx, sheet, view, cfg, id, r);
+                    ctx->next_focus = (s_w95_focus_options){0};
                 }else if(w95_overlaps(r, ctx->clip)){
                     bool hovered = w95_widget_under_mouse(ctx, r);
-                    const char *tip = w95_sheet_content(ctx, sheet, cfg, row.index, col.index, r, w95_sheet_selected(view, row.index, col.index), hovered, active);
+                    const char *tip = w95_sheet_content(ctx, sheet, cfg, row.index, col.index, r, w95_sheet_selected(view, row.index, col.index), hovered, active ? &focus_cell : NULL);
 
                     if(hovered){
                         hover_row = row.index;
@@ -22103,16 +23068,27 @@ void w95_sheet_view(s_w95 *ctx, const char *label, s_w95_sheet *sheet, s_w95_she
 
         if(cmd){
             w95_sheet_command(ctx, sheet, view, cfg, (e_w95_sheet_command)(cmd - 1));
-            ctx->focus = id;
-            ctx->focus_owner = ctx->owner;
+            w95_focus_assign(ctx, ctx->owner, id);
         }
     }
 
-    if(!view->editing){
+    if(view->editing){
+        ctx->last_widget = w95_hash(id, "inline");
+    }else{
+        ctx->next_focus = options;
         s_w95_action action = w95_interact(ctx, id, area, true);
+        w95_focus_editor(ctx, id, true);
 
         if(action.focused){
             ctx->tab_input_owner = id;
+
+            if(focus_cell.w){
+                s_w95_rect cell = w95_intersection(focus_cell, area);
+                w95_outline(ctx, cell, ctx->style.dark);
+                w95_focus_ring(ctx, w95_inset(cell, 1));
+            }else{
+                w95_focus_ring(ctx, area);
+            }
         }
     }
 
@@ -22410,7 +23386,6 @@ static e_w95_dialog_result w95_file_browser(s_w95 *ctx, const char *title, bool 
     }
 
     bool appearing = new_window || !view->frame || view->frame + 1 != ctx->frame;
-    bool had_popup = ctx->wm.popup != 0;
 
     if(appearing || view->directory != *directory){
         *view = (s_w95_file_view){.directory = *directory, .table.selected_row = -1, .suggestion = -1, .folder_id = -1, .last_pressed = -1, .details = view->details};
@@ -22465,7 +23440,7 @@ static e_w95_dialog_result w95_file_browser(s_w95 *ctx, const char *title, bool 
     bool up = w95_button(ctx, "Up");
     w95_set_disabled(ctx, disabled);
     w95_dialog_button_cell(ctx, 1, 1);
-    bool switched = w95_toggle(ctx, "Details", &view->details);
+    w95_toggle(ctx, "Details", &view->details);
     int previous = view->table.selected_row;
     char browser_id[40];
     snprintf(browser_id, sizeof(browser_id), "directory %d", *directory);
@@ -22477,7 +23452,10 @@ static e_w95_dialog_result w95_file_browser(s_w95 *ctx, const char *title, bool 
         s_w95_file_rows rows = {&listing, -1};
         w95_table(ctx, browser_id, columns, 2, listing.count, ctx->style.row_h, W95_TABLE_HEADER | W95_TABLE_FIXED_HEADER | W95_TABLE_SELECT_ROW, &view->table, w95_file_cell, &rows);
 
-        if(rows.pressed >= 0){
+        if(!disabled && w95_focus_matches(ctx, ctx->last_widget) && w95_wm_keys(ctx) && ctx->input.key[W95_KEY_ENTER]){
+            activated = view->table.selected_row;
+            ctx->input.key[W95_KEY_ENTER] = false;
+        }else if(rows.pressed >= 0){
             if(ctx->double_click && rows.pressed == view->last_pressed && ctx->input.time - view->press_time <= 0.4){
                 activated = rows.pressed;
             }
@@ -22541,15 +23519,14 @@ static e_w95_dialog_result w95_file_browser(s_w95 *ctx, const char *title, bool 
     bool accept = w95_button_ex(ctx, action, W95_BUTTON_DEFAULT);
     w95_set_disabled(ctx, disabled);
     w95_dialog_button_cell(ctx, actions_row, 1);
-    bool cancel = w95_button(ctx, "Cancel");
-    bool keys = !appearing && !disabled && !had_popup && w95_wm_keys(ctx);
+    bool cancel = w95_button_ex(ctx, "Cancel", W95_BUTTON_CANCEL);
     e_w95_dialog_result result = W95_DIALOG_NONE;
 
-    if(cancel || (keys && ctx->input.key[W95_KEY_ESCAPE])){
+    if(cancel){
         result = W95_DIALOG_CANCEL;
     }else if(up){
         next_dir = listing.parent;
-    }else if(next_dir < 0 && available && !disabled && !appearing && (accept || activated >= 0 || (keys && !switched && ctx->input.key[W95_KEY_ENTER]))){
+    }else if(next_dir < 0 && available && !disabled && !appearing && (accept || activated >= 0)){
         if(folders){
             if(can_accept){
                 if(folder_selected){
@@ -23090,6 +24067,7 @@ bool w95_shortcut_editor(s_w95 *ctx, const char *label, s_w95_shortcut *shortcut
     }
 
     if(*capture){
+        w95_focus_editor(ctx, id, true);
         ctx->tab_input_owner = id;
         ctx->capture_ctrl_tab = true;
     }
@@ -23465,21 +24443,26 @@ static void w95_grid_dividers(s_w95 *ctx, bool vertical, int count, float *weigh
         prefix += left;
         int offset = (int)round(size * (prefix / total)) + i * gap;
         s_w95_rect grip = vertical ? (s_w95_rect){r.x + offset, r.y, gap, r.h} : (s_w95_rect){r.x, r.y + offset, r.w, gap};
-        s_w95_action a = w95_interact(ctx, w95_id(ctx, vertical ? "##column divider" : "##row divider"), grip, false);
+        s_w95_action a = w95_interact(ctx, w95_id(ctx, vertical ? "##column divider" : "##row divider"), grip, true);
+        int step = a.focused ? ctx->input.key[vertical ? W95_KEY_RIGHT : W95_KEY_DOWN] - ctx->input.key[vertical ? W95_KEY_LEFT : W95_KEY_UP] : 0;
 
         if(a.hovered || a.held){
             w95_set_cursor(ctx, vertical ? W95_CURSOR_SIZE_X : W95_CURSOR_SIZE_Y);
         }
 
-        if(a.held && size > 0){
-            int pos = vertical ? ctx->input.mx - r.x : ctx->input.my - r.y;
-            double proposed = total * (pos - i * gap - gap * 0.5) / size - previous;
+        if((a.held || a.released || step) && size > 0){
+            double pos = vertical ? (double)ctx->input.mx - r.x : (double)ctx->input.my - r.y;
+            double proposed = a.held || a.released ? total * (pos - i * gap - gap * 0.5) / size - previous : left + step * 4 * total / size;
             double pair = left + right;
             double minimum = fmin(pair * 0.33, 24 * total / size);
             double bounded = fmax(minimum, fmin(pair - minimum, proposed));
             weights[i] = (float)fmin(FLT_MAX, bounded);
             weights[i + 1] = (float)fmin(FLT_MAX, pair - bounded);
             prefix = previous + bounded;
+        }
+
+        if(a.focused){
+            w95_focus_ring(ctx, w95_inset(grip, 1));
         }
     }
 }
@@ -23681,7 +24664,7 @@ static bool w95_subplot_crosshair(s_w95 *ctx, bool hovered, s_w95_point *data){
     if(hovered){
         g->view->cross = *data;
         g->view->cross_frame = ctx->frame;
-    }else if(g->view->cross_frame && ctx->frame - g->view->cross_frame <= 1 && w95_contains(g->area, ctx->input.mx, ctx->input.my) && w95_wm_hit(ctx)){
+    }else if(g->view->cross_frame && ctx->frame - g->view->cross_frame <= 1 && !(ctx->plot.flags & W95_PLOT_NO_INPUT) && !ctx->disabled && !ctx->active && w95_contains(g->area, ctx->input.mx, ctx->input.my) && w95_wm_hit(ctx)){
         *data = g->view->cross;
         return true;
     }
@@ -23734,7 +24717,7 @@ static int w95_legend_action(s_w95 *ctx, s_w95_id id, s_w95_rect hit, bool hidde
     if(action->clicked){
         return ctx->input.ctrl ? W95_LEGEND_ISOLATE : W95_LEGEND_TOGGLE;
     }
-    if(!ctx->wm.context_menu && !ctx->input.pressed[W95_MOUSE_RIGHT]){
+    if(!ctx->wm.context_menu && !ctx->input.pressed[W95_MOUSE_RIGHT] && !(action->focused && w95_context_key(ctx))){
         return 0;
     }
 
@@ -23801,7 +24784,7 @@ static void w95_subplot_legend(s_w95 *ctx){
         g->used += n + 1;
     }
 
-    if(!ctx->disabled && !(ctx->plot.flags & W95_PLOT_NO_INPUT) && w95_contains(g->legend, ctx->input.mx, ctx->input.my) && w95_wm_hit(ctx)){
+    if(!ctx->disabled && !ctx->active && !(ctx->plot.flags & W95_PLOT_NO_INPUT) && w95_contains(g->legend, ctx->input.mx, ctx->input.my) && w95_wm_hit(ctx)){
         int x = g->legend.x + 3;
 
         for(size_t i = (size_t)g->view->legend_first; i < g->count && x < g->legend.x + g->legend.w; ++i){
@@ -23856,7 +24839,7 @@ void w95_subplots_end(s_w95 *ctx){
             interactive |= g->entries[i].interactive;
         }
 
-        if(interactive && !ctx->disabled && w95_contains(bar, ctx->input.mx, ctx->input.my) && w95_wm_hit(ctx) && ctx->input.wheel_y){
+        if(interactive && w95_widget_under_mouse(ctx, bar) && ctx->input.wheel_y){
             first = w95_clamp(w95_coord((int64_t)first - ctx->input.wheel_y), 0, max_first);
             ctx->input.wheel_y = 0;
         }
@@ -24020,8 +25003,20 @@ bool w95_plot_begin(s_w95 *ctx, const char *label, unsigned flags){
     p->outer = w95_place_view(ctx, 0, 200);
     s_w95_rect clip = w95_intersection(ctx->clip, p->outer);
     p->id = w95_id(ctx, label);
+    p->focus_options = ctx->next_focus;
+    ctx->next_focus = (s_w95_focus_options){0};
 
-    if(clip.w <= 0 || clip.h <= 0 || p->outer.w < 4 || p->outer.h < 4 || !p->id){
+    if(p->outer.w < 4 || p->outer.h < 4 || !p->id){
+        return false;
+    }
+
+    if(clip.w <= 0 || clip.h <= 0){
+        //<----- preserve the tab stop in a scrollable parent without submitting offscreen data.
+        if(!(flags & (W95_PLOT_NO_INPUT | W95_PLOT_NO_NAVIGATION))){
+            ctx->next_focus = p->focus_options;
+            w95_interact_masked(ctx, p->id, p->outer, true, W95_MOUSE_LEFT, false);
+        }
+
         return false;
     }
 
@@ -25368,7 +26363,7 @@ static void w95_plot_visit(s_w95 *ctx, s_w95_plot_item *item, bool fit){
 
 //<----- legend and plot navigation
 static bool w95_plot_over(s_w95 *ctx, s_w95_rect r){
-    return !ctx->disabled && !(ctx->plot.flags & W95_PLOT_NO_INPUT) && w95_contains(ctx->clip, ctx->input.mx, ctx->input.my) && w95_contains(r, ctx->input.mx, ctx->input.my) && w95_wm_hit(ctx);
+    return !(ctx->plot.flags & W95_PLOT_NO_INPUT) && w95_widget_under_mouse(ctx, r);
 }
 
 /*========================================================================*/
@@ -25452,7 +26447,7 @@ static void w95_plot_legend(s_w95 *ctx, bool paint){
         if(paint){
             w95_legend_label(ctx, hit, series->label, series->color, series->marker, series->marker_fill, series->marker_outline, item->view->hidden, p->legend_hover == item->id);
 
-            if(ctx->focus == id){
+            if(!(p->flags & W95_PLOT_NO_INPUT) && !(style->legend_flags & W95_LEGEND_NO_BUTTONS) && !ctx->disabled && w95_focus_matches(ctx, id) && w95_wm_keys(ctx)){
                 w95_focus_ring(ctx, hit);
             }
         }else if(!(p->flags & W95_PLOT_NO_INPUT)){
@@ -25577,7 +26572,13 @@ static bool w95_plot_menu(s_w95 *ctx){
         return false;
     }
 
-    if((unsigned)button < W95_MOUSE_COUNT && ctx->input.pressed[button] && !ctx->active && w95_plot_over(ctx, p->area) && !w95_contains(p->legend, ctx->input.mx, ctx->input.my)){
+    if(w95_context_key(ctx) && w95_focus_matches(ctx, p->id) && !p->focus_options.skip){
+        v->menu_x = p->area.x;
+        v->menu_y = p->area.y;
+        ctx->input.key[W95_KEY_F10] = false;
+        w95_popup_open(ctx, id);
+        w95_focus_next(ctx);
+    }else if((unsigned)button < W95_MOUSE_COUNT && ctx->input.pressed[button] && !ctx->active && w95_plot_over(ctx, p->area) && !w95_contains(p->legend, ctx->input.mx, ctx->input.my)){
         v->menu_x = ctx->input.mx;
         v->menu_y = ctx->input.my;
         w95_popup_open(ctx, id);
@@ -25622,6 +26623,26 @@ static unsigned w95_plot_modifiers(const s_w95_input *in){
     return (in->shift ? W95_PLOT_SHIFT : 0u) | (in->ctrl ? W95_PLOT_CTRL : 0u) | (in->alt ? W95_PLOT_ALT : 0u);
 }
 
+typedef struct{
+    int dx;
+    int dy;
+    int zoom;
+} s_w95_canvas_keys;
+
+/*========================================================================*/
+
+static s_w95_canvas_keys w95_canvas_keys(const s_w95_input *in, s_w95_action a){
+    if(!a.focused || a.disabled || a.pressed || a.held || a.released || in->ctrl || in->alt){
+        return (s_w95_canvas_keys){0};
+    }
+
+    return (s_w95_canvas_keys){
+        in->key[W95_KEY_RIGHT] - in->key[W95_KEY_LEFT],
+        in->key[W95_KEY_DOWN] - in->key[W95_KEY_UP],
+        in->key[W95_KEY_PAGE_UP] - in->key[W95_KEY_PAGE_DOWN]
+    };
+}
+
 /*========================================================================*/
 
 static void w95_plot_navigate(s_w95 *ctx){
@@ -25634,7 +26655,6 @@ static void w95_plot_navigate(s_w95 *ctx){
     unsigned mod = w95_plot_modifiers(in);
     bool over = w95_plot_over(ctx, p->outer) && !w95_contains(p->legend, mx, my);
     bool available = over && mask;
-    s_w95_id id = w95_mix(p->id ^ UINT64_C(0x4180b3));
 
     if(bind->x_only_mod && (mod & bind->x_only_mod) == bind->x_only_mod){
         mask &= 7u;
@@ -25645,8 +26665,21 @@ static void w95_plot_navigate(s_w95 *ctx){
     }
 
     e_w95_mouse button = (unsigned)bind->pan_button < W95_MOUSE_COUNT ? bind->pan_button : W95_MOUSE_LEFT;
-    s_w95_rect hit = !available && w95_contains(p->outer, mx, my) ? (s_w95_rect){0} : p->outer;
-    s_w95_action a = w95_interact_button(ctx, id, hit, true, button);
+    s_w95_action a = w95_interact_masked(ctx, p->id, p->outer, true, button, available);
+    s_w95_canvas_keys keys = w95_canvas_keys(in, a);
+
+    if(keys.dx || keys.dy || keys.zoom){
+        double half = 0.5 * pow(0.8, keys.zoom);
+
+        for(int i = 0; i < 6; ++i){
+            double shift = 0.1 * (i >= 3 ? -keys.dy : keys.dx);
+            double center = 0.5 + (p->axes[i].spec.flags & W95_AXIS_INVERT ? -shift : shift);
+
+            if(shift || keys.zoom){
+                w95_plot_zoom_axis(p, i, p->axes[i].scaled, center - half, center + half);
+            }
+        }
+    }
 
     if(a.pressed){
         v->drag_x = mx;
@@ -25663,6 +26696,10 @@ static void w95_plot_navigate(s_w95 *ctx){
         v->selecting = false;
         v->axes_mask = 0;
         in->key[bind->cancel_key] = false;
+    }
+
+    if(v->selecting && a.held && bind->cancel_key == W95_KEY_ESCAPE){
+        w95_focus_inline(ctx, p->id);
     }
 
     if(a.held || a.released){
@@ -25691,11 +26728,11 @@ static void w95_plot_navigate(s_w95 *ctx){
             v->select_b = (s_w95_point){v->range[0].max, v->range[3].max};
             v->selecting = false;
         }
-    }else if(ctx->active != id){
+    }else if(ctx->active != p->id){
         v->selecting = false;
     }
 
-    if(available && (!ctx->active || ctx->active == id) && in->wheel_y){
+    if(a.hovered && in->wheel_y){
         double factor = pow(0.8, w95_clamp(in->wheel_y, -40, 40));
 
         for(int i = 0; i < 6; ++i){
@@ -25784,6 +26821,17 @@ static void w95_plot_handle_item(s_w95 *ctx, const s_w95_series *s, const void *
         return;
     }
 
+    s_w95_rect hit = w95_handle_rect(x, y, 13);
+    s_w95_rect other = w95_handle_rect(u, v, 13);
+
+    if(h->kind == W95_DRAG_X){
+        hit.y = r.y;
+        hit.h = r.h;
+    }else if(h->kind == W95_DRAG_Y){
+        hit.x = r.x;
+        hit.w = r.w;
+    }
+
     if(!p->picking){
         if(h->kind == W95_DRAG_RECT){
             w95_plot_segment(ctx, a, (s_w95_point){a.x, b.y}, s->color, 1, W95_PATTERN_DASH);
@@ -25798,43 +26846,50 @@ static void w95_plot_handle_item(s_w95 *ctx, const s_w95_series *s, const void *
             w95_plot_segment(ctx, a, b, s->color, 1, W95_PATTERN_DASH);
         }
 
+        if(!(p->flags & W95_PLOT_NO_INPUT) && !ctx->disabled && w95_focus_matches(ctx, h->id) && w95_wm_keys(ctx)){
+            w95_focus_ring(ctx, hit);
+
+            if(h->kind == W95_DRAG_RECT){
+                w95_focus_ring(ctx, other);
+            }
+        }
+
         return;
     }
 
-    s_w95_rect hit = w95_handle_rect(x, y, 13);
     int corner = 1;
+    int mx = ctx->input.mx, my = ctx->input.my;
+    bool pointed = w95_contains(hit, mx, my);
 
     if(h->kind == W95_DRAG_RECT){
-        s_w95_rect other = w95_handle_rect(u, v, 13);
-        int mx = ctx->input.mx, my = ctx->input.my;
-
         if(w95_contains(other, mx, my)){
             hit = other;
             corner = 2;
-        }else if(!w95_contains(hit, mx, my) && mx >= fmin(x, u) && mx <= fmax(x, u) && my >= fmin(y, v) && my <= fmax(y, v)){
+            pointed = true;
+        }else if(!pointed && mx >= fmin(x, u) && mx <= fmax(x, u) && my >= fmin(y, v) && my <= fmax(y, v)){
             hit = r;
             corner = 0;
+            pointed = true;
+        }else if(!w95_overlaps(hit, r)){
+            hit = other;
         }
-    }else if(h->kind == W95_DRAG_X){
-        hit.y = r.y;
-        hit.h = r.h;
-    }else if(h->kind == W95_DRAG_Y){
-        hit.x = r.x;
-        hit.w = r.w;
     }
 
-    s_w95_action action = w95_interact(ctx, h->id, w95_intersection(hit, r), false);
+    s_w95_action action = w95_interact_masked(ctx, h->id, w95_intersection(hit, r), true, W95_MOUSE_LEFT, pointed && !w95_contains(p->legend, mx, my));
+    s_w95_canvas_keys keys = w95_canvas_keys(&ctx->input, action);
+    bool nudge = (keys.dx && h->kind != W95_DRAG_Y) || (keys.dy && h->kind != W95_DRAG_X);
 
-    if(action.pressed){
-        h->drag->corner = corner;
+    if(action.pressed || nudge){
+        h->drag->corner = nudge ? 0 : corner;
         h->drag->a = *h->a;
         h->drag->b = h->b ? *h->b : *h->a;
         h->drag->px = ctx->input.mx;
         h->drag->py = ctx->input.my;
     }
 
-    if(action.held || action.released){
-        double dx = ctx->input.mx - h->drag->px, dy = ctx->input.my - h->drag->py;
+    if(action.held || action.released || nudge){
+        double dx = nudge ? keys.dx : (double)mx - h->drag->px;
+        double dy = nudge ? keys.dy : (double)my - h->drag->py;
         s_w95_point moved;
 
         if(h->drag->corner != 2){
@@ -26052,14 +27107,17 @@ void w95_plot_end(s_w95 *ctx){
     s_w95_plot_bindings *bindings = w95_plot_bindings(ctx);
     bool force = !(p->flags & W95_PLOT_NO_NAVIGATION) && w95_plot_menu(ctx);
     p->flags ^= p->view->toggles;
-    s_w95_id nav = w95_mix(p->id ^ UINT64_C(0x4180b3));
+    bool navigation = !(p->flags & (W95_PLOT_NO_INPUT | W95_PLOT_NO_NAVIGATION));
 
-    if(!(p->flags & W95_PLOT_NO_INPUT) && !ctx->disabled && (unsigned)bindings->fit_key < W95_KEY_COUNT && ctx->focus == nav && w95_wm_keys(ctx) && ctx->input.key[bindings->fit_key]){
+    bool keys = navigation && w95_focus_eligible(ctx, p->outer, p->focus_options) && w95_focus_matches(ctx, p->id) && w95_wm_keys(ctx);
+
+    if(keys && !ctx->active && !ctx->input.ctrl && !ctx->input.alt && (unsigned)bindings->fit_key < W95_KEY_COUNT && ctx->input.key[bindings->fit_key]){
         force = true;
+        ctx->input.key[bindings->fit_key] = false;
     }
 
     p->hovered = w95_plot_over(ctx, p->area) && !w95_contains(p->legend, ctx->input.mx, ctx->input.my);
-    force |= p->hovered && ctx->double_click && ctx->input.pressed[W95_MOUSE_LEFT];
+    force |= navigation && p->hovered && ctx->double_click && ctx->input.pressed[W95_MOUSE_LEFT];
 
     for(int i = 0; i < 6; ++i){
         w95_axis_prepare(p, i, force);
@@ -26097,15 +27155,19 @@ void w95_plot_end(s_w95 *ctx){
         for(size_t n = p->count; n; --n){
             s_w95_plot_item *item = &p->items[n - 1];
 
-            if(item->callback == w95_plot_handle_item && !item->view->hidden && (!w95_contains(p->legend, ctx->input.mx, ctx->input.my) || ctx->active)){
+            if(item->callback == w95_plot_handle_item && !item->view->hidden){
                 w95_plot_visit(ctx, item, false);
             }
         }
 
         p->picking = false;
-        if(!(p->flags & W95_PLOT_NO_NAVIGATION)){
-            w95_plot_navigate(ctx);
-        }
+    }
+
+    if(navigation){
+        ctx->next_focus = p->focus_options;
+        w95_plot_navigate(ctx);
+    }else{
+        p->view->selecting = false;
     }
 
     if(p->flags & W95_PLOT_EQUAL){
@@ -26152,6 +27214,10 @@ void w95_plot_end(s_w95 *ctx){
 
     if(local_legend){
         w95_plot_legend(ctx, true);
+    }
+
+    if(navigation && w95_focus_registered(ctx, p->id) && w95_focus_matches(ctx, p->id) && w95_wm_keys(ctx)){
+        w95_focus_ring(ctx, w95_inset(p->outer, 2));
     }
 
     w95_subplot_after_plot(ctx);
@@ -26495,7 +27561,7 @@ static void w95_data_marker(s_w95 *ctx, const s_w95_series *s, s_w95_point p, bo
     s_w95_rect saved = ctx->clip;
 
     if(overhang && ctx->clip_depth > 0 && w95_data_visible(ctx, p, p)){
-        ctx->clip = ctx->clips[ctx->clip_depth - 1];
+        ctx->clip = ctx->clips[ctx->clip_depth - 1].draw;
     }
 
     w95_series_marker(ctx, s, p, s->color);
@@ -29812,7 +30878,7 @@ static bool w95_view3_wheel(const s_w95_view3 *view, unsigned mod){
 
 /*========================================================================*/
 
-static s_w95_viewport w95_view3_pointer(s_w95 *ctx, s_w95_id id, const s_w95_view3 *view, s_w95_rect area, s_w95_rect hit){
+static s_w95_viewport w95_view3_pointer(s_w95 *ctx, s_w95_id id, const s_w95_view3 *view, s_w95_rect area, bool pointer){
     s_w95_viewport viewport = {.bounds = area};
     const s_w95_input *in = &ctx->input;
     unsigned mod = w95_plot_modifiers(in);
@@ -29830,7 +30896,8 @@ static s_w95_viewport w95_view3_pointer(s_w95 *ctx, s_w95_id id, const s_w95_vie
         }
     }
 
-    viewport.action = w95_interact_button(ctx, id, hit, true, button);
+    bool navigable = (view->flags & W95_VIEW3_NO_INPUT) != W95_VIEW3_NO_INPUT;
+    viewport.action = w95_interact_masked(ctx, id, area, navigable, button, pointer);
 
     if(w95_view3_face(view, area, in->mx, in->my) >= 0){
         viewport.action.hovered = false;
@@ -29854,7 +30921,7 @@ s_w95_viewport w95_view3_viewport(s_w95 *ctx, const char *label, const s_w95_vie
 
     s_w95_rect area = w95_layout_slot(ctx);
 
-    return w95_view3_pointer(ctx, w95_id(ctx, label), view, area, area);
+    return w95_view3_pointer(ctx, w95_id(ctx, label), view, area, true);
 }
 
 /*========================================================================*/
@@ -29895,7 +30962,7 @@ bool w95_view3_input(s_w95_view3 *view, const s_w95 *ctx, s_w95_viewport viewpor
     s_w95_action action = viewport.action;
     s_w95_rect area = viewport.bounds;
 
-    if(!view || !ctx || action.disabled || area.w <= 0 || area.h <= 0){
+    if(!view || !ctx || action.disabled || ctx->disabled || ctx->input.unfocused || area.w <= 0 || area.h <= 0){
         return false;
     }
 
@@ -29903,6 +30970,8 @@ bool w95_view3_input(s_w95_view3 *view, const s_w95 *ctx, s_w95_viewport viewpor
     s_w95_point cursor = {input->mx, input->my};
     double size = w95_min(area.w, area.h);
     unsigned mod = w95_plot_modifiers(input);
+    s_w95_canvas_keys keys = w95_canvas_keys(input, action);
+    bool reset = action.focused && !action.pressed && !action.held && !action.released && !input->ctrl && !input->alt && input->key[W95_KEY_HOME];
     bool changed = false;
 
     if(action.pressed){
@@ -29925,22 +30994,42 @@ bool w95_view3_input(s_w95_view3 *view, const s_w95 *ctx, s_w95_viewport viewpor
             return true;
         }
 
-        if(view->drag_button == W95_MOUSE_LEFT && w95_double_clicked(ctx) && !(view->flags & W95_VIEW3_NO_RESET) && (view->flags & W95_VIEW3_NO_INPUT) != W95_VIEW3_NO_INPUT){
-            view->drag_button = W95_MOUSE_COUNT;
+        reset = view->drag_button == W95_MOUSE_LEFT && w95_double_clicked(ctx);
+    }
 
-            if(!(view->flags & W95_VIEW3_NO_ROTATE)){
-                view->rotation = view->home;
-            }
+    if(reset && !(view->flags & W95_VIEW3_NO_RESET) && (view->flags & W95_VIEW3_NO_INPUT) != W95_VIEW3_NO_INPUT){
+        view->drag_button = W95_MOUSE_COUNT;
 
-            if(!(view->flags & W95_VIEW3_NO_PAN)){
-                view->pan = (s_w95_point){0};
-            }
+        if(!(view->flags & W95_VIEW3_NO_ROTATE)){
+            view->rotation = view->home;
+        }
 
-            if(!(view->flags & W95_VIEW3_NO_ZOOM)){
-                view->zoom = 1.0;
-            }
+        if(!(view->flags & W95_VIEW3_NO_PAN)){
+            view->pan = (s_w95_point){0};
+        }
 
-            return true;
+        if(!(view->flags & W95_VIEW3_NO_ZOOM)){
+            view->zoom = 1.0;
+        }
+
+        return true;
+    }
+
+    if(keys.dx || keys.dy || keys.zoom){
+        s_w95_point center = {area.x + 0.5 * area.w, area.y + 0.5 * area.h};
+
+        if((keys.dx || keys.dy) && input->shift && !(view->flags & W95_VIEW3_NO_PAN)){
+            double rate = 0.05 * w95_view3_sensitivity(view->pan_sensitivity);
+            view->pan.x += keys.dx * rate;
+            view->pan.y += keys.dy * rate;
+            changed = true;
+        }else if((keys.dx || keys.dy) && !input->shift && !(view->flags & W95_VIEW3_NO_ROTATE)){
+            view->drag = center;
+            changed = w95_view3_drag(view, area, (s_w95_point){center.x + keys.dx * size * 0.05, center.y + keys.dy * size * 0.05});
+        }
+
+        if(keys.zoom && !(view->flags & W95_VIEW3_NO_ZOOM)){
+            changed |= w95_view3_zoom(view, area, center, keys.zoom);
         }
     }
 
@@ -33061,10 +34150,11 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
     int mx = ctx->input.mx, my = ctx->input.my;
 
     if(!(plot->flags & W95_PLOT_NO_INPUT)){
-        s_w95_rect hit = w95_contains(plot->legend, mx, my) ? (s_w95_rect){0} : area;
         bool indicator = scene->view->indicator;
         scene->view->indicator = indicator && !scene->hide_axes;
-        viewport = w95_view3_pointer(ctx, w95_mix(plot->id ^ UINT64_C(0x390e5)), scene->view, area, hit);
+        ctx->next_focus = plot->focus_options;
+        viewport = w95_view3_pointer(ctx, plot->id, scene->view, area, !w95_contains(plot->legend, mx, my));
+        ctx->next_focus = (s_w95_focus_options){0};
         w95_view3_input(scene->view, ctx, viewport);
         scene->view->indicator = indicator;
     }
@@ -33110,6 +34200,10 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
 
     if(!scene->hide_axes){
         w95_view3_foreground(ctx, &projection, &axes);
+    }
+
+    if(viewport.action.focused){
+        w95_focus_ring(ctx, w95_inset(area, 1));
     }
 
     if(viewport.action.hovered){
@@ -40358,8 +41452,13 @@ static void w95_nodes_activate(s_w95 *ctx, s_w95_nodes *e, s_w95_nodes_hit hit, 
 static void w95_nodes_drag(s_w95 *ctx, s_w95_nodes *e, s_w95_nodes_hit hit, s_w95_action a, s_w95_nodes_event *event){
     const s_w95_input *in = &ctx->input;
 
-    if((!a.held && !a.released && !a.pressed) || in->key[W95_KEY_ESCAPE]){
+    if(!a.held && !a.released && !a.pressed){
         e->drag = 0;
+        return;
+    }
+    if(e->drag && a.focused && in->key[W95_KEY_ESCAPE]){
+        e->drag = 0;
+        ctx->input.key[W95_KEY_ESCAPE] = false;
         return;
     }
 
@@ -40379,7 +41478,7 @@ static void w95_nodes_drag(s_w95 *ctx, s_w95_nodes *e, s_w95_nodes_hit hit, s_w9
         for(int i = 0; i < e->count; ++i){
             s_w95_node_item *n = &e->nodes[i];
 
-            if(n->visible == i && !(n->node.flags & W95_NODE_GROUP) && w95_overlaps(box, w95_nodes_rect(e, n))){
+            if(n->visible == i && !(n->node.flags & (W95_NODE_GROUP | W95_NODE_DISABLED)) && w95_overlaps(box, w95_nodes_rect(e, n))){
                 n->state.selected = true;
             }
         }
@@ -40403,27 +41502,85 @@ static void w95_nodes_drag(s_w95 *ctx, s_w95_nodes *e, s_w95_nodes_hit hit, s_w9
 
 /*========================================================================*/
 
-static void w95_nodes_keys(s_w95_nodes *e, const s_w95_input *in, s_w95_nodes_event *event){
-    if(in->key[W95_KEY_HOME] || in->key[W95_KEY_F]){
+static bool w95_nodes_has_selection(const s_w95_nodes *e){
+    for(int i = 0; i < e->count; ++i){
+        if(e->nodes[i].state.selected){
+            return true;
+        }
+    }
+
+    for(int i = 0; i < e->link_count; ++i){
+        if(e->links[i].selected){
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
+static void w95_nodes_keys(s_w95_nodes *e, s_w95_input *in, s_w95_action a, s_w95_nodes_event *event){
+    if(!a.focused || a.disabled || a.pressed || a.held || a.released || in->alt){
+        return;
+    }
+
+    s_w95_canvas_keys move = w95_canvas_keys(in, a);
+
+    if(move.dx || move.dy){
+        e->view.pan_x -= 16 * move.dx;
+        e->view.pan_y -= 16 * move.dy;
+    }else if(move.zoom){
+        w95_nodes_zoom(e, pow(1.15, move.zoom));
+    }else if(!in->ctrl && (in->key[W95_KEY_HOME] || in->key[W95_KEY_F])){
         w95_nodes_fit(e, in->key[W95_KEY_F]);
+        in->key[W95_KEY_HOME] = in->key[W95_KEY_F] = false;
+    }else if(!in->ctrl && (in->key[W95_KEY_ENTER] || in->key[W95_KEY_SPACE])){
+        //<----- keyboard activation follows the selection even when the pointer is over another node.
+        for(int i = 0; i < e->count; ++i){
+            s_w95_node_item *node = &e->nodes[i];
+
+            if(!node->state.selected || node->visible != i || (node->node.flags & W95_NODE_DISABLED)){
+                continue;
+            }
+
+            if(in->key[W95_KEY_ENTER]){
+                *event = (s_w95_nodes_event){.node = node->node.id, .command = W95_NODES_OPEN, .position = {node->state.x, node->state.y}};
+                in->key[W95_KEY_ENTER] = false;
+            }else{
+                node->state.collapsed = !node->state.collapsed;
+                w95_nodes_measure(e);
+                in->key[W95_KEY_SPACE] = false;
+            }
+
+            break;
+        }
     }else if(in->ctrl && in->key[W95_KEY_A]){
         for(int i = 0; i < e->count; ++i){
-            e->nodes[i].state.selected = e->nodes[i].visible == i;
+            e->nodes[i].state.selected = e->nodes[i].visible == i && !(e->nodes[i].node.flags & W95_NODE_DISABLED);
         }
 
         e->retrace = true;
-    }else if(in->key[W95_KEY_ESCAPE]){
+        in->key[W95_KEY_A] = false;
+    }else if(in->key[W95_KEY_ESCAPE] && w95_nodes_has_selection(e)){
         w95_nodes_clear_selection(e);
+        in->key[W95_KEY_ESCAPE] = false;
+    }else if(!e->action || e->mode != W95_NODES_EDIT){
+        return;
     }else if(in->key[W95_KEY_DELETE]){
         event->command = W95_NODES_DELETE;
+        in->key[W95_KEY_DELETE] = false;
     }else if(in->key[W95_KEY_INSERT]){
         event->command = W95_NODES_ADD;
+        in->key[W95_KEY_INSERT] = false;
     }else if(in->ctrl){
         static const e_w95_key keys[] = {W95_KEY_C, W95_KEY_X, W95_KEY_V, W95_KEY_D, W95_KEY_Z, W95_KEY_Y};
 
         for(int i = 0; i < 6; ++i){
             if(in->key[keys[i]]){
                 event->command = (e_w95_nodes_command)(W95_NODES_COPY + i);
+                in->key[keys[i]] = false;
+                break;
             }
         }
     }
@@ -40590,7 +41747,7 @@ static void w95_nodes_text(s_w95 *ctx, int x, int y, const char *text, s_w95_col
 
 /*========================================================================*/
 
-static void w95_nodes_content(s_w95 *ctx, s_w95_nodes *e, const s_w95_node_item *n, s_w95_rect r){
+static void w95_nodes_content(s_w95 *ctx, s_w95_nodes *e, const s_w95_node_item *n, s_w95_rect r, bool pointed){
     const s_w95_node *node = &n->node;
     char key[32];
     snprintf(key, sizeof(key), "node-%llu", (unsigned long long)node->id);
@@ -40602,15 +41759,24 @@ static void w95_nodes_content(s_w95 *ctx, s_w95_nodes *e, const s_w95_node_item 
 
     bool disabled = ctx->disabled;
     bool editable = !disabled && !(node->flags & W95_NODE_DISABLED) && e->mode == W95_NODES_EDIT;
+    bool covered = editable && !pointed && !ctx->wm.discard_mouse && !ctx->wm.popup && w95_contains(slot, ctx->input.mx, ctx->input.my);
+    s_w95_id capture = ctx->active;
     s_w95_input input = ctx->input;
 
     if(!editable){
         ctx->disabled = true;
-        ctx->input = (s_w95_input){.time = input.time, .mx = -1, .my = -1};
+        ctx->input = (s_w95_input){.time = input.time, .mx = -1, .my = -1, .unfocused = input.unfocused};
+    }else if(covered){
+        //<----- nodes paint back to front. only the topmost embedded control can take a press.
+        ctx->wm.discard_mouse = true;
     }
 
     node->content(ctx, node->id, editable, node->user);
     ctx->disabled = disabled;
+
+    if(covered && (!capture || ctx->active)){
+        ctx->wm.discard_mouse = false;
+    }
 
     if(!editable){
         ctx->input = input;
@@ -40672,10 +41838,6 @@ static void w95_nodes_draw_node(s_w95 *ctx, s_w95_nodes *e, int index, s_w95_nod
         w95_outline(ctx, w95_inset(r, -2), border);
     }
 
-    if(s->selected && z >= 0.5){
-        w95_focus_ring(ctx, w95_inset(r, -4));
-    }
-
     if(z >= 0.52 && w95_push_clip(ctx, w95_inset(r, pad))){
         int x = r.x + w95_nodes_int(7 * z);
 
@@ -40701,7 +41863,7 @@ static void w95_nodes_draw_node(s_w95 *ctx, s_w95_nodes *e, int index, s_w95_nod
                 w95_nodes_text(ctx, x, r.y + w95_nodes_int(n->body_y * z), node->body, text, z);
 
                 if(node->content && z >= 1){
-                    w95_nodes_content(ctx, e, n, r);
+                    w95_nodes_content(ctx, e, n, r, hit.node == index && hit.content);
                 }
             }
 
@@ -40818,8 +41980,9 @@ void w95_node_editor(s_w95 *ctx, const char *label, s_w95_nodes *e){
     }
 
     e->rect = w95_layout_slot(ctx);
+    s_w95_id id = w95_id(ctx, label);
 
-    if(!w95_push_clip(ctx, e->rect)){
+    if(!id || !w95_push_clip(ctx, e->rect)){
         return;
     }
     if(!w95_push_id(ctx, label)){
@@ -40827,6 +41990,7 @@ void w95_node_editor(s_w95 *ctx, const char *label, s_w95_nodes *e){
         return;
     }
 
+    ctx->path[ctx->id_depth - 1] = id;
     e->view.zoom = w95_nodes_scale(e, e->view.zoom);
     w95_nodes_measure(e);
 
@@ -40839,9 +42003,9 @@ void w95_node_editor(s_w95 *ctx, const char *label, s_w95_nodes *e){
     bool inside = !ctx->disabled && w95_contains(ctx->clip, in->mx, in->my) && w95_wm_hit(ctx);
     bool map = inside && w95_contains(w95_nodes_map(e), in->mx, in->my);
     s_w95_nodes_hit hit = inside && !map ? w95_nodes_pick(e, in->mx, in->my) : (s_w95_nodes_hit){.node = -1, .port = -1, .link = -1};
-    bool content = hit.content && e->mode == W95_NODES_EDIT && !(e->nodes[hit.node].node.flags & W95_NODE_DISABLED);
-    s_w95_id id = w95_id(ctx, "Canvas");
-    s_w95_action a = w95_interact(ctx, id, content && !e->drag ? (s_w95_rect){0} : e->rect, true);
+    bool content = hit.content && e->mode == W95_NODES_EDIT;
+    bool locked = hit.node >= 0 && (e->nodes[hit.node].node.flags & W95_NODE_DISABLED);
+    s_w95_action a = w95_interact_masked(ctx, id, e->rect, true, W95_MOUSE_LEFT, (!content && !locked) || ctx->active == id);
     s_w95_nodes_event event = {.node = w95_nodes_at(e, hit.node), .link = w95_nodes_link_at(e, hit.link), .position = w95_nodes_graph(e, point)};
 
     if(a.hovered && in->wheel_y && !e->drag){
@@ -40854,9 +42018,12 @@ void w95_node_editor(s_w95 *ctx, const char *label, s_w95_nodes *e){
     }
 
     w95_nodes_drag(ctx, e, hit, a, &event);
+    w95_nodes_keys(e, &ctx->input, a, &event);
 
-    if(a.focused && !a.disabled){
-        w95_nodes_keys(e, in, &event);
+    if(a.focused && (e->drag || w95_nodes_has_selection(e))){
+        w95_focus_inline(ctx, id);
+    }else if(e->mode == W95_NODES_EDIT){
+        w95_focus_editor(ctx, id, true);
     }
 
     if(a.hovered && (e->hover_node != hit.node || e->hover_port != hit.port || e->hover_link != hit.link)){
@@ -40879,7 +42046,28 @@ void w95_node_editor(s_w95 *ctx, const char *label, s_w95_nodes *e){
     }
 
     w95_nodes_draw(ctx, e, hit);
-    w95_nodes_menu(ctx, e, &event, a.hovered && !map);
+    bool keyboard_menu = a.focused && w95_context_key(ctx);
+
+    if(keyboard_menu){
+        e->menu = (s_w95_nodes_event){.position = w95_nodes_graph(e, (s_w95_point){e->rect.x, e->rect.y})};
+
+        for(int i = 0; i < e->count; ++i){
+            const s_w95_node_item *node = &e->nodes[i];
+
+            if(node->state.selected && node->visible == i && !(node->node.flags & W95_NODE_DISABLED)){
+                e->menu.node = node->node.id;
+                e->menu.position = (s_w95_point){node->state.x, node->state.y};
+                break;
+            }
+        }
+    }
+
+    w95_nodes_menu(ctx, e, &event, keyboard_menu || (a.hovered && !map));
+
+    if(a.focused && w95_focus_matches(ctx, id) && w95_wm_keys(ctx)){
+        w95_focus_ring(ctx, w95_inset(e->rect, 2));
+    }
+
     w95_pop_id(ctx);
     w95_pop_clip(ctx);
 
@@ -43063,6 +44251,10 @@ struct s_w95_glfw{
     GLFWcharfun old_char;
     GLFWmousebuttonfun old_button;
     GLFWscrollfun old_scroll;
+#ifndef __EMSCRIPTEN__
+    GLFWwindowfocusfun old_focus;
+    bool lost_focus;
+#endif
     GLFWcursor *cursors[W95_CURSOR_COUNT];
     double wheel_x;
     double wheel_y;
@@ -43245,6 +44437,25 @@ static void w95_glfw_scroll_event(GLFWwindow *window, double dx, double dy){
 
 /*========================================================================*/
 
+#ifndef __EMSCRIPTEN__
+//<----- remember a loss followed by a regain in the same event poll.
+static void w95_glfw_focus_event(GLFWwindow *window, int focused){
+    s_w95_glfw *b = w95_glfw_find(window);
+
+    if(!b){
+        return;
+    }
+
+    b->lost_focus |= !focused;
+
+    if(b->old_focus){
+        b->old_focus(window, focused);
+    }
+}
+#endif
+
+/*========================================================================*/
+
 static const char *w95_glfw_clipboard_get(void *user){
     return glfwGetClipboardString((GLFWwindow *)user);
 }
@@ -43320,6 +44531,9 @@ s_w95_glfw *w95_glfw_attach(GLFWwindow *window, s_w95 *ctx){
     b->old_char = glfwSetCharCallback(window, w95_glfw_char_event);
     b->old_button = glfwSetMouseButtonCallback(window, w95_glfw_button_event);
     b->old_scroll = glfwSetScrollCallback(window, w95_glfw_scroll_event);
+#ifndef __EMSCRIPTEN__
+    b->old_focus = glfwSetWindowFocusCallback(window, w95_glfw_focus_event);
+#endif
     w95_set_platform(ctx, (s_w95_platform){window, w95_glfw_clipboard_get, w95_glfw_clipboard_set});
 
     return b;
@@ -43362,6 +44576,14 @@ void w95_glfw_detach(s_w95_glfw *b){
     if(scroll != w95_glfw_scroll_event){
         glfwSetScrollCallback(b->window, scroll);
     }
+
+#ifndef __EMSCRIPTEN__
+    GLFWwindowfocusfun focus = glfwSetWindowFocusCallback(b->window, b->old_focus);
+
+    if(focus != w95_glfw_focus_event){
+        glfwSetWindowFocusCallback(b->window, focus);
+    }
+#endif
 
     if(b->ctx->platform.user == b->window && b->ctx->platform.get_clipboard == w95_glfw_clipboard_get){
         w95_set_platform(b->ctx, b->previous_platform);
@@ -43429,23 +44651,22 @@ void w95_glfw_begin(s_w95_glfw *b, int scale){
     bool focused = glfwGetWindowAttrib(b->window, GLFW_FOCUSED) != 0;
 #endif
 
-    if(!focused){
-        for(int i = 0; i < W95_MOUSE_COUNT; ++i){
-            in->released[i] |= in->down[i];
-            in->down[i] = false;
-            in->pressed[i] = false;
-        }
+    bool lost = !focused;
+#ifndef __EMSCRIPTEN__
+    lost |= b->lost_focus;
+    b->lost_focus = false;
+#endif
 
-        memset(in->key, 0, sizeof(in->key));
-        memset(in->key_down, 0, sizeof(in->key_down));
-        in->alt = in->ctrl = in->shift = false;
-        in->mx = in->my = -1;
-        in->wheel_x = in->wheel_y = 0;
-        in->text[0] = '\0';
+    if(lost){
+        b->wheel_x = b->wheel_y = 0;
+        *in = (s_w95_input){.time = in->time, .unfocused = true};
+    }else{
+        in->unfocused = false;
     }
 
     w95_glfw_cursor(b);
     w95_begin_frame(b->ctx, width, height, in);
+    b->ctx->layout_pending |= lost && focused;
     b->mods = 0;
     b->text_size = 0;
     in->text[0] = '\0';

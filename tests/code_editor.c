@@ -369,6 +369,58 @@ static void code_test_incremental_layout(void){
 
 /*========================================================================*/
 
+static void code_test_focus(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_code *doc = w95_code_create("source", NULL);
+    char clip[64] = "";
+    s_w95_code_options opt = {.flags = W95_CODE_DEFAULT | W95_CODE_READ_ONLY};
+    s_w95_shortcut copy = {.assigned = true, .ctrl = true, .key = W95_KEY_C};
+    s_w95_input frames[] = {
+        {0},
+        {.ctrl = true, .key = {[W95_KEY_A] = true}},
+        {.ctrl = true, .key = {[W95_KEY_C] = true}},
+        {.key = {[W95_KEY_TAB] = true}},
+        {.ctrl = true, .key = {[W95_KEY_C] = true}},
+        {.shift = true, .key = {[W95_KEY_TAB] = true}},
+        {.key = {[W95_KEY_ENTER] = true}},
+        {.ctrl = true, .key = {[W95_KEY_TAB] = true}}
+    };
+    assert(ctx && doc);
+    w95_set_platform(ctx, (s_w95_platform){clip, code_clip_get, code_clip_set});
+
+    for(size_t frame = 0; frame < sizeof(frames) / sizeof(frames[0]); ++frame){
+        w95_begin_frame(ctx, 360, 240, &frames[frame]);
+        bool command = w95_accelerator(ctx, copy);
+
+        if(!frame){
+            w95_focus_next(ctx);
+        }
+
+        if(frame == 5){
+            opt.flags &= ~W95_CODE_READ_ONLY;
+        }
+
+        test_layout_fixture(ctx, (s_w95_rect){10, 10, 320, 170});
+        bool changed = w95_code_editor(ctx, "Source", doc, &opt);
+        s_w95_id source = w95_last_widget_id(ctx);
+        test_layout_fixture(ctx, (s_w95_rect){10, 188, 100, 26});
+        assert(!w95_button_ex(ctx, "OK", W95_BUTTON_DEFAULT));
+        s_w95_id ok = w95_last_widget_id(ctx);
+        assert(!w95_accelerator(ctx, copy));
+        w95_end_frame(ctx);
+
+        assert(!w95_error(ctx) && command == (frame == 4));
+        assert(changed == (frame == 6));
+        assert(w95_focused_widget(ctx) == (frame == 3 || frame == 4 || frame == 7 ? ok : source));
+    }
+
+    assert(!strcmp(clip, "source") && !strcmp(w95_code_text(doc), "\n"));
+    w95_code_destroy(doc);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 void test_code_editor(void){
     unsigned state = 0;
     e_w95_code_token token = W95_CODE_PLAIN;
@@ -380,6 +432,7 @@ void test_code_editor(void){
     code_test_model();
     code_test_allocation();
     code_test_input();
+    code_test_focus();
     code_test_large();
     code_test_incremental_layout();
 }

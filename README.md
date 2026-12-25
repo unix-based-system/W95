@@ -4,7 +4,7 @@ A single-header, immediate-mode GUI library written in C99. Each frame, the appl
 
 > Classic and dark Windows 95 controls, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
 
-[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Themes](#runtime-themes) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
 
@@ -167,7 +167,7 @@ A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W
 
 ## Run the demo in a browser
 
-The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?gallery`, `?scene`, `?axes`, `?widgets`, `?images`, `?sheet` or `?nodes` to open an example directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
+The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?focus`, `?gallery`, `?scene`, `?axes`, `?widgets`, `?images`, `?sheet` or `?nodes` to open an example directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
 
 To build locally, activate the Emscripten SDK (the Pages build uses 4.0.22), then run the following commands. [Emscripten installation guide](https://emscripten.org/docs/getting_started/downloads.html)
 
@@ -189,6 +189,82 @@ Open [localhost:8000](http://localhost:8000/) to try the build. The Pages workfl
 
 The Widget Gallery's **Properties and time** page lets you edit the sample window, reset individual properties, and enter a time or duration. **Toolbars and paths** demonstrates command buttons and breadcrumb navigation. In **Reordering and logs**, drag rows or move them with Ctrl+Up/Down, then try severity filters, text search, and follow mode in the log viewer.
 
+## Focus and keyboard navigation
+
+Run `build/demo --focus`, choose **Widget Gallery → Focus management** or [try it in the browser](https://unix-based-system.github.io/W95/?focus). Press **Alt+N**, type a name, then enable Phone or reverse the field order. Open **Contact Notes** and cycle through the windows. The form shows which field has focus, counts visits and displays mouse capture during a drag. **Reset contact** opens a modal confirmation. [Showcase source](demos/widgets/demo_widget_focus.h)
+
+Each context tracks one keyboard target, its owning surface and one captured mouse button. Clicking a title, client or control raises the window. Returning to a child or floating window restores its last eligible control. Closing, minimizing or omitting the front window exposes the next available one. A popup takes priority over its parent, and the top modal blocks the desktop and earlier windows. A tab strip is one stop. Arrow keys stay on the strip, while returning to a page by mouse or changing pages from an editor can restore its last field.
+
+| Keys | Action |
+| --- | --- |
+| Tab / Shift+Tab | Move forward / backward through the active window, desktop or popup. Traversal wraps. Leaving a dropdown list dismisses it without committing a highlighted choice. |
+| Ctrl+Tab / Ctrl+Shift+Tab | Leave an editable code editor or spreadsheet that uses Tab internally. A shortcut editor in recording mode takes the combination itself. |
+| Ctrl+F6 / Ctrl+Shift+F6 | Cycle through non-minimized MDI windows in creation slot order, forward / backward. |
+| Enter / Space | Activate a focused button or choice. Enter in a single-line field can invoke the default button. Multiline and inline editors keep their editing keys. |
+| Escape | Dismiss a popup or submenu, cancel an inline edit or invoke a dialog's cancel button. |
+| Alt, F10, Alt+letter | Open the menu bar, select a menu mnemonic or invoke a control's assigned mnemonic. Arrow keys navigate menus. |
+| Shift+F10 | Open a context menu whose target contains the focused control, or open a focused plot's options. |
+| Arrows, Home / End | Change tabs, adjust values, resize a splitter or navigate lists, trees, tables and scrollbars. Radio arrows cycle through choices sharing the same selection variable in that window. |
+| Arrows, Page Up / Page Down | Pan a focused 2D plot or node canvas and zoom in / out. F fits a plot by default. Arrows nudge focused plot handles. Home / F fit all / selected nodes, Enter requests Open and Space folds or unfolds a selected node. |
+| 3D arrows, Shift+arrows, Page Up / Page Down, Home | Rotate, pan, zoom or reset the focused camera, subject to camera locks. |
+
+### Focus API
+
+| Calls | Use |
+| --- | --- |
+| `w95_focused_window(ctx)`, `w95_window_id(title)`, `w95_window_is_active(ctx, title)` | Compare an MDI window's stable ID or query its active state by full title. Zero denotes the desktop or no active window. |
+| `w95_set_window_focus(ctx, title)`, `w95_window_raise(ctx, title)` | Restore and raise a known window. The setter returns success and accepts `NULL` to clear window focus. Active modal and popup boundaries still apply. |
+| `w95_last_widget_id(ctx)`, `w95_focused_widget(ctx)`, `w95_widget_is_focused(ctx, id)` | Save the last submitted focus target's ID, get the current ID or test a specific ID. Zero means no widget. Use `w95_plot_id(ctx)` during a plot for its canvas. |
+| `w95_set_widget_focus(ctx, id)` | Focus a registered target and activate its window. Returns false for unavailable targets. Pass zero to clear just the widget. |
+| `w95_focus_next(ctx)`, `w95_request_focus(ctx, id)` | Focus the next control submitted this frame, or request an ID for the next frame. A pending request lasts one frame. |
+| `w95_set_next_focusable(ctx, enabled)`, `w95_set_next_tab_order(ctx, order)` | Configure the next control. A mouse-only button still clicks. Lower integer orders come first, with zero by default and submission order breaking ties. |
+| `w95_set_keyboard_navigation(ctx, enabled)` | Persistently enable or disable automatic Tab traversal, MDI cycling and radio / tab-strip arrow traversal for this context. |
+| `w95_set_next_mnemonic(ctx, key)`, `w95_accelerator(ctx, shortcut)` | Assign Alt+A through Alt+Z or check and consume an exact `s_w95_shortcut` in the active surface. Menu shortcut strings are display captions. |
+| `w95_focus_gained(ctx, id)`, `w95_focus_lost(ctx, id)`, `w95_window_focus_gained(ctx, title)`, `w95_window_focus_lost(ctx, title)` | Compare current focus with the previous completed frame. Query after `w95_end_frame` for the final outcome, including omissions and late window changes. |
+| `w95_clear_focus(ctx)`, `w95_restore_focus(ctx)` | Close the popup, cancel capture and clear focus while retaining any modal barrier. Restore returns whether the previous target is available. |
+| `w95_mouse_capture(ctx)`, `w95_wants_mouse(ctx)`, `w95_wants_keyboard(ctx)` | Inspect the captured ID or zero, and decide which host events belong to the GUI after submission. Hover can request the mouse without capturing a button. |
+
+### A keyboard-accessible form
+
+Submit this function inside the active window each frame. Keep the text buffer in application state. The shortcut and default button share one save path. A failed validation queues a return to the field.
+
+```c
+/*========================================================================*/
+
+static bool contact_form(s_w95 *ctx, char *name, size_t capacity, bool appearing, bool *open){
+    if(appearing){
+        w95_focus_next(ctx);
+    }
+
+    w95_label(ctx, "Name (Alt+N)");
+    w95_set_next_mnemonic(ctx, W95_KEY_N);
+    w95_set_next_tab_order(ctx, -1);
+    w95_edit(ctx, "Name##contact", name, capacity, false);
+    s_w95_id field = w95_last_widget_id(ctx);
+
+    bool save = w95_button_ex(ctx, "Save", W95_BUTTON_DEFAULT);
+    save |= w95_accelerator(ctx, (s_w95_shortcut){.key = W95_KEY_S, .ctrl = true, .assigned = true});
+
+    if(w95_button_ex(ctx, "Cancel", W95_BUTTON_CANCEL)){
+        *open = false;
+        return false;
+    }
+
+    if(save && !name[0]){
+        w95_request_focus(ctx, field);
+        return false;
+    }
+
+    return save;
+}
+```
+
+Generate each custom ID once. Calling `w95_id` again consumes another occurrence. Equal labels are distinct in submission order. Use `w95_push_id` with a stable application key when rows can move, or use distinct hidden suffixes such as `"Edit##account"`. Use unique full window titles, including a suffix when captions repeat.
+
+Tab uses the previous frame's eligible controls in nested submission order across grids, groups and splitter panes. Disabled controls, hidden pages and controls clipped out of non-scrollable regions are excluded. Submitting offscreen controls in scrollable content lets W95 reveal them. Allow another frame when `w95_layout_pending(ctx)` is true. Virtualized controls handle their own row selection and scrolling.
+
+A custom backend sets `input.unfocused = true` while the host is inactive. W95 cancels drags without generating clicks, dismisses popups, hides focus indicators and stops requesting input. A still-eligible field resumes on return. The GLFW adapter supplies this state. Rebuild all translation units for the extended `s_w95_input`. See [routing and frame timing](API.md#focus-and-capture), [review and coverage](docs/focus.md) and [frame-by-frame tests](tests/focus.c).
+
 ## Widget showcase
 
 Open the live gallery and try the controls directly.
@@ -198,7 +274,7 @@ build/demo --widgets
 build/demo --widgets --scale 2
 ```
 
-The gallery contains **26 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
+The gallery contains **27 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
 
 ### Widget screenshots
 
@@ -211,7 +287,7 @@ Captured from the current renderer with the embedded antialiased font and gradie
 | ![Expandable tree and split panes](docs/widgets/widget-08.png) | ![Property inspector and time fields](docs/widgets/widget-13.png) |
 
 <details>
-<summary>Browse all 26 widget families in classic and dark</summary>
+<summary>Browse all 27 widget families in classic and dark</summary>
 
 #### Display
 
@@ -368,6 +444,12 @@ Captured from the current renderer with the embedded antialiased font and gradie
 | Classic | Dark |
 | --- | --- |
 | ![PNG and JPEG in classic](docs/widgets/widget-25.png) | ![PNG and JPEG in dark](docs/widgets/widget-25-dark.png) |
+
+#### Focus management
+
+| Classic | Dark |
+| --- | --- |
+| ![Contact form with Name focused in classic](docs/widgets/focus.png) | ![Contact form with Name focused in dark](docs/widgets/focus-dark.png) |
 
 </details>
 
@@ -1304,13 +1386,14 @@ The following names match the gallery's selectors.
 | `make test-image-config` | Build and run 33 combinations with a C99 compiler, C++11 linker and Python 3. |
 | `make test-image-interop` | Independent decoding and encoding checks using Python and Pillow. Use `IMAGE_FILES="photo.png photo.jpg"` to include local inputs. |
 | `make test-gl` | Surfaceless Mesa/EGL framebuffer readback, texture upload, heatmap cells and thin-line coverage at two scales, and restoration of host OpenGL state. Also requires EGL development headers, available as `libegl-dev` on Debian and Ubuntu. |
+| `make test-glfw-focus` | Optional headless GLFW 3.4 check for lost focus, rapid regain, drag cancellation and host callback restoration. |
 | `make smoke` | Renders three frames each of Desktop Explorer and the integrated Node Editor in hidden GLFW windows and checks for errors. |
 | `make widgets-smoke` | Renders all widget families in a hidden GLFW window at two GUI scales, including the combined workspace. |
 | `make gallery-smoke` | Opens a hidden GLFW window, exercises the gallery examples at two window sizes and GUI scales, and checks the emitted geometry and OpenGL status. Also starts a compact dark survey at 2× scale. |
 | `make clean` | Remove the root `demo` executable and known Makefile outputs from the selected build directory. |
 | `make distclean` | Delete the root `demo` executable and the entire default `build/` directory, including any local files inside it. Refuses custom `BUILD` paths. |
 
-The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the strict build in a fresh output directory, run `make BUILD=build/strict CFLAGS='-O2 -Werror' all test test-gl`. Verification covers Linux x86-64 with GCC and Clang, Chrome with WebAssembly and WebGL 2, and Windows x86-64 object compilation with MinGW-w64. Windows runtime, macOS, 32-bit x86 and ARM targets were not tested in this update. [Verification record](docs/verification.md)
+The Linux build enables `-std=c99 -Wall -Wextra -Wpedantic`. To reproduce the strict build in a fresh output directory, run `make BUILD=build/strict CFLAGS='-O2 -Werror' all test test-gl`. The [focus review](docs/focus.md) covers the input tests and Windows x86 and x86-64 object builds. The [earlier verification record](docs/verification.md) covers GCC, Clang, WebAssembly and WebGL 2. Windows runtime, macOS and ARM remain unverified.
 
 For memory-safety checks on a supported C compiler, build the public-header suite with instrumentation.
 

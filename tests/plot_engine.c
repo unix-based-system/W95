@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "layout_fixture.h"
 #include <assert.h>
 #include <float.h>
 #include <math.h>
@@ -154,6 +155,81 @@ static void test_plot_navigation(s_w95 *ctx){
     bindings->pan_button = W95_MOUSE_LEFT;
 }
 
+typedef struct{
+    s_w95_id id;
+    s_w95_range x;
+    unsigned flags;
+} s_focus_plot;
+
+/*========================================================================*/
+
+static void plot_pair_frame(s_w95 *ctx, s_focus_plot pair[2], s_w95_input input){
+    const double points[] = {2, 4};
+    w95_begin_frame(ctx, 600, 240, &input);
+
+    for(int i = 0; i < 2; ++i){
+        test_layout_fixture(ctx, (s_w95_rect){300 * i, 0, 300, 240});
+        assert(w95_plot_begin(ctx, "Scope", W95_PLOT_NO_LEGEND | pair[i].flags));
+        pair[i].id = w95_plot_id(ctx);
+        w95_plot_axis(ctx, false, 0, (s_w95_axis){.flags = W95_AXIS_MANUAL, .range = {0, 10}});
+        assert(w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "trace"}, w95_xy(points, points, 2), (s_w95_plot_options){0}));
+        w95_plot_end(ctx);
+        pair[i].x = w95_plot_range(ctx, false, 0);
+    }
+
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+    assert(pair[0].id && pair[1].id && pair[0].id != pair[1].id);
+}
+
+/*========================================================================*/
+
+static void test_plot_focus(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_focus_plot pair[2] = {0};
+    assert(ctx);
+    plot_pair_frame(ctx, pair, (s_w95_input){0});
+    plot_pair_frame(ctx, pair, (s_w95_input){.key[W95_KEY_TAB] = true});
+    assert(w95_focused_widget(ctx) == pair[0].id);
+    plot_pair_frame(ctx, pair, (s_w95_input){.mx = 480, .my = 120, .key[W95_KEY_PAGE_UP] = true});
+    assert(fabs(pair[0].x.max - pair[0].x.min - 8) < 1e-10 && pair[1].x.max == 10);
+    plot_pair_frame(ctx, pair, (s_w95_input){.ctrl = true, .key[W95_KEY_F] = true});
+    assert(fabs(pair[0].x.max - 9) < 1e-10);
+    plot_pair_frame(ctx, pair, (s_w95_input){.key[W95_KEY_F] = true});
+    assert(pair[0].x.max < 5 && pair[1].x.max == 10);
+    plot_pair_frame(ctx, pair, (s_w95_input){.key[W95_KEY_TAB] = true});
+    assert(w95_focused_widget(ctx) == pair[1].id);
+    plot_pair_frame(ctx, pair, (s_w95_input){.key[W95_KEY_RIGHT] = true});
+    assert(fabs(pair[1].x.min - 1) < 1e-10);
+
+    //<----- a plot menu owns tab, wheel and keyboard input until dismissed.
+    s_w95_range left = pair[0].x;
+    plot_pair_frame(ctx, pair, (s_w95_input){.mx = 410, .my = 70, .pressed[W95_MOUSE_RIGHT] = true});
+    assert(w95_wants_keyboard(ctx) && !w95_widget_is_focused(ctx, pair[1].id));
+    plot_pair_frame(ctx, pair, (s_w95_input){.key[W95_KEY_TAB] = true});
+    assert(w95_focused_widget(ctx) && !w95_widget_is_focused(ctx, pair[0].id) && !w95_widget_is_focused(ctx, pair[1].id));
+    plot_pair_frame(ctx, pair, (s_w95_input){.mx = 150, .my = 100, .wheel_y = 1, .key[W95_KEY_RIGHT] = true});
+    assert(fabs(pair[1].x.min - 1) < 1e-10 && pair[0].x.min == left.min && pair[0].x.max == left.max);
+    plot_pair_frame(ctx, pair, (s_w95_input){.key[W95_KEY_ESCAPE] = true});
+    assert(w95_widget_is_focused(ctx, pair[1].id));
+
+    //<----- drag across the other plot. its wheel and keys must not change its range.
+    plot_pair_frame(ctx, pair, (s_w95_input){.mx = 160, .my = 100, .pressed = {true}, .down = {true}, .time = 10});
+    assert(w95_mouse_capture(ctx) == pair[0].id);
+    plot_pair_frame(ctx, pair, (s_w95_input){.mx = 440, .my = 100, .down = {true}, .wheel_y = 1, .key[W95_KEY_LEFT] = true});
+    assert(fabs(pair[1].x.min - 1) < 1e-10 && pair[0].x.min < 0);
+    double before = pair[0].x.min;
+    plot_pair_frame(ctx, pair, (s_w95_input){.unfocused = true, .mx = 460, .my = 100, .down = {true}});
+    assert(!w95_mouse_capture(ctx) && !w95_wants_keyboard(ctx) && pair[0].x.min == before);
+    plot_pair_frame(ctx, pair, (s_w95_input){.mx = 500, .my = 100, .released = {true}});
+    assert(pair[0].x.min == before);
+    pair[0].flags = W95_PLOT_NO_INPUT;
+    pair[1].flags = W95_PLOT_NO_NAVIGATION;
+    plot_pair_frame(ctx, pair, (s_w95_input){.key[W95_KEY_RIGHT] = true});
+    assert(!w95_focused_widget(ctx) && pair[0].x.min == before && fabs(pair[1].x.min - 1) < 1e-10);
+    w95_destroy(ctx);
+}
+
 /*========================================================================*/
 
 static void test_plot_controls(s_w95 *ctx){
@@ -221,10 +297,11 @@ static void test_drag_tools(s_w95 *ctx){
     for(int kind = W95_DRAG_POINT; kind <= W95_DRAG_RECT; ++kind){
         s_w95_point a = {2, 4}, b = {7, 6};
         s_w95_point start = kind == W95_DRAG_RECT ? b : a;
+        s_w95_point released = {0};
         double px = 0, py = 0;
         s_w95_input input = {0};
 
-        for(int frame = 0; frame < 4; ++frame){
+        for(int frame = 0; frame < 5; ++frame){
             if(frame == 1){
                 input = (s_w95_input){.mx = (int)round(px), .my = (int)round(py), .time = 20 + kind, .down = {true}, .pressed = {true}};
             }else if(frame == 2){
@@ -234,6 +311,9 @@ static void test_drag_tools(s_w95 *ctx){
             }else if(frame == 3){
                 input.down[0] = false;
                 input.released[0] = true;
+            }else if(frame == 4){
+                released = a;
+                input = (s_w95_input){.key[W95_KEY_RIGHT] = true, .key[W95_KEY_UP] = true};
             }
 
             w95_begin_frame(ctx, 400, 240, &input);
@@ -255,11 +335,14 @@ static void test_drag_tools(s_w95 *ctx){
             assert(!w95_error(ctx));
         }
 
+        assert(kind == W95_DRAG_Y ? a.x == released.x : a.x > released.x);
+        assert(kind == W95_DRAG_X ? a.y == released.y : a.y > released.y);
+
         if(kind == W95_DRAG_RECT){
-            assert(a.x == 2 && a.y == 4 && b.x > 7 && b.y > 6);
+            assert(released.x == 2 && released.y == 4 && b.x > 7 && b.y > 6);
         }else{
-            assert(kind == W95_DRAG_Y ? a.x == 2 : a.x > 2);
-            assert(kind == W95_DRAG_X ? a.y == 4 : a.y > 4);
+            assert(kind == W95_DRAG_Y ? released.x == 2 : released.x > 2);
+            assert(kind == W95_DRAG_X ? released.y == 4 : released.y > 4);
         }
     }
 }
@@ -271,6 +354,7 @@ void test_plot_engine(void){
     assert(ctx);
     test_plot_math(ctx);
     test_plot_navigation(ctx);
+    test_plot_focus();
     test_drag_tools(ctx);
     test_plot_controls(ctx);
     w95_destroy(ctx);

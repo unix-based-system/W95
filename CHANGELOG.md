@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Focus and input routing
+
+- Added [focus queries, requests, navigation options and events](README.md#focus-and-keyboard-navigation) with an interactive `--focus` gallery page. Added Ctrl+F6 window cycling, per-window and tab-page restoration, nested scrolling to newly focused controls and F10 / Shift+F10 menu access.
+- Unified capture and keyboard routing for dialogs, editors, tables, graphs and plots. Added `W95_BUTTON_CANCEL`, default-button activation, explicit mnemonics, accelerator dispatch and keyboard camera and canvas navigation.
+- Rebuild consumers for the new `s_w95_input.unfocused` field. Custom backends set it during host focus loss. The GLFW adapter now cancels capture on blur.
+
 ### Appearance and widgets
 
 - Added [per-context themes](docs/themes.md) with built-in classic and dark colors, custom registration, runtime switching and nested style scopes. Classic remains the default. Appearance previews the built-ins and Spruce on desktop and WebAssembly. The View menu also toggles dark mode.

@@ -2,7 +2,7 @@
 
 The public declarations appear at the beginning of the header. GUI functions take an explicit `s_w95 *ctx`. Spreadsheet model functions operate directly on an `s_w95_sheet`. Coordinates are integer logical pixels with the origin at the desktop’s upper left. A rectangle includes its left and top edges and ends just before `x + w` and `y + h`. [Public declarations](w95.h)
 
-[Build options](#build-options) · [Themes](#themes-and-style-scopes) · [Controls](#controls) · [Tables](#tables) · [Nodes](#node-editor) · [Plotting](#plotting) · [Scalar colors and legends](#scalar-colors-markers-and-legends) · [3D scenes](#interactive-3d-scenes) · [Export](#plot-and-geometry-export) · [Adapters](#platform-and-rendering-adapters)
+[Build options](#build-options) · [Focus](#focus-and-capture) · [Themes](#themes-and-style-scopes) · [Controls](#controls) · [Tables](#tables) · [Nodes](#node-editor) · [Plotting](#plotting) · [Scalar colors and legends](#scalar-colors-markers-and-legends) · [3D scenes](#interactive-3d-scenes) · [Export](#plot-and-geometry-export) · [Adapters](#platform-and-rendering-adapters)
 
 ## Extended widget architecture
 
@@ -68,7 +68,17 @@ A widget caption such as `"Open##recent"` displays **Open**. The entire string c
 | `w95_interact(ctx, id, rect, focusable)` | Routes input through the current clip, window and popup. Returns `hovered`, `pressed`, `held`, `released`, `clicked`, `focused` and `disabled`. Mouse activation requires a captured press followed by a release over the item. Focusable controls also activate with Enter or Space. |
 | `w95_set_disabled(ctx, disabled)` | Applies to subsequently submitted controls. Restore the enclosing value after the disabled controls. Each frame starts enabled. |
 
-Tab and Shift+Tab follow submission order among eligible controls in the active surface. A held item keeps its mouse capture as the pointer leaves its rectangle. This lets a drag continue outside the item while `hovered` still reports whether the pointer is over it.
+### Focus and capture
+
+See the [focus API, shortcut table and example](README.md#focus-and-keyboard-navigation). All IDs, pending requests, window history and capture belong to one context. A window ID is a hash of the full title. A widget's ID includes its scope and occurrence. Geometry changes preserve both. Never store an application pointer in place of a widget ID.
+
+- **Submission timing.** Use `w95_focus_next(ctx)` directly before the intended control, including its first appearance. The next-control options are one-shot and reset at frame start. For multi-part controls, each independently focusable part can have its own ID. `w95_last_widget_id(ctx)` reports the latest such submission, including a disabled or opted-out target. Read it before submitting another control.
+- **Programmatic changes.** During a frame, `w95_set_widget_focus(ctx, id)` can target a control already registered that frame. Between frames it uses the last completed list. Moving focus after a field has received input leaves that frame’s text and key presses with the original field. Use `w95_request_focus(ctx, id)` to target the following frame. An active drag or a new pointer press takes precedence over that request.
+- **Traversal.** `w95_set_next_tab_order(ctx, order)` applies within an owner, including its nested layout scopes. Submit controls in reading order when using the default priority. Tab checks the preceding frame's registration list and retries against the new list if its destination disappears. New geometry, scroll offsets and late focus changes can require a subsequent paint. Submit a newly opened modal before background controls if it must intercept input from the start of its first frame. W95 cannot undo application actions already returned earlier in the frame.
+- **Focus history.** `w95_restore_focus` tries one previous target. MDI windows and visited tab pages also remember their last focused child. The popup saves and restores its opener separately. W95 supports one popup surface with a submenu stack and multiple modal MDI windows. The top modal remains the input boundary even if focus is cleared. A closed or disabled target loses keyboard focus at frame end.
+- **Keys.** Use `W95_BUTTON_DEFAULT` for Enter with no target or a single-line editor, and `W95_BUTTON_CANCEL` for Escape. Use one of each per surface. Focused buttons also respond to Enter and Space. Editors that accept Enter and inline edits claiming Escape have priority. `w95_accelerator` consumes a matching assigned chord once, respects the current owner and skips text input, common editing chords and shortcut recording. Submit it in the target window. Use `&` in menu captions and `w95_set_next_mnemonic` for an explicit control binding. The application supplies the visible hint for a control.
+- **Pointer.** Within a surface submit overlapping hits in priority order. The first eligible hit owns the press. The captured ID receives held and release states outside the clip, including over other windows. A release outside the control ends capture without a click. A hidden or disabled capture owner and host focus loss cancel the operation. Query `w95_mouse_capture` for the held ID and use the broader `w95_wants_mouse` and `w95_wants_keyboard` queries when routing host input.
+- **State and drawing.** A selection, toggle value or read-only flag belongs to the underlying model. A read-only code editor can still take focus, navigate and copy. A disabled widget cannot take focus. Custom widgets should check `action.focused` before using keys and paint `w95_focus_ring` after drawing the content, including host-rendered viewports. Respect `action.held` and `action.released` independently of hover.
 
 ## Layout, clipping and drawing
 
@@ -189,7 +199,7 @@ Controls consume a slot in the active layout when submitted. Give ID-only contro
 | `w95_label`, `w95_label_ex` | Display literal UTF-8 text, including line breaks. The extended form takes `W95_LEFT`, `W95_CENTER` or `W95_RIGHT`, foreground and background colors, and a word-wrap flag. Use background zero for a transparent label. |
 | `w95_value_label(ctx, text, align, foreground, max_scale)` | Draw the first line of a UTF-8 string in bold using the built-in bitmap font. The label reserves `W95_FONT_LINE * max_scale` pixels in normal flow. Use a fixed size policy for a readout with constant dimensions. The font scales down in whole-pixel steps to fit both dimensions, preserves the chosen alignment and clips overflow at 1×. The scale range is 1–16 and the background is transparent. The Appearance tab in Display Properties shows the control beside the contrast meter. |
 | `w95_image_label`, `w95_image_button` | Supply an `s_w95_image` with a texture handle, logical image width and height, and normalized UV bounds. Set `u1 = v1 = 1` for the full image. The label fits its image proportionally and accepts optional adjacent text, alignment and background. |
-| `w95_button`, `w95_button_ex`, `w95_toggle` | Draw a push button, choose `W95_BUTTON_NORMAL`, `W95_BUTTON_DEFAULT` or `W95_BUTTON_TEXT` for its appearance, or bind a latched button to a `bool`. |
+| `w95_button`, `w95_button_ex`, `w95_toggle` | Draw a push button, choose `W95_BUTTON_NORMAL`, `W95_BUTTON_DEFAULT`, `W95_BUTTON_CANCEL` or `W95_BUTTON_TEXT` for its appearance and activation, or bind a latched button to a `bool`. |
 | `w95_checkbox`, `w95_check3`, `w95_radio` | Bind a two-state check to `bool`, a three-state check to `int` (0 clear, 1 checked, 2 mixed), or a radio choice to a shared integer and a distinct choice value. |
 | `w95_edit(ctx, label, buffer, capacity, multiline)` | Supply a writable, NUL-terminated UTF-8 buffer. Capacity includes the terminator. Supports selection, insertion, deletion, Home/End, Shift+arrows and Ctrl+A/C/X/V. Multiline fields support Enter, vertical navigation and scrolling. |
 | `w95_password(ctx, label, buffer, capacity)` | Single-line UTF-8 input that renders one asterisk per code point. Supports paste, selection, replacement and deletion. Clipboard copy and cut are disabled. The caller owns the secret buffer and its lifetime. |
@@ -319,6 +329,9 @@ The action callback receives the editor, an `s_w95_nodes_event` and the user poi
 | Click, Ctrl-click, Shift-drag | Select, toggle membership, select a rectangle |
 | Drag empty canvas, wheel | Pan, zoom around the pointer |
 | Home, F | Fit all, fit selection |
+| Arrows, Page Up / Page Down | Pan, zoom about the canvas center |
+| Enter, Space | Request Open or toggle folding on the first selected, visible, enabled node |
+| Shift+F10, Escape | Open the context menu, dismiss a menu or clear the selection |
 | Drag title, click fold button | Move selected nodes if permitted, toggle collapsed content |
 | Right-click, double-click | Open a context menu, request navigation |
 | Insert, Delete | Request addition or deletion |
@@ -724,7 +737,7 @@ With Emscripten, create a WebGL 2 context and use the same renderer calls. The s
 
 1. Create the host window and accumulate host events into an `s_w95_input`. Map mouse buttons and keys to the library enums, including `W95_KEY_F2` for spreadsheet editing. Preserve held state in `down` and `key_down`. Accumulate press/release edges in `pressed` and `released`, and key presses or repeats in `key`. A press and release can both arrive in one frame.
 2. Translate character input to complete UTF-8 sequences in `text`, leaving room for the terminator. Supply current modifiers, wheel steps and monotonic time in seconds. Convert pointer coordinates to the same logical space as the frame. For integer scaling, divide the pointer position in framebuffer pixels by the scale.
-3. Pass the snapshot to `w95_begin_frame`, then clear the host’s transient event fields. Install clipboard callbacks with `w95_set_platform`. Preserve tabs, quotes and line breaks in clipboard text so spreadsheet ranges can round-trip. After submission, apply `w95_cursor` and query the two capture flags. Deliver focus loss to the next frame by clearing held keys and releasing held buttons.
+3. Pass the snapshot to `w95_begin_frame`, then clear the host’s transient event fields. Install clipboard callbacks with `w95_set_platform`. Preserve tabs, quotes and line breaks in clipboard text so spreadsheet ranges can round-trip. After submission, apply `w95_cursor` and query the two capture flags. Set `input.unfocused` for every inactive frame, clear pending host input and discard synthetic releases. On return supply a clean snapshot with `unfocused` clear. A zero-initialized snapshot describes a focused host.
 
 ### Writing a renderer
 

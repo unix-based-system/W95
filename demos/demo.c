@@ -1235,6 +1235,10 @@ static bool demo_step(s_demo_loop *loop){
         }
 #endif
         app->widgets.hierarchy.variable = pass != 0;
+        app->widgets.focus.phone = pass != 0;
+        app->widgets.focus.reverse = pass != 0;
+        app->widgets.focus.notes_open = app->widgets.page == WIDGET_FOCUS && pass;
+        app->widgets.focus.reset_open = app->widgets.page == WIDGET_FOCUS && !pass;
         app->widgets.layouts.tab = pass;
         app->widgets.extended.field = pass ? 2 : 0;
         app->widgets.extended.sections[1].expanded = true;
@@ -1254,12 +1258,19 @@ static bool demo_step(s_demo_loop *loop){
     double start = glfwGetTime();
 #ifndef __EMSCRIPTEN__
     int old_x = w95_input(ctx)->mx, old_y = w95_input(ctx)->my;
+    s_w95_id old_widget = w95_focused_widget(ctx);
+    s_w95_id old_window = w95_focused_window(ctx);
 #endif
     w95_glfw_begin(backend, app->scale);
     s_w95_rect desktop = w95_client_rect(ctx);
-    demo_frame(ctx, app, desktop.h);
 #ifndef __EMSCRIPTEN__
+    //<----- widgets can consume input edges while drawing the frame.
     loop->settle = !loop->frames || demo_input_changed(w95_input(ctx), old_x, old_y) || desktop.w != app->last.width || desktop.h != app->last.height;
+#endif
+    demo_frame(ctx, app, desktop.h);
+    w95_end_frame(ctx);
+#ifndef __EMSCRIPTEN__
+    loop->settle |= w95_layout_pending(ctx) || old_widget != w95_focused_widget(ctx) || old_window != w95_focused_window(ctx);
 
     if(loop->settle || continuous){
         //<----- paint the interaction result on the next frame and the delayed tooltip after a stationary hover.
@@ -1267,10 +1278,6 @@ static bool demo_step(s_demo_loop *loop){
     }
 #endif
 
-    w95_end_frame(ctx);
-#ifndef __EMSCRIPTEN__
-    loop->settle |= w95_layout_pending(ctx);
-#endif
     double rendered_at = glfwGetTime();
     w95_glfw_render(backend);
 #ifndef W95_NO_IMAGES
@@ -1518,7 +1525,7 @@ static int demo_run(int argc, char **argv){
 #ifndef W95_NO_NODES
     bool nodes_open = false;
 #endif
-    bool layouts_open = false;
+    bool layouts_open = false, focus_open = false;
     bool dark = false;
 #ifndef W95_NO_IMAGES
     bool images_open = false;
@@ -1547,6 +1554,8 @@ static int demo_run(int argc, char **argv){
             widgets_open = sheet_open = true;
         }else if(!strcmp(argv[i], "--widgets")){
             widgets_open = true;
+        }else if(!strcmp(argv[i], "--focus")){
+            focus_open = widgets_open = true;
         }else if(!strcmp(argv[i], "--layouts")){
             layouts_open = widgets_open = true;
         }else if(!strcmp(argv[i], "--workspace")){
@@ -1567,7 +1576,7 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
             loop.requested_scale = argv[++i][0] - '0';
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--widgets] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1701,6 +1710,10 @@ static int demo_run(int argc, char **argv){
         app->widgets.page = WIDGET_IMAGES;
     }
 #endif
+
+    if(focus_open){
+        app->widgets.page = WIDGET_FOCUS;
+    }
 
     if(layouts_open){
         app->widgets.page = WIDGET_LAYOUTS;

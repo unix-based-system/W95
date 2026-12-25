@@ -252,6 +252,9 @@ void test_plot_layout(void){
     layout_frame(ctx, (s_w95_input){.mx = 294, .my = 80, .down = {true}}, widths);
     layout_frame(ctx, (s_w95_input){.mx = 294, .my = 80, .released = {true}}, widths);
     assert(widths[0] > widths[1]);
+    float previous = widths[0];
+    layout_frame(ctx, (s_w95_input){.key[W95_KEY_LEFT] = true}, widths);
+    assert(widths[0] < previous);
     s_w95_color palette[] = {0x000000ffu, 0xffffffffu};
     w95_plot_style(ctx)->colormap = (s_w95_colormap){palette, 2, false};
     assert(w95_plot_color(ctx, 0.5) == 0x808080ffu);

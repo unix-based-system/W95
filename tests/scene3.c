@@ -215,6 +215,24 @@ static void test_pair(s_w95 *ctx){
     input.mx -= 40;
     test_pair_frame(ctx, scenes, input);
     assert(cameras[0].rotation.w == 1 && !scenes[0].selected.valid);
+
+    //<----- moving the pointer across scenes does not move keyboard focus.
+    input = (s_w95_input){.mx = right.x + right.w / 2, .my = right.y + right.h / 2, .key[W95_KEY_RIGHT] = true};
+    test_pair_frame(ctx, scenes, input);
+    assert(cameras[0].rotation.w < 1 && cameras[1].rotation.w == cameras[1].home.w);
+    double previous_pan = cameras[1].pan.y;
+    test_pair_frame(ctx, scenes, (s_w95_input){.shift = true, .key[W95_KEY_UP] = true});
+    assert(cameras[0].pan.y < 0 && cameras[1].pan.y == previous_pan);
+    test_pair_frame(ctx, scenes, (s_w95_input){.key[W95_KEY_HOME] = true});
+    assert(cameras[0].rotation.w == cameras[0].home.w && cameras[0].pan.y == 0);
+    test_pair_frame(ctx, scenes, (s_w95_input){.key[W95_KEY_TAB] = true});
+    double previous = cameras[1].zoom;
+    test_pair_frame(ctx, scenes, (s_w95_input){.key[W95_KEY_PAGE_DOWN] = true});
+    assert(cameras[0].zoom == 1 && cameras[1].zoom < previous);
+    cameras[1].flags = W95_VIEW3_NO_INPUT;
+    previous = cameras[1].zoom;
+    test_pair_frame(ctx, scenes, (s_w95_input){.key[W95_KEY_PAGE_UP] = true});
+    assert(cameras[1].zoom == previous && !w95_focused_widget(ctx));
 }
 
 /*========================================================================*/

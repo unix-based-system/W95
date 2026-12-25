@@ -486,6 +486,79 @@ static void test_interaction(e_w95_nodes_mode mode){
 
 /*========================================================================*/
 
+static void cover_content(s_w95 *ctx, s_w95_id id, bool editable, void *user){
+    int *clicks = user;
+    assert(id == 2);
+
+    if(w95_button(ctx, "Enabled")){
+        assert(editable);
+        ++*clicks;
+    }
+}
+
+/*========================================================================*/
+
+static void test_canvas_focus(void){
+    s_fixture f = {.ctx = w95_create(NULL), .editor = w95_nodes_create(NULL), .area = {40, 30, 580, 280}};
+    s_w95_node node = {.id = 1, .x = 30, .y = 30, .width = 210, .content = test_content, .content_height = 30, .user = &f};
+    assert(f.ctx && f.editor && w95_nodes_set_node(f.editor, node));
+    w95_nodes_mode(f.editor, W95_NODES_EDIT);
+    w95_nodes_callbacks(f.editor, record_action, validate, &f);
+    frame(&f, (s_w95_input){0});
+    int x = f.button.x + 5;
+    int y = f.button.y + 5;
+    frame(&f, press(x, y));
+    frame(&f, release(x, y));
+    s_w95_id child = w95_focused_widget(f.ctx);
+    assert(child && f.edits == 1);
+    frame(&f, (s_w95_input){.mx = x, .my = y, .key[W95_KEY_DELETE] = true});
+    assert(!f.actions);
+
+    //<----- pointing at an embedded control must not remove the canvas from tab order.
+    frame(&f, (s_w95_input){.mx = x, .my = y, .shift = true, .key[W95_KEY_TAB] = true});
+    s_w95_id canvas = w95_focused_widget(f.ctx);
+    assert(canvas && canvas != child);
+    frame(&f, (s_w95_input){.key[W95_KEY_RIGHT] = true});
+    assert(w95_nodes_view(f.editor)->pan_x < 0);
+    frame(&f, (s_w95_input){.key[W95_KEY_PAGE_UP] = true});
+    assert(w95_nodes_view(f.editor)->zoom > 1);
+    w95_nodes_reset(f.editor);
+    frame(&f, press(380, 160));
+    assert(w95_mouse_capture(f.ctx) == canvas);
+    frame(&f, (s_w95_input){.mx = 400, .my = 180, .down = {true}, .unfocused = true});
+    assert(!w95_mouse_capture(f.ctx) && !w95_wants_keyboard(f.ctx));
+    frame(&f, release(440, 190));
+    assert(!w95_nodes_view(f.editor)->pan_x && !w95_nodes_view(f.editor)->pan_y);
+
+    //<----- the upper node covers the control in the lower node.
+    int clicks = 0;
+    s_w95_node cover = {.id = 2, .x = 30, .y = 30, .width = 210, .content = cover_content, .content_height = 30, .user = &clicks};
+    assert(w95_nodes_set_node(f.editor, cover));
+    drag(&f, x, y, x, y, false);
+    assert(f.edits == 1 && clicks == 1);
+    cover.flags = W95_NODE_DISABLED;
+    assert(w95_nodes_set_node(f.editor, cover));
+    w95_nodes_clear_selection(f.editor);
+    assert(w95_set_widget_focus(f.ctx, canvas));
+    frame(&f, (s_w95_input){.ctrl = true, .key[W95_KEY_A] = true});
+    assert(w95_nodes_state(f.editor, 1)->selected && !w95_nodes_state(f.editor, 2)->selected);
+    frame(&f, (s_w95_input){.mx = x, .my = y, .key[W95_KEY_ENTER] = true});
+    assert(f.actions == 1 && f.event.command == W95_NODES_OPEN && f.event.node == 1);
+    frame(&f, (s_w95_input){.key[W95_KEY_SPACE] = true});
+    assert(w95_nodes_state(f.editor, 1)->collapsed && !w95_nodes_state(f.editor, 2)->collapsed);
+    frame(&f, (s_w95_input){.key[W95_KEY_ESCAPE] = true});
+    assert(!w95_nodes_state(f.editor, 1)->selected && !w95_input(f.ctx)->key[W95_KEY_ESCAPE]);
+    frame(&f, (s_w95_input){.key[W95_KEY_ESCAPE] = true});
+    assert(w95_input(f.ctx)->key[W95_KEY_ESCAPE]);
+    f.disabled = true;
+    frame(&f, (s_w95_input){.key[W95_KEY_DELETE] = true});
+    assert(!w95_focused_widget(f.ctx) && f.actions == 1);
+    w95_nodes_destroy(f.editor);
+    w95_destroy(f.ctx);
+}
+
+/*========================================================================*/
+
 static void test_pin_picking(void){
     s_fixture f = {.ctx = w95_create(NULL), .editor = w95_nodes_create(NULL), .area = {40, 30, 580, 280}};
     s_w95_nodes *editor = f.editor;
@@ -721,6 +794,7 @@ int main(int argc, char **argv){
     test_interaction(W95_NODES_READ_ONLY);
     test_interaction(W95_NODES_LAYOUT_ONLY);
     test_interaction(W95_NODES_EDIT);
+    test_canvas_focus();
     test_pin_picking();
     test_locked_fields();
     test_independent_canvases();
