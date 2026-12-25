@@ -188,6 +188,31 @@ static void test_button_clipping(s_w95 *ctx){
 
 /*========================================================================*/
 
+static void test_label_clipping(void){
+    s_w95 *ctx = w95_create(NULL);
+    assert(ctx);
+    w95_begin_frame(ctx, 200, 80, NULL);
+    assert(w95_push_clip(ctx, (s_w95_rect){0, 0, 120, 74}));
+    w95_label(ctx, "One");
+    w95_label(ctx, "Two");
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 3, .policy = W95_SIZE_FIXED}});
+    w95_label(ctx, "W");
+    s_w95_rect narrow = w95_last_rect(ctx);
+    w95_pop_clip(ctx);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+
+    //<----- adjacent labels share the parent clip until a glyph crosses its own edge.
+    s_w95_draw_data draw = w95_draw_data(ctx);
+    assert(draw.vertex_count == 28 && draw.command_count == 2);
+    assert(draw.commands[0].clip.w == 120 && draw.commands[0].count == 36);
+    assert(draw.commands[1].clip.x == narrow.x && draw.commands[1].clip.w == 3);
+    assert(draw.commands[1].count == 6);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 static void test_clipped_edges(s_w95 *ctx){
     w95_begin_frame(ctx, 32, 32, NULL);
     assert(w95_push_clip(ctx, (s_w95_rect){5, 5, 8, 8}));
@@ -301,6 +326,7 @@ int main(void){
     test_wrapped_height(ctx);
     test_clipped_text(ctx);
     test_button_clipping(ctx);
+    test_label_clipping();
     test_clipped_edges(ctx);
     test_focus(ctx);
     assert(w95_text_width(ctx, "Wi") > w95_text_width(ctx, "ii"));

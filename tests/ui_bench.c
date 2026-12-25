@@ -3,15 +3,18 @@
 #include "../w95.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 enum{
     BENCH_ROWS = 1000000,
     BENCH_COLUMNS = 32,
     BENCH_GRAPH_SIDE = 64,
+    BENCH_LINES = 100000,
     BENCH_BATCHES = 7,
     BENCH_FRAMES = 100,
-    BENCH_WARMUP = 16
+    BENCH_WARMUP = 16,
+    BENCH_SAMPLES = BENCH_BATCHES * BENCH_FRAMES
 };
 
 typedef enum{
@@ -21,7 +24,11 @@ typedef enum{
     BENCH_RESIZE,
     BENCH_NODES,
     BENCH_MDI,
-    BENCH_COUNT
+    BENCH_TREE,
+    BENCH_HIERARCHY,
+    BENCH_CODE,
+    BENCH_IDLE,
+    BENCH_CONTROLS
 } e_bench_case;
 
 typedef struct{
@@ -43,6 +50,10 @@ typedef struct{
     s_w95_sheet *sheet;
     s_w95_sheet_view view;
     s_w95_nodes *nodes;
+    s_w95_tree_node *tree;
+    s_w95_hierarchy *hierarchy;
+    s_w95_tree_view selection;
+    s_w95_code *code;
     size_t cells;
 } s_bench_ui;
 
@@ -110,6 +121,34 @@ static void bench_setup(s_bench_ui *ui, e_bench_case kind, s_w95_allocator alloc
 
             bench_require(w95_sheet_set_range(ui->sheet, (s_w95_sheet_range){row, 0, row, BENCH_COLUMNS - 1}, values, BENCH_COLUMNS));
         }
+    }else if(kind == BENCH_TREE || kind == BENCH_HIERARCHY){
+        ui->tree = malloc(BENCH_LINES * sizeof(*ui->tree));
+        bench_require(ui->tree != NULL);
+
+        for(int i = 0; i < BENCH_LINES; ++i){
+            int depth = i % 10 != 0;
+            ui->tree[i] = (s_w95_tree_node){depth ? "Sensor" : "Module", depth, !depth};
+        }
+
+        if(kind == BENCH_HIERARCHY){
+            ui->hierarchy = w95_hierarchy_create(ui->tree, BENCH_LINES, &allocator);
+            bench_require(ui->hierarchy != NULL);
+            ui->columns[0] = (s_w95_column){"Device", W95_COL_FIXED, 300, 0};
+        }
+    }else if(kind == BENCH_CODE){
+        static const char line[] = "    double sample = sin(t * 0.1) + offset;\n";
+        const size_t bytes = sizeof(line) - 1u;
+        char *text = malloc(BENCH_LINES * bytes);
+        bench_require(text != NULL);
+
+        for(int i = 0; i < BENCH_LINES; ++i){
+            memcpy(text + i * bytes, line, bytes);
+        }
+
+        text[BENCH_LINES * bytes - 1u] = 0;
+        ui->code = w95_code_create(text, &allocator);
+        free(text);
+        bench_require(ui->code && w95_code_lines(ui->code) == BENCH_LINES);
     }else if(kind == BENCH_NODES){
         ui->nodes = w95_nodes_create(&allocator);
         bench_require(ui->nodes != NULL);
@@ -180,7 +219,7 @@ static void bench_frame(s_bench_ui *ui, e_bench_case kind, int frame){
     int width = kind == BENCH_RESIZE && frame % 2 ? 1120 : 1280;
     s_w95_input input = {.mx = 620, .my = 370, .time = (double)frame / 60};
 
-    if(kind == BENCH_TABLE || kind == BENCH_SHEET){
+    if(kind == BENCH_TABLE || kind == BENCH_SHEET || kind == BENCH_TREE || kind == BENCH_HIERARCHY || kind == BENCH_CODE){
         input.wheel_y = frame % 2 ? 1 : -1;
     }
 
@@ -209,6 +248,30 @@ static void bench_frame(s_bench_ui *ui, e_bench_case kind, int frame){
         case BENCH_MDI:
             bench_mdi(ctx);
             break;
+        case BENCH_TREE:
+            w95_tree(ctx, "Devices", ui->tree, BENCH_LINES, &ui->selection.node);
+            break;
+        case BENCH_HIERARCHY:
+            w95_tree_table(ctx, "Devices", ui->hierarchy, ui->columns, 1, 20, &ui->selection);
+            break;
+        case BENCH_CODE:
+            w95_code_editor(ctx, "Source", ui->code, NULL);
+            break;
+        case BENCH_IDLE:
+        case BENCH_CONTROLS:
+            bench_require(w95_layout_grid(ctx, 5));
+
+            for(int i = 0; i < 16; ++i){
+                bool enabled = i % 2;
+                float value = ((i * 7 + (kind == BENCH_IDLE ? 0 : frame)) % 100) / 100.0f;
+                w95_label(ctx, "Acquisition");
+                w95_checkbox(ctx, "Enabled", &enabled);
+                w95_slider(ctx, "Gain", &value, 0, 1);
+                w95_progress(ctx, value);
+                w95_button(ctx, "Start");
+            }
+
+            break;
         default:
             bench_require(false);
     }
@@ -228,12 +291,15 @@ static int bench_compare(const void *left, const void *right){
 
 /*========================================================================*/
 
-static void bench_run(e_bench_case kind, const char *label){
+static void bench_run(e_bench_case kind, const char *label, int theme){
     s_bench_ui ui = {0};
     s_bench_heap heap = {0};
     double times[BENCH_BATCHES];
+    double samples[BENCH_SAMPLES];
+    double total = 0;
     int frame = 0;
     bench_setup(&ui, kind, (s_w95_allocator){&heap, bench_allocate, bench_release});
+    bench_require(w95_theme_apply(ui.ctx, theme));
 
     for(; frame < BENCH_WARMUP; ++frame){
         bench_frame(&ui, kind, frame);
@@ -243,20 +309,29 @@ static void bench_run(e_bench_case kind, const char *label){
 
     for(int batch = 0; batch < BENCH_BATCHES; ++batch){
         clock_t start = clock();
+        clock_t previous = start;
 
         for(int i = 0; i < BENCH_FRAMES; ++i){
             bench_frame(&ui, kind, frame++);
+            clock_t end = clock();
+            bench_require(previous != (clock_t)-1 && end != (clock_t)-1 && end >= previous);
+            samples[batch * BENCH_FRAMES + i] = 1000000.0 * (end - previous) / CLOCKS_PER_SEC;
+            previous = end;
         }
 
-        clock_t end = clock();
-        bench_require(start != (clock_t)-1 && end != (clock_t)-1 && end >= start);
-        times[batch] = 1000000.0 * (end - start) / CLOCKS_PER_SEC / BENCH_FRAMES;
+        times[batch] = 1000000.0 * (previous - start) / CLOCKS_PER_SEC / BENCH_FRAMES;
+        total += times[batch];
     }
 
     qsort(times, BENCH_BATCHES, sizeof(times[0]), bench_compare);
+    qsort(samples, BENCH_SAMPLES, sizeof(samples[0]), bench_compare);
     s_w95_draw_data draw = w95_draw_data(ui.ctx);
-    printf("%s,%.2f,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu\n", label, times[BENCH_BATCHES / 2], heap.bytes, heap.peak, setup_calls,
-        heap.calls - setup_calls, draw.command_count, draw.vertex_count, draw.index_count, ui.cells);
+    printf("%s,%.2f,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%.2f,%.2f,%.2f,%.2f\n", label, times[BENCH_BATCHES / 2], heap.bytes, heap.peak, setup_calls,
+        heap.calls - setup_calls, draw.command_count, draw.vertex_count, draw.index_count, ui.cells, total / BENCH_BATCHES,
+        (samples[BENCH_SAMPLES / 2 - 1] + samples[BENCH_SAMPLES / 2]) * 0.5, samples[BENCH_SAMPLES * 95 / 100 - 1], samples[BENCH_SAMPLES * 99 / 100 - 1]);
+    w95_code_destroy(ui.code);
+    w95_hierarchy_destroy(ui.hierarchy);
+    free(ui.tree);
     w95_sheet_destroy(ui.sheet);
     w95_nodes_destroy(ui.nodes);
     w95_destroy(ui.ctx);
@@ -266,11 +341,15 @@ static void bench_run(e_bench_case kind, const char *label){
 /*========================================================================*/
 
 int main(void){
-    static const char *const labels[] = {"table", "sheet", "grid", "resizing grid", "nodes", "mdi"};
-    puts("case,cpu_us_per_frame,live_bytes,peak_bytes,setup_allocs,timed_allocs,commands,vertices,indices,table_cells");
+    static const char *const labels[] = {"table", "sheet", "grid", "resizing grid", "nodes", "mdi", "tree", "tree table", "code", "idle controls"};
+    puts("case,cpu_us_per_frame,live_bytes,peak_bytes,setup_allocs,timed_allocs,commands,vertices,indices,table_cells,mean_us,p50_us,p95_us,p99_us");
 
-    for(int kind = 0; kind < BENCH_COUNT; ++kind){
-        bench_run((e_bench_case)kind, labels[kind]);
+    for(int kind = 0; kind < BENCH_CONTROLS; ++kind){
+        bench_run((e_bench_case)kind, labels[kind], W95_THEME_CLASSIC);
+    }
+
+    for(int theme = 0; theme < W95_THEME_CUSTOM; ++theme){
+        bench_run(BENCH_CONTROLS, w95_theme_name(NULL, theme), theme);
     }
 
     return 0;

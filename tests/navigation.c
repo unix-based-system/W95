@@ -51,7 +51,43 @@ static void navigation_click(s_w95 *ctx, s_navigation_test *t, int x, int y){
 
 /*========================================================================*/
 
+static void test_tree_gaps(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_navigation_test t = {
+        .nodes = {{"One", 0, false}, {"Child", 1, true}, {"Nested", 2, false}, {"Two", 0, false},
+                  {"Child", 1, false}, {"Three", 0, false}, {"Child", 1, false}},
+        .size = 50, .selected = 4
+    };
+    assert(ctx);
+    navigation_frame(ctx, &t, (s_w95_input){0});
+    assert(t.selected == 3 && t.tree_changed);
+    navigation_click(ctx, &t, 45, 28);
+    assert(t.selected == 3);
+    navigation_key(ctx, &t, W95_KEY_DOWN);
+    assert(t.selected == 5);
+    navigation_key(ctx, &t, W95_KEY_RIGHT);
+    navigation_key(ctx, &t, W95_KEY_END);
+    assert(t.selected == 6 && t.nodes[5].expanded);
+
+    //<----- source records are mutable between frames, including a formerly hidden subtree.
+    t.nodes[0].expanded = true;
+    t.nodes[5].expanded = false;
+    navigation_frame(ctx, &t, (s_w95_input){0});
+    assert(t.selected == 5);
+    navigation_key(ctx, &t, W95_KEY_UP);
+    assert(t.selected == 3);
+    navigation_key(ctx, &t, W95_KEY_UP);
+    assert(t.selected == 2);
+    navigation_key(ctx, &t, W95_KEY_LEFT);
+    assert(t.selected == 1);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 void test_navigation(void){
+    test_tree_gaps();
+
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
     s_navigation_test t = {

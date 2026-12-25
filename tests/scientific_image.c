@@ -184,6 +184,10 @@ static void test_comparison(void){
     v.comparison = W95_IMAGE_SPLIT;
     v.split = .5;
     assert(w95_image_render(&v, &src, 4, 1) && v.rgba[0] == 0 && v.rgba[8] == 64 && v.rgba[12] == 0);
+    v.split = 0;
+    assert(w95_image_render(&v, &src, 4, 1) && !v.reused && v.rgba[0] == 21 && v.rgba[12] == 0);
+    v.split = 1;
+    assert(w95_image_render(&v, &src, 4, 1) && !v.reused && v.rgba[0] == 0 && v.rgba[12] == 255);
     v.comparison = W95_IMAGE_BLEND;
     v.alpha = .5;
     assert(w95_image_render(&v, &src, 4, 1) && v.rgba[12] == 128);
@@ -554,6 +558,48 @@ static void bench_scientific(void){
 
     clock_t end = clock();
     printf("4096 x 4096 U16 to 640 x 480, first %.3f ms, 1000 cached %.3f ms\n", 1e3 * (first - start) / CLOCKS_PER_SEC, 1e3 * (end - first) / CLOCKS_PER_SEC);
+
+    const int frames = 10;
+    start = clock();
+
+    for(int i = 0; i < frames; ++i){
+        pixels[0] = (uint16_t)i;
+        ++image.source.revision;
+        assert(w95_image_render(&v, &image, 640, 480) && !v.reused);
+    }
+
+    end = clock();
+    printf("4096 x 4096 U16 to 640 x 480, %d refreshed frames with autorange, %.3f ms/frame\n", frames, 1e3 * (end - start) / CLOCKS_PER_SEC / frames);
+
+    v.navigation = (s_w95_image_navigation){.center = {2048, 2048}, .zoom = 1};
+    assert(w95_image_render(&v, &image, 1280, 720) && !v.reused);
+    start = clock();
+
+    for(int i = 0; i < frames; ++i){
+        v.navigation.center.x += 1;
+        assert(w95_image_render(&v, &image, 1280, 720) && !v.reused);
+    }
+
+    end = clock();
+    printf("4096 x 4096 U16, 1280 x 720 native pans, %.3f ms/frame\n", 1e3 * (end - start) / CLOCKS_PER_SEC / frames);
+
+    s_w95_scientific_image reference = image;
+    reference.source.data = pixels + 1;
+    reference.source.stride = image.source.stride = 4096u * sizeof(*pixels);
+    reference.source.width = image.source.width = 4095;
+    v.reference = &reference;
+    v.comparison = W95_IMAGE_SPLIT;
+    v.manual_range = true;
+    assert(w95_image_render(&v, &image, 1280, 720) && !v.reused);
+    start = clock();
+
+    for(int i = 1; i <= frames; ++i){
+        v.split = (double)i / frames;
+        assert(w95_image_render(&v, &image, 1280, 720) && !v.reused);
+    }
+
+    end = clock();
+    printf("1280 x 720 U16 split comparison, %.3f ms/frame\n", 1e3 * (end - start) / CLOCKS_PER_SEC / frames);
     w95_image_viewer_free(&v);
     free(pixels);
 }

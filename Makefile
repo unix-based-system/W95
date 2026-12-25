@@ -138,6 +138,7 @@ gallery-smoke: $(BUILD)/demo
 	$(BUILD)/demo --gallery-smoke
 	$(BUILD)/demo --smoke --scene --dark --scale 2
 	$(BUILD)/demo --smoke --axes
+	$(BUILD)/demo --smoke --stress
 
 widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
@@ -184,7 +185,7 @@ bench-engineering: $(ENGINEERING_BINS)
 SCENE_TESTS = themes colors camera ticks axes3 fit_edges scene3 scene_edges scene_cache geometry_export
 SCENE_BINS = $(addprefix $(BUILD)/test-,$(SCENE_TESTS))
 
-.PHONY: test-science test-optional bench-plots bench-ui
+.PHONY: test-science test-optional bench-plots bench-ui bench-zoom
 
 $(SCENE_BINS): $(BUILD)/test-%: tests/%.c w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
@@ -195,7 +196,7 @@ test-science: $(SCENE_BINS)
 test-optional:
 	CC="$(CC)" CXX="$(CXX)" python3 tests/optional.py
 
-$(BUILD)/plot_bench $(BUILD)/ui_bench: $(BUILD)/%: tests/%.c w95.h | $(BUILD)
+$(BUILD)/plot_bench $(BUILD)/ui_bench $(BUILD)/zoom_bench: $(BUILD)/%: tests/%.c w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
 
 bench-plots: $(BUILD)/plot_bench $(BUILD)/test-scene_cache $(BUILD)/test-axes3
@@ -206,9 +207,12 @@ bench-plots: $(BUILD)/plot_bench $(BUILD)/test-scene_cache $(BUILD)/test-axes3
 bench-ui: $(BUILD)/ui_bench
 	$<
 
+bench-zoom: $(BUILD)/zoom_bench
+	$<
+
 clean:
 	$(RM) demo
-	$(RM) $(STYLE_BINS) $(FONT_TESTS) $(SCENE_BINS) $(ENGINEERING_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
+	$(RM) $(STYLE_BINS) $(FONT_TESTS) $(SCENE_BINS) $(ENGINEERING_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench $(BUILD)/zoom_bench
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-glfw-focus $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)

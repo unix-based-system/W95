@@ -345,6 +345,63 @@ static void test_formats(void){
 
 /*========================================================================*/
 
+static void direct_release(int first, int end, void *user){
+    int *rows = user;
+    assert(first >= 0 && first < end && end <= 2);
+    *rows += end - first;
+}
+
+/*========================================================================*/
+
+//<----- compare native nearest output to the streaming path across padded, unaligned rows.
+static void test_direct(void){
+    const double samples[][3] = {{1, NAN, -0.0}, {INFINITY, DBL_MAX, -INFINITY}};
+    uint8_t bytes[2 * (sizeof(samples[0]) + 1)];
+    uint8_t rgba[24];
+
+    for(int y = 0; y < 2; ++y){
+        memcpy(bytes + 1 + y * (sizeof(samples[0]) + 1), samples[y], sizeof(samples[y]));
+    }
+
+    for(size_t i = 0; i < sizeof(rgba); ++i){
+        rgba[i] = (uint8_t)(i * 13);
+    }
+
+    s_w95_source sources[] = {
+        {.width = 3, .height = 2, .data = bytes + 1, .stride = sizeof(samples[0]) + 1, .format = W95_SAMPLE_F64},
+        {.width = 3, .height = 2, .data = rgba, .format = W95_SAMPLE_RGBA8}
+    };
+    s_w95_sampling views[] = {
+        {.width = 2, .height = 2, .x = 1, .step_x = 1, .step_y = 1},
+        {.width = 6, .height = 6, .x = -1, .y = -.5, .step_x = .75, .step_y = .5, .filter = W95_FILTER_NEAREST},
+        {.width = 3, .height = 4, .step_x = 1, .step_y = .5},
+        {.width = 2, .height = 2, .step_x = 1.5, .step_y = 1}
+    };
+    s_w95_resampler cache = {0};
+    double direct[6 * 6 * 4];
+    double streamed[6 * 6 * 4];
+
+    for(size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); ++i){
+        for(size_t j = 0; j < sizeof(views) / sizeof(views[0]); ++j){
+            int rows = 0;
+            s_w95_source src = sources[i];
+            assert(w95_resample(&cache, &src, &views[j], direct));
+            src.release = direct_release;
+            src.user = &rows;
+            assert(w95_resample(&cache, &src, &views[j], streamed) && rows == 2);
+
+            for(int k = 0; k < views[j].width * views[j].height * (i ? 4 : 1); ++k){
+                assert(direct[k] == streamed[k] || (isnan(direct[k]) && isnan(streamed[k])));
+                assert(direct[k] != 0 || signbit(direct[k]) == signbit(streamed[k]));
+            }
+        }
+    }
+
+    w95_resampler_free(&cache);
+}
+
+/*========================================================================*/
+
 static void test_boundaries(void){
     const double field[] = {NAN, INFINITY, -INFINITY, 0.75, 0, 1, 0.25, 0.5, 0.125};
     s_w95_resampler cache = {0};
@@ -825,6 +882,7 @@ int main(int argc, char **argv){
     test_area();
     test_kernels();
     test_formats();
+    test_direct();
     test_boundaries();
     test_cache();
     test_stream();

@@ -1,6 +1,7 @@
 #include "../w95.h"
 #include <assert.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -207,7 +208,7 @@ static void test_item_options(s_w95 *ctx){
 
 /*========================================================================*/
 
-static void series_dense_fit_pick(s_w95 *ctx, s_w95_xy xy){
+static void series_dense_fit_pick(s_w95 *ctx, s_w95_xy xy, unsigned flags){
     s_w95_input input = {0};
 
     for(int frame = 0; frame < 2; ++frame){
@@ -216,7 +217,7 @@ static void series_dense_fit_pick(s_w95 *ctx, s_w95_xy xy){
         assert(w95_plot_begin(ctx, "Dense fit and pick", W95_PLOT_NEAREST | W95_PLOT_NO_LEGEND));
         w95_plot_axis(ctx, false, 0, (s_w95_axis){.range = {700, 3600}, .flags = W95_AXIS_MANUAL});
         w95_plot_axis(ctx, true, 0, (s_w95_axis){.flags = W95_AXIS_RANGE_FIT});
-        assert(w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Dense"}, xy, (s_w95_plot_options){.flags = W95_DATA_SORTED | W95_DATA_LOD}));
+        assert(w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Dense"}, xy, (s_w95_plot_options){.flags = flags}));
         w95_plot_end(ctx);
         w95_end_frame(ctx);
         s_w95_range yr = w95_plot_range(ctx, true, 0);
@@ -243,7 +244,7 @@ static void test_dense_fit_pick(s_w95 *ctx){
     values[2048] = 5;
     values[3] = 1000;
     values[2800] = NAN;
-    series_dense_fit_pick(ctx, w95_xy(NULL, values, 4096));
+    series_dense_fit_pick(ctx, w95_xy(NULL, values, 4096), W95_DATA_SORTED | W95_DATA_LOD);
 
     //<----- packed channels wrap independently, with the peak and picked point straddling a seam.
     uint8_t records[4131][1 + sizeof(double) + sizeof(float)] = {0};
@@ -260,7 +261,58 @@ static void test_dense_fit_pick(s_w95 *ctx){
         memcpy(records[(ring.y.offset + i) % capacity] + 1 + sizeof(x), &y, sizeof(y));
     }
 
-    series_dense_fit_pick(ctx, ring);
+    series_dense_fit_pick(ctx, ring, W95_DATA_SORTED | W95_DATA_LOD);
+    series_dense_fit_pick(ctx, ring, W95_DATA_SORTED);
+}
+
+/*========================================================================*/
+
+static void test_screen_clipping(s_w95 *ctx){
+    const s_w95_color ink = W95_RGBA(123, 45, 67, 128);
+    s_w95_point a = {-DBL_MAX, -DBL_MAX};
+    s_w95_point b = {DBL_MAX, DBL_MAX};
+    w95_begin_frame(ctx, 100, 100, NULL);
+    assert(w95_push_clip(ctx, (s_w95_rect){22, 20, 40, 40}));
+    assert(w95_push_clip(ctx, (s_w95_rect){25, 10, 31, 49}));
+    w95_triangle(ctx, INT_MIN, 20, -40, 25, -10, 50, ink);
+    w95_screen_segment(ctx, a, (s_w95_point){DBL_MAX, -1e90}, ink, 2, W95_PATTERN_DOT);
+    assert(w95_draw_data(ctx).vertex_count == 0);
+
+    const s_w95_point endpoints[][2] = {{a, b}, {{-1e250, -1e250}, {7e250, 7e250}}};
+    size_t start = 0;
+
+    for(size_t j = 0; j < sizeof(endpoints) / sizeof(endpoints[0]); ++j){
+        w95_screen_segment(ctx, endpoints[j][0], endpoints[j][1], ink, 2, W95_PATTERN_DOT);
+        s_w95_draw_data draw = w95_draw_data(ctx);
+        assert(draw.vertex_count > start && draw.vertex_count <= start + 120);
+
+        for(size_t i = start; i < draw.vertex_count; ++i){
+            const s_w95_vertex *v = draw.vertices + i;
+            assert(v->x >= 21 && v->x <= 60 && fabs(v->x - v->y) < 2.2);
+        }
+
+        start = draw.vertex_count;
+    }
+
+    w95_triangle(ctx, INT_MIN, INT_MIN, INT_MAX, INT_MIN, INT_MAX, INT_MAX, ink);
+    w95_pop_clip(ctx);
+    w95_pop_clip(ctx);
+    w95_end_frame(ctx);
+    s_w95_draw_data draw = w95_draw_data(ctx);
+    assert(!w95_error(ctx) && draw.vertex_count > start && draw.vertex_count <= start + 15);
+    double area = 0;
+
+    for(size_t i = start; i < draw.vertex_count; ++i){
+        const s_w95_vertex *v = draw.vertices + i;
+        assert(v->x >= 25 && v->x <= 56 && v->y >= 20 && v->y <= 59 && v->a == 128);
+
+        if((i - start) % 3 == 2){
+            area += .5 * fabs((v[-1].x - v[-2].x) * (v->y - v[-2].y) - (v[-1].y - v[-2].y) * (v->x - v[-2].x));
+        }
+    }
+
+    //<----- the nested clip leaves a trapezoid under y = x with parallel sides of 5 and 36.
+    assert(fabs(area - 635.5) < .01);
 }
 
 /*========================================================================*/
@@ -371,6 +423,7 @@ void test_series(void){
     test_stacked_visibility(ctx);
     test_item_options(ctx);
     test_dense_fit_pick(ctx);
+    test_screen_clipping(ctx);
     test_skipped_samples(ctx);
     test_dense_markers(ctx);
     test_digital_lanes(ctx);

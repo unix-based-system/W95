@@ -247,6 +247,38 @@ static void layers(s_w95 *ctx){
     assert(!w95_stack_thickness(&stack, &total));
 }
 
+/*========================================================================*/
+
+static void hatched_layers(s_w95 *ctx){
+    s_w95_point contour[256];
+
+    for(int i = 0; i < 256; ++i){
+        double angle = acos(-1.0) * i / 128;
+        contour[i] = (s_w95_point){.5 + .5 * cos(angle), .5 + .5 * sin(angle)};
+    }
+
+    s_w95_layer layer = {.id = 1, .color = W95_COLOR_RED, .thickness = 1, .contour = contour, .vertices = 256};
+    s_w95_layer_stack stack = {.layers = &layer, .count = 1};
+    s_w95_layer_view view = w95_layer_defaults();
+    size_t vertices[4];
+    view.canvas.view.scale = (s_w95_point){100, 100};
+    view.canvas.selected = layer.id;
+    view.dimensions = false;
+
+    for(int i = 0; i < 4; ++i){
+        view.canvas.view.center.x = i < 2 ? 0 : 200;
+        layer.hatch = i & 1;
+        w95_begin_frame(ctx, 420, 300, NULL);
+        test_layout_fixture(ctx, area);
+        assert(w95_layer_view(ctx, "Coating", &view, &stack, 1));
+        w95_end_frame(ctx);
+        assert(view.canvas.has_bounds && view.canvas.has_selected && !w95_error(ctx));
+        vertices[i] = w95_draw_data(ctx).vertex_count;
+    }
+
+    assert(vertices[1] > vertices[0] && vertices[2] == vertices[3]);
+}
+
 typedef struct{
     int live;
     int calls;
@@ -406,6 +438,36 @@ static void stress(s_w95 *ctx, bool bench){
 
 /*========================================================================*/
 
+static void bench_layers(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_layer layer = {.id = 1, .thickness = .002, .color = W95_COLOR_ORANGE, .hatch = true};
+    s_w95_layer_stack stack = {.layers = &layer, .count = 1, .repeat = 5000};
+    s_w95_layer_view view = w95_layer_defaults();
+    const int frames = 20;
+    clock_t start = 0;
+    assert(ctx);
+    view.canvas.view.scale = (s_w95_point){100, 100};
+
+    for(int i = 0; i <= frames; ++i){
+        view.canvas.view.center.x = i * .125;
+        w95_begin_frame(ctx, 800, 600, NULL);
+        test_layout_fixture(ctx, (s_w95_rect){0, 0, 800, 600});
+        assert(w95_layer_view(ctx, "Stack", &view, &stack, 1));
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+
+        if(!i){
+            start = clock();
+        }
+    }
+
+    double ms = 1000.0 * (clock() - start) / CLOCKS_PER_SEC / frames;
+    printf("5000 hatched layers at 100x, 800x600, %.3f ms/frame, %zu vertices\n", ms, w95_draw_data(ctx).vertex_count);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 int main(int argc, char **argv){
     coordinates();
     ownership();
@@ -418,7 +480,13 @@ int main(int argc, char **argv){
     assert(w95_set_pixel_scale(ctx, 2));
     layers(ctx);
     stress(ctx, argc == 2 && !strcmp(argv[1], "--bench"));
+    hatched_layers(ctx);
     w95_destroy(ctx);
+
+    if(argc == 2 && !strcmp(argv[1], "--bench")){
+        bench_layers();
+    }
+
     puts("Canvas, layer inspection, linked selection and surface ownership passed.");
 
     return 0;

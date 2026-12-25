@@ -2,23 +2,22 @@
 
 /*========================================================================*/
 
-static s_w95_texture gallery_upload(void *user, const s_w95_raster3 *raster){
-    s_gallery_target *target = user;
-    if(target->texture && target->scene == target->owner && target->scene->cache_hit){
-        return target->texture;
+//<----- keep the current example's raster and backend texture for each viewport.
+static void gallery_end_scene(s_w95 *ctx, s_demo_gallery *g, int index){
+    s_w95_id id = w95_plot_id(ctx);
+    gallery_end(ctx, g);
+
+    if(g->scene_ids[index] && g->scene_ids[index] != id){
+        w95_scene3_drop_cache(ctx, g->scene_ids[index]);
     }
 
-    target->owner = target->scene;
-    w95_glfw_delete_texture(target->backend, target->texture);
-    target->texture = w95_glfw_texture(target->backend, raster->width, raster->height, raster->rgba);
-
-    return target->texture;
+    g->scene_ids[index] = id;
 }
 
 /*========================================================================*/
 
 static void gallery_measure(void *user, s_w95_hit3 hit){
-    s_gallery_camera *camera = ((s_gallery_target *)user)->camera;
+    s_gallery_camera *camera = user;
     camera->previous = camera->current;
     camera->current = hit;
 }
@@ -247,18 +246,15 @@ static void gallery_draw_scene(s_w95 *ctx, s_demo_gallery *g, s_gallery_camera *
 
         if(w95_plot_begin(ctx, i ? "Shared view / wireframe" : title, flags)){
             s_w95_scene3 *scene = &state->scenes[i];
-            g->target[i].camera = state;
-            g->target[i].scene = scene;
-            //<----- these three datasets are fixed. reuse the raster and its texture
-            //<----- when the camera, clipping planes and material have stopped changing.
-            scene->revision = boxes || example == GALLERY_CLOUD ? 1u : 0u;
+            //<----- the height image bakes palette colors into borrowed pixels.
+            //<----- the axes editor can replace the geometry as the user edits ranges.
+            scene->revision = example == GALLERY_IMAGE_PLANES || example == GALLERY_AXES ? 0u : 1u;
             scene->view = &state->view;
             scene->hide_text = w95_window_client(ctx).h < 240;
             scene->planes = &cut;
             scene->plane_count = state->section ? 1 : 0;
-            scene->upload = gallery_upload;
             scene->select = gallery_measure;
-            scene->user = &g->target[i];
+            scene->user = state;
 
             if(i){
                 objects[0].wire = true;
@@ -266,7 +262,7 @@ static void gallery_draw_scene(s_w95 *ctx, s_demo_gallery *g, s_gallery_camera *
 
             s_w95_quat3 before = state->view.rotation;
             w95_plot_scene3(ctx, scene, objects, count);
-            gallery_end(ctx, g);
+            gallery_end_scene(ctx, g, i);
             s_w95_quat3 after = state->view.rotation;
 
             //<----- let the user reselect the same preset after orbiting away from it.
@@ -290,6 +286,61 @@ static void gallery_draw_scene(s_w95 *ctx, s_demo_gallery *g, s_gallery_camera *
 
 static double gallery_elevation(double x, double y){
     return 0.58 * sin(3.5 * x + 1.6 * y) * cos(3.1 * y) * exp(-0.4 * (x * x + y * y));
+}
+
+/*========================================================================*/
+
+static void gallery_zoom(s_w95 *ctx, s_demo_gallery *g){
+    enum{
+        SIDE = 65,
+        COUNT = SIDE * SIDE
+    };
+
+    static const char *const labels[] = {"1x", "2x", "4x", "8x", "32x", "1024x", "100000x"};
+    static const int zooms[] = {1, 2, 4, 8, 32, 1024, 100000};
+    s_w95_point3 *points = w95_state(ctx, w95_id(ctx, "Terrain"), COUNT * sizeof(*points));
+
+    if(!points){
+        return;
+    }
+
+    if(!points[0].x){
+        for(int i = 0; i < COUNT; ++i){
+            double x = 2.0 * (i % SIDE) / (SIDE - 1) - 1;
+            double y = 2.0 * (i / SIDE) / (SIDE - 1) - 1;
+            points[i] = (s_w95_point3){x, y, gallery_elevation(x, y)};
+        }
+    }
+
+    if(demo_row_begin(ctx, "Stress options")){
+        w95_label(ctx, "Zoom");
+        w95_combo(ctx, "##Magnification", labels, sizeof(zooms) / sizeof(zooms[0]), &g->zoom);
+        w95_checkbox(ctx, "Orbit", &g->rotate);
+        w95_checkbox(ctx, "Edges", &g->edges);
+        w95_checkbox(ctx, "Cache", &g->cache);
+        w95_end_container(ctx);
+    }
+
+    s_w95_view3 view = w95_view3_default();
+    view.zoom = zooms[g->zoom];
+
+    if(g->rotate){
+        double t = glfwGetTime();
+        w95_view3_orbit(&view, 0.75 + 0.2 * sin(t), 0.6 + 0.1 * cos(t));
+        view.pan.x = 0.04 * cos(t);
+    }
+
+    s_w95_scene3 scene = {.view = &view, .revision = g->cache ? 1u : 0u};
+    s_w95_color_scale scale = {.range = {-0.62, 0.62}, .map = w95_colormap(W95_MAP_TURBO)};
+    s_w95_object3 object = {
+        .series = {.label = "Terrain", .scale = &scale}, .light = {0.35, -0.52, 0.9}, .edges = g->edges ? w95_plot_style(ctx)->axis : 0,
+        .data = {.kind = W95_3D_SURFACE, .points = points, .count = COUNT, .rows = SIDE, .cols = SIDE}
+    };
+
+    if(w95_plot_begin(ctx, "8,192 triangles", W95_PLOT_NO_LEGEND | W95_PLOT_NO_INPUT)){
+        w95_plot_scene3(ctx, &scene, &object, 1);
+        gallery_end_scene(ctx, g, 0);
+    }
 }
 
 /*========================================================================*/

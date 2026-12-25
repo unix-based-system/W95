@@ -26,6 +26,10 @@ enum{
 
 static const size_t gallery_benchmark_sizes[] = {1000, 10000, 100000, 1000000};
 
+enum{
+    GALLERY_ZOOM = sizeof(gallery_benchmark_sizes) / sizeof(gallery_benchmark_sizes[0])
+};
+
 typedef struct{
     double day;
     double open;
@@ -65,19 +69,15 @@ typedef struct{
     s_w95_hit3 current;
 } s_gallery_camera;
 
-typedef struct{
-    s_w95_glfw *backend;
-    s_w95_texture texture;
-    s_gallery_camera *camera;
-    const s_w95_scene3 *owner;
-    const s_w95_scene3 *scene;
-} s_gallery_target;
-
 #endif
 
 typedef struct{
 #ifndef W95_NO_SCENE3
-    s_gallery_target target[2];
+    s_w95_id scene_ids[2];
+    int zoom;
+    bool rotate;
+    bool cache;
+    bool edges;
     s_w95_point3 *cloud;
 #endif
 #ifndef W95_NO_IMAGES
@@ -86,6 +86,7 @@ typedef struct{
     char status[128];
 #endif
     bool open;
+    bool diagnostics;
     bool ready;
     bool pause;
     bool full;
@@ -170,7 +171,11 @@ static const s_gallery_examples gallery_examples[GALLERY_PAGES] = {
     {1, {"Scrolling acquisition"}},
     {6, {"Editable measurement", "Logarithmic", "Symmetric logarithmic", "Custom transform", "Secondary axes", "Custom ticks"}},
     {1, {"Linked channels"}},
-    {4, {"1,000 samples", "10,000 samples", "100,000 samples", "1,000,000 samples"}},
+#ifdef W95_NO_SCENE3
+    {GALLERY_ZOOM, {"1,000 samples", "10,000 samples", "100,000 samples", "1,000,000 samples"}},
+#else
+    {GALLERY_ZOOM + 1, {"1,000 samples", "10,000 samples", "100,000 samples", "1,000,000 samples", "3D zoom stress test"}},
+#endif
     {1, {"Trace appearance"}},
     {9, {"Stacked areas", "Streamgraph", "Event raster", "Broken horizontal bars", "Confidence ellipse", "Polar bars", "Nested donut", "Packed bubbles", "Sankey flows"}},
     {8, {"Equirectangular", "Aitoff", "Hammer", "Mollweide", "Lambert azimuthal", "Mercator", "Skew-T / log-P", "Curvilinear grid"}},
@@ -310,7 +315,7 @@ static bool gallery_smoke_frame(s_demo_gallery *g, GLFWwindow *window, int frame
 static bool gallery_smoke_rendered(const s_demo_gallery *g){
     int expected = 1;
 
-    if(g->page == GALLERY_PERF){
+    if(g->page == GALLERY_PERF && g->example[g->page] < GALLERY_ZOOM){
         size_t count = gallery_benchmark_sizes[g->example[g->page]];
         size_t visible = g->zoom_slice ? count / 100 : count;
 
@@ -1095,13 +1100,17 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
 
             w95_label(ctx, g->status);
 #endif
+            if(page == GALLERY_PERF){
+                w95_checkbox(ctx, "Diagnostics", &g->diagnostics);
+            }
+
             w95_end_container(ctx);
         }
 
         int ex = g->example[page];
         g->metrics = (s_w95_plot_metrics){0};
 
-        if(page == GALLERY_PERF){
+        if(page == GALLERY_PERF && ex < GALLERY_ZOOM){
             gallery_allocate_samples(g, gallery_benchmark_sizes[ex]);
         }
 
@@ -1134,6 +1143,12 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
                     gallery_grid(ctx, g);
                     break;
                 case GALLERY_PERF:
+#ifndef W95_NO_SCENE3
+                    if(ex == GALLERY_ZOOM){
+                        gallery_zoom(ctx, g);
+                        break;
+                    }
+#endif
                     gallery_performance(ctx, g, gallery_benchmark_sizes[ex]);
                     break;
                 case GALLERY_CHARTS:

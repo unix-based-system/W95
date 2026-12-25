@@ -1,4 +1,7 @@
 //<----- a self-contained desktop sample. the simulated drive contains generated records.
+#ifndef W95_DIAGNOSTICS
+#define W95_DIAGNOSTICS
+#endif
 #define W95_IMPLEMENTATION
 #define W95_GLFW_OPENGL
 #include "../w95.h"
@@ -156,6 +159,7 @@ typedef struct{
     char status[128];
     char password[48];
     double fps;
+    double frame_ms;
     double gui_ms;
     double render_ms;
     s_w95_draw_data last;
@@ -1186,6 +1190,11 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
 #endif
     demo_engineering(ctx, &app->engineering, workspace);
 
+    if(app->gallery.diagnostics){
+        s_w95_rect initial = {workspace.x + workspace.w - 370, workspace.y + 154, 360, 312};
+        w95_diagnostics_window(ctx, &app->gallery.diagnostics, demo_window_initial(workspace, initial), app->frame_ms, app->gui_ms, app->render_ms);
+    }
+
     if(app->style_open){
         bool allow_overflow = s->window_overflow;
         s->window_overflow = false;
@@ -1298,7 +1307,7 @@ static bool demo_step(s_demo_loop *loop){
     }
 #else
     bool widget_animation = app->widgets.open && (app->widgets.page == WIDGET_ORGANIZERS || app->widgets.extended.progress_open);
-    bool continuous = loop->smoke || (app->engineering.open && app->engineering.page == DEMO_GIZMO) || widget_animation || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    bool continuous = loop->smoke || app->gallery.diagnostics || (app->engineering.open && app->engineering.page == DEMO_GIZMO) || widget_animation || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
     if(continuous || loop->settle){
         glfwPollEvents();
@@ -1408,6 +1417,11 @@ static bool demo_step(s_demo_loop *loop){
 #endif
 
     double start = glfwGetTime();
+
+    if(loop->frames > 0 && start > loop->last_frame){
+        app->frame_ms = (start - loop->last_frame) * 1000;
+    }
+
 #ifndef __EMSCRIPTEN__
     int old_x = w95_input(ctx)->mx, old_y = w95_input(ctx)->my;
     s_w95_id old_widget = w95_focused_widget(ctx);
@@ -1573,8 +1587,6 @@ static void demo_cleanup(s_demo_loop *loop){
         w95_sheet_destroy(app->widgets.sheet.orders);
 #ifndef W95_NO_SCENE3
         free(app->gallery.cloud);
-        w95_glfw_delete_texture(backend, app->gallery.target[0].texture);
-        w95_glfw_delete_texture(backend, app->gallery.target[1].texture);
 #endif
 #ifndef W95_NO_RESAMPLE
         demo_scientific_cleanup();
@@ -1709,6 +1721,7 @@ static int demo_run(int argc, char **argv){
     static s_demo_loop loop;
 #ifndef W95_NO_SCENE3
     int scene = 0;
+    bool stress = false;
 #endif
     bool engineering_open = false;
     bool gallery_open = false, widgets_open = false, sheet_open = false, dock_open = false;
@@ -1755,6 +1768,8 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--gallery")){
             gallery_open = true;
 #ifndef W95_NO_SCENE3
+        }else if(!strcmp(argv[i], "--stress")){
+            stress = gallery_open = true;
         }else if(!strcmp(argv[i], "--scene") || !strcmp(argv[i], "--axes")){
             gallery_open = true;
             scene = !strcmp(argv[i], "--axes") ? GALLERY_AXES : GALLERY_SURVEY;
@@ -1802,7 +1817,7 @@ static int demo_run(int argc, char **argv){
                 return EXIT_FAILURE;
             }
         }else{
-            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..6] [--styles] [--themes-smoke] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..6] [--styles] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1898,9 +1913,12 @@ static int demo_run(int argc, char **argv){
     app->engineering.open = engineering_open;
     app->gallery.open = gallery_open;
 #ifndef W95_NO_SCENE3
-    app->gallery.target[0].backend = app->gallery.target[1].backend = backend;
-
-    if(scene){
+    if(stress){
+        app->gallery.page = GALLERY_PERF;
+        app->gallery.example[GALLERY_PERF] = GALLERY_ZOOM;
+        app->gallery.zoom = 2;
+        app->gallery.diagnostics = true;
+    }else if(scene){
         app->gallery.page = GALLERY_SPATIAL;
         app->gallery.example[GALLERY_SPATIAL] = scene;
     }

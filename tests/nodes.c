@@ -747,6 +747,32 @@ static void test_folded_export(const char *path){
 
 /*========================================================================*/
 
+static void test_crossing_link(void){
+    s_fixture f = {.ctx = w95_create(NULL), .editor = w95_nodes_create(NULL), .area = {10, 10, 680, 420}};
+    assert(f.ctx && f.editor && add_device(f.editor, 1, 0) && add_device(f.editor, 2, 0));
+    assert(w95_nodes_set_link(f.editor, (s_w95_link){.id = 1, .from = 3, .to = 4, .kind = W95_LINK_STRAIGHT}));
+    s_w95_node_state *from = w95_nodes_state(f.editor, 1);
+    s_w95_node_state *to = w95_nodes_state(f.editor, 2);
+    from->y = to->y = 120;
+
+    //<----- both nodes are outside the nested clip, but their link still crosses the pointer.
+    for(int direction = -1; direction <= 1; direction += 2){
+        from->x = direction * 2000;
+        to->x = -from->x;
+        w95_nodes_clear_selection(f.editor);
+        frame(&f, (s_w95_input){0});
+        int y = f.area.y + (int)(from->y + from->h) - 13;
+        frame(&f, press(240, y));
+        frame(&f, release(240, y));
+        assert(w95_nodes_link_selected(f.editor, 1));
+    }
+
+    w95_nodes_destroy(f.editor);
+    w95_destroy(f.ctx);
+}
+
+/*========================================================================*/
+
 static void test_large_graph(void){
     enum{
         COUNT = 10000
@@ -800,6 +826,7 @@ int main(int argc, char **argv){
     test_independent_canvases();
     test_export(argv[1]);
     test_folded_export(argv[1]);
+    test_crossing_link();
     test_large_graph();
     puts("Node editor tests passed.");
 

@@ -425,6 +425,47 @@ static void code_test_focus(void){
 
 /*========================================================================*/
 
+static void code_test_mono_quads(void){
+    char source[81];
+    memset(source, 'x', sizeof(source) - 1u);
+    source[sizeof(source) - 1u] = 0;
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_code *doc = w95_code_create(source, NULL);
+    s_w95_code_options opt = {0};
+    assert(ctx && doc && w95_code_select(doc, 34, 36));
+    w95_style(ctx)->text = 0x174157ffu;
+    w95_style(ctx)->selection_text = 0xebedf7ffu;
+    w95_style(ctx)->opacity = 0.5f;
+    w95_begin_frame(ctx, 800, 120, NULL);
+    test_layout_fixture(ctx, (s_w95_rect){0, 0, 800, 120});
+    assert(w95_push_clip(ctx, (s_w95_rect){15, 2, 530, 16}));
+    w95_code_editor(ctx, "Source", doc, &opt);
+    w95_pop_clip(ctx);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+
+    //<----- both boundary glyphs are partial. selection splits the run after the first full batch.
+    s_w95_draw_data draw = w95_draw_data(ctx);
+    int glyphs = 0;
+
+    for(size_t i = 0; i < draw.vertex_count; ++i){
+        const s_w95_vertex *v = draw.vertices + i;
+
+        if(v->v >= 256.0f / W95_FONT_HEIGHT){
+            int column = glyphs / 4;
+            assert(v->x == 10 + 8 * (column + (glyphs % 4 == 1 || glyphs % 4 == 2)));
+            assert(v->r == (column >= 34 && column < 36 ? 0xeb : 0x17) && v->a == 128);
+            ++glyphs;
+        }
+    }
+
+    assert(glyphs == 67 * 4);
+    w95_code_destroy(doc);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 static void code_test_fonts(void){
     s_w95 *ctx = w95_create(NULL);
     s_w95_code *doc = w95_code_create("AVÁ\nABCD\nABCD", NULL);
@@ -498,6 +539,7 @@ void test_code_editor(void){
     code_test_allocation();
     code_test_input();
     code_test_focus();
+    code_test_mono_quads();
     code_test_fonts();
     code_test_large();
     code_test_incremental_layout();

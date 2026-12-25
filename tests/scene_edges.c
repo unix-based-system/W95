@@ -1,6 +1,10 @@
+#ifndef W95_DIAGNOSTICS
+#define W95_DIAGNOSTICS
+#endif
 #define W95_IMPLEMENTATION
 #include "../w95.h"
 #include <assert.h>
+#include <float.h>
 
 #ifndef W95_NO_SCENE3
 enum{
@@ -51,6 +55,34 @@ static void edge_scanlines(void){
                 assert(depth[j] == (hit ? z : 0));
             }
         }
+    }
+
+    s_w95_point3 a = {-DBL_MAX, -DBL_MAX, 1};
+    s_w95_point3 b = {DBL_MAX, -DBL_MAX, 1};
+    s_w95_point3 c = {0, DBL_MAX, 1};
+    assert(w95_raster3_clear(&raster, 0));
+    w95_raster3_triangle(&raster, a, b, c, W95_COLOR_GREEN, 8u);
+
+    for(int j = 0; j < PIXELS; ++j){
+        assert(ids[j] == 8u);
+    }
+
+    a.z = 2;
+    b.y = DBL_MAX;
+    b.z = 2;
+    w95_raster3_line(&raster, a, b, W95_COLOR_RED, 9u);
+
+    for(int j = 0; j < PIXELS; ++j){
+        assert(ids[j] == (j % SIDE == j / SIDE ? 9u : 8u));
+    }
+
+    assert(w95_raster3_clear(&raster, 0));
+    c.x = DBL_MAX;
+    c.y = -DBL_MAX;
+    w95_raster3_triangle(&raster, a, b, c, W95_COLOR_GREEN, 10u);
+
+    for(int j = 0; j < PIXELS; ++j){
+        assert(ids[j] == (j % SIDE >= j / SIDE ? 10u : 0u));
     }
 }
 
@@ -261,6 +293,127 @@ static void edge_implicit_scalar(s_w95 *ctx){
 
 /*========================================================================*/
 
+//<----- an enclosing plane forces general clipping without changing the triangles.
+//<----- compare the entire raster, including the depth ties on a shared edge.
+static void edge_zoom(s_w95 *ctx){
+    const s_w95_point3 points[] = {{-1, -1, -1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, -1}, {3, 0, 0}, {4, 0, 0}, {3, 1, 0}};
+    const uint32_t indices[] = {0, 1, 2, 0, 2, 3, 4, 5, 6};
+    s_w95_color_scale scale = {.range = {-0.75, 0.75}, .map = w95_colormap(W95_MAP_TURBO), .reversed = true};
+    s_w95_object3 object = {
+        .series = {.scale = &scale, .thickness = 5, .pattern = W95_PATTERN_DASH, .opacity = 0.55f},
+        .data = {.kind = W95_3D_SURFACE, .points = points, .count = 7, .indices = indices, .triangles = 3},
+        .edges = W95_COLOR_RED, .light = {0.35, -0.52, 0.9}
+    };
+    s_w95_plane3 bound = {{1, 0, 0}, 2};
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view, .planes = &bound};
+    static uint8_t expected[sizeof(rgba)];
+    static uint32_t expected_ids[PIXELS];
+    static double expected_depth[PIXELS];
+    w95_view3_preset(&view, W95_VIEW3_TOP);
+
+    for(int mode = 0; mode < 8; ++mode){
+        view.zoom = mode & 1 ? 100000 : 3;
+        view.perspective = (mode & 2) != 0;
+        view.near_clip = mode & 4 ? view.distance - 0.1 : 0.01;
+        view.far_clip = mode & 4 ? view.distance + 0.1 : 10;
+        scene.plane_count = 1;
+        assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+        memcpy(expected, rgba, sizeof(expected));
+        memcpy(expected_ids, ids, sizeof(expected_ids));
+        memcpy(expected_depth, depth, sizeof(expected_depth));
+        scene.plane_count = 0;
+        w95_begin_frame(ctx, 640, 480, NULL);
+        assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+        w95_end_frame(ctx);
+        assert(!memcmp(expected, rgba, sizeof(expected)));
+        assert(!memcmp(expected_ids, ids, sizeof(expected_ids)));
+        assert(!memcmp(expected_depth, depth, sizeof(expected_depth)));
+        s_w95_frame_stats stats = w95_frame_stats(ctx);
+        assert(stats.scene_faces == 3 && stats.scene_rejected == 1 && stats.scene_triangles >= 2);
+    }
+
+    //<----- the centerline is outside the viewport but the wide stroke reaches the first column.
+    s_w95_projection3 p;
+    view = w95_view3_default();
+    w95_view3_preset(&view, W95_VIEW3_TOP);
+    assert(w95_view3_prepare(&p, &view, (s_w95_rect){0, 0, SIDE, SIDE}));
+    s_w95_point3 origin;
+    assert(w95_view3_project(&p, (s_w95_point3){0}, &origin));
+    view.pan.x = -(origin.x + 1) / SIDE;
+    const s_w95_point3 edge[] = {{0, -1, 0}, {0, 1, 0}, {-1, 0, 0}};
+    object.data = (s_w95_spatial_layer){.kind = W95_3D_TRIANGLES, .points = edge, .count = 3};
+    object.series = (s_w95_series){.thickness = 5};
+    object.wire = true;
+    assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+    assert(w95_raster3_pick(&raster, 0, MID) == 1u);
+
+    //<----- a wide line can span more pixels than double precision can address.
+    const s_w95_point3 diagonal[] = {{-1e160, 1e160, 0}, {1e160, -1e160, 0}};
+    view.pan.x = 0;
+    object.data = (s_w95_spatial_layer){.kind = W95_3D_LINE, .points = diagonal, .count = 2, .color = W95_COLOR_RED};
+    object.wire = false;
+    assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+
+    for(int i = 0; i < SIDE; ++i){
+        assert(w95_raster3_pick(&raster, i, i) == 1u);
+    }
+
+    object.series.pattern = W95_PATTERN_DASH;
+    assert(w95_scene3_render(ctx, &scene, &object, 1, &raster, 0));
+    int hits = 0;
+
+    for(int i = 0; i < SIDE; ++i){
+        hits += w95_raster3_pick(&raster, i, i) == 1u;
+    }
+
+    assert(hits > SIDE / 2 && hits < SIDE);
+}
+
+/*========================================================================*/
+
+static void edge_diagnostics(s_w95 *ctx){
+    s_w95_view3 view = w95_view3_default();
+    s_w95_scene3 scene = {.view = &view, .revision = 1u};
+    s_w95_object3 object = {.series = {.label = "Face"}, .data = {.kind = W95_3D_TRIANGLES, .points = plane, .count = 3}};
+
+    for(int frame = 0; frame < 2; ++frame){
+        w95_begin_frame(ctx, 640, 480, NULL);
+        assert(w95_plot_begin(ctx, "Reused scene", W95_PLOT_NO_INPUT));
+        assert(w95_plot_scene3(ctx, &scene, &object, 1));
+        w95_plot_end(ctx);
+        w95_end_frame(ctx);
+        s_w95_frame_stats stats = w95_frame_stats(ctx);
+        assert(stats.scene_hits == (size_t)frame && stats.scene_faces == (size_t)(1 - frame));
+    }
+
+    bool open = true;
+
+    for(int i = 0; i < 128; ++i){
+        w95_begin_frame(ctx, 640, 480, NULL);
+        w95_diagnostics_window(ctx, &open, (s_w95_rect){0, 0, 400, 360}, 10 + i % 3, 3, 1);
+        w95_end_frame(ctx);
+        s_w95_frame_stats stats = w95_frame_stats(ctx);
+        s_w95_draw_data draw = w95_draw_data(ctx);
+        assert(!w95_error(ctx) && stats.commands && stats.commands == draw.command_count);
+        assert(!stats.scene_faces && stats.triangles == draw.index_count / 3);
+        assert(stats.interactions >= stats.visible_interactions && stats.visible_interactions);
+        assert(stats.bytes == w95_memory_used(ctx));
+
+        if(i > 120){
+            assert(!stats.allocations);
+        }
+    }
+
+    open = false;
+    w95_begin_frame(ctx, 640, 480, NULL);
+    w95_diagnostics_window(ctx, &open, (s_w95_rect){0}, 0, 0, 0);
+    w95_end_frame(ctx);
+    assert(!w95_frame_stats(ctx).commands);
+}
+
+/*========================================================================*/
+
 static void edge_invalid(s_w95 *ctx){
     s_w95_view3 view = w95_view3_default();
     s_w95_scene3 scene = {.view = &view};
@@ -374,6 +527,8 @@ int main(void){
     edge_opacity(ctx);
     edge_boundaries(ctx);
     edge_implicit_scalar(ctx);
+    edge_zoom(ctx);
+    edge_diagnostics(ctx);
     edge_invalid(ctx);
     w95_destroy(ctx);
 #endif

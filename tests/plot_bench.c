@@ -22,19 +22,20 @@ static void bench_release(void *user, void *memory){
 /*========================================================================*/
 
 static void bench_plot(size_t count, int kind){
+    bool spatial = kind >= 1 && kind <= 3;
     size_t calls = 0;
     s_w95_allocator allocator = {&calls, bench_allocate, bench_release};
     s_w95 *ctx = w95_create(&allocator);
     s_w95_point3 *data = malloc(count * sizeof(*data));
     s_w95_axis axis = {.range = {-1, 1}, .flags = W95_AXIS_MANUAL};
-    s_w95_series series = {.label = "Data", .marker = W95_MARKER_SQUARE};
+    s_w95_series series = {.label = "Data", .marker = kind == 4 || kind == 5 || kind == 7 ? W95_MARKER_NONE : W95_MARKER_SQUARE};
     size_t side = (size_t)sqrt((double)count);
     size_t faces = (side - 1) * (side - 1) * 2;
     uint32_t *indices = malloc(faces * 3 * sizeof(*indices));
     assert(data && ctx && indices);
 
     for(size_t i = 0; i < count; ++i){
-        double x = kind ? 24.0 * (i % side) / side - 12 : 2.0 * i / count - 1;
+        double x = spatial ? 24.0 * (i % side) / side - 12 : 2.0 * i / count - 1;
         double y = 24.0 * (i / side) / side - 12;
         data[i] = (s_w95_point3){x, sin(i * 0.1), y};
     }
@@ -56,7 +57,7 @@ static void bench_plot(size_t count, int kind){
     }
 
     clock_t start = 0;
-    const int frames = 5;
+    const int frames = kind >= 4 ? 25 : 5;
 
     for(int i = 0; i <= frames; ++i){
         if(i == 1){
@@ -64,21 +65,42 @@ static void bench_plot(size_t count, int kind){
             start = clock();
         }
 
-        w95_begin_frame(ctx, 800, 600, NULL);
-        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y.policy = W95_SIZE_EXPANDING});
-        assert(w95_plot_begin(ctx, "Scope", W95_PLOT_NO_INPUT));
-        w95_plot_axis(ctx, false, 0, axis);
-        w95_plot_axis(ctx, true, 0, axis);
+        static const char *const titles[] = {"Scope", "Signal", "Input", "Output"};
+        int views = kind == 8 ? 4 : 1;
+        w95_begin_frame(ctx, views == 4 ? 1280 : 800, views == 4 ? 900 : 600, NULL);
 
-        if(kind){
-            assert(w95_plot_spatial(ctx, series, (s_w95_camera3){0}, &layer, 1));
-        }else{
-            s_w95_xy xy = w95_xy(&data->x, &data->y, count);
-            xy.x.stride = xy.y.stride = sizeof(*data);
-            assert(w95_plot_series(ctx, W95_LINE, series, xy, (s_w95_plot_options){.flags = W95_DATA_SORTED | W95_DATA_LOD}));
+        for(int view = 0; view < views; ++view){
+            s_w95_layout_hint hint = {.x.policy = W95_SIZE_EXPANDING, .y.policy = W95_SIZE_EXPANDING};
+
+            if(views == 4){
+                hint.y.policy = W95_SIZE_FIXED;
+                hint.y.preferred = 210;
+            }
+
+            w95_layout_next_hint(ctx, hint);
+            assert(w95_plot_begin(ctx, titles[view], W95_PLOT_NO_INPUT));
+            s_w95_axis horizontal = axis;
+
+            if(kind == 5){
+                horizontal.range = (s_w95_range){0.1, 0.15};
+            }
+
+            w95_plot_axis(ctx, false, 0, horizontal);
+            w95_plot_axis(ctx, true, 0, axis);
+
+            if(spatial){
+                assert(w95_plot_spatial(ctx, series, (s_w95_camera3){0}, &layer, 1));
+            }else{
+                s_w95_xy xy = w95_xy(&data->x, &data->y, count);
+                xy.x.stride = xy.y.stride = sizeof(*data);
+                e_w95_plot_kind type = kind == 6 ? W95_SCATTER : kind == 7 ? W95_SHADED : W95_LINE;
+                unsigned flags = kind == 0 ? W95_DATA_SORTED | W95_DATA_LOD : 0u;
+                assert(w95_plot_series(ctx, type, series, xy, (s_w95_plot_options){.flags = flags}));
+            }
+
+            w95_plot_end(ctx);
         }
 
-        w95_plot_end(ctx);
         w95_end_frame(ctx);
         assert(!w95_error(ctx));
     }
@@ -101,6 +123,13 @@ int main(void){
             bench_plot(n, k);
         }
     }
+
+    //<----- full resolution lines, clipped lines without sorted hints, scatter and shaded bands.
+    for(int k = 4; k <= 7; ++k){
+        bench_plot(100000, k);
+    }
+
+    bench_plot(10000, 8);
 
     return 0;
 }
