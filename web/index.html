@@ -47,7 +47,8 @@
 
         var Module = {
             canvas: demoCanvas,
-            arguments: ["images", "fonts", "dark", "scene", "axes", "engineering", "gallery", "widgets", "focus", "sheet", "nodes"].filter(key => new URLSearchParams(location.search).has(key)).map(key => "--" + key),
+            arguments: ["styles", "images", "fonts", "dark", "scene", "axes", "engineering", "gallery", "widgets", "focus", "sheet", "nodes"].filter(key => new URLSearchParams(location.search).has(key)).map(key => "--" + key)
+                .concat(/^[0-6]$/.test(new URLSearchParams(location.search).get("theme")) ? ["--theme", new URLSearchParams(location.search).get("theme")] : []),
             onDemoState(state) {
                 if (state === "ready") {
                     panel.hidden = true;

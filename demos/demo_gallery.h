@@ -148,6 +148,7 @@ typedef struct{
     int emitted;
     double plot_ms;
     s_w95_plot_metrics metrics;
+    s_w95_scroll style_scroll;
 } s_demo_gallery;
 
 static const char *const gallery_titles[GALLERY_PAGES] = {
@@ -956,9 +957,15 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
     static const s_w95_color custom[] = {0x163b5bffu, 0x237e78ffu, 0xe4d99effu, 0xb65b32ffu};
     s_w95_plot_style *style = w95_plot_style(ctx);
     s_w95_plot_style saved = *style;
-    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 4 * (w95_style(ctx)->control_h + w95_style(ctx)->spacing), .policy = W95_SIZE_FIXED}});
+    //<----- keep a usable plot below the settings even in a short high-dpi workspace.
+    s_w95_rect area = w95_client_rect(ctx);
+    int height = 4 * (w95_control_height(ctx) + w95_style(ctx)->spacing);
+    int available = area.h / 3;
+    bool scroll = height > available || area.w < 480;
+    int visible = scroll && available < height ? available : height;
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = visible, .policy = W95_SIZE_FIXED}});
 
-    if(w95_panel_begin(ctx, "plot styling", 0)){
+    if(scroll ? w95_scroll_panel_begin(ctx, "plot styling", 480, height, &g->style_scroll) : w95_panel_begin(ctx, "plot styling", 0)){
         w95_layout_grid(ctx, 4);
         w95_label(ctx, "Colormap");
         w95_label(ctx, "Line pattern");
@@ -986,7 +993,12 @@ static void gallery_style_controls(s_w95 *ctx, s_demo_gallery *g){
         w95_tooltip(ctx, "Fill opacity");
         w95_checkbox(ctx, "Smooth lines", &style->antialias);
         w95_tooltip(ctx, "Smooth lines in all plots");
-        w95_end_container(ctx);
+
+        if(scroll){
+            w95_scroll_panel_end(ctx);
+        }else{
+            w95_end_container(ctx);
+        }
     }
 
     saved.antialias = style->antialias;

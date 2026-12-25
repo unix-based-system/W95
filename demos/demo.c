@@ -35,7 +35,9 @@ enum{
     CMD_CASCADE,
     CMD_TILE_H,
     CMD_TILE_V,
-    CMD_RESTORE
+    CMD_RESTORE,
+    CMD_STYLE_EDITOR,
+    CMD_THEME
 };
 
 enum{
@@ -87,7 +89,7 @@ static s_w95_rect demo_window_initial(s_w95_rect area, s_w95_rect bounds){
 /*========================================================================*/
 
 static bool demo_row_begin(s_w95 *ctx, const char *label){
-    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y = {.preferred = w95_style(ctx)->control_h, .policy = W95_SIZE_FIXED}});
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y = {.preferred = w95_control_height(ctx), .policy = W95_SIZE_FIXED}});
 
     if(!w95_panel_begin(ctx, label, 0)){
         return false;
@@ -101,6 +103,8 @@ static bool demo_row_begin(s_w95 *ctx, const char *label){
 #include "demo_gallery.h"
 #include "demo_widgets.h"
 #include "demo_engineering.h"
+#include "demo_style.h"
+#define STYLE_TITLE "Theme and style editor"
 
 #ifndef W95_NO_NODES
 #include "demo_nodes.h"
@@ -130,7 +134,8 @@ typedef struct{
     s_w95_table_state table;
     s_demo_settings applied;
     s_demo_settings staged;
-    int custom_theme;
+    bool style_open;
+    float ui_scale;
     int current_theme;
     s_demo_gallery gallery;
     s_demo_widgets widgets;
@@ -164,6 +169,7 @@ typedef struct{
     bool smoke;
     bool widgets_smoke;
     bool engineering_smoke;
+    bool themes_smoke;
     bool gallery_smoke;
     float requested_scale;
     int frames;
@@ -305,7 +311,17 @@ static void demo_filter_folder(s_demo *app){
 /*========================================================================*/
 
 static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
+    if(cmd >= CMD_THEME){
+        app->applied.theme = app->staged.theme = cmd - CMD_THEME;
+
+        return;
+    }
+
     switch(cmd){
+        case CMD_STYLE_EDITOR:
+            app->style_open = true;
+            w95_window_raise(ctx, STYLE_TITLE);
+            break;
         case CMD_COMPUTER:
             app->computer = true;
             w95_window_raise(ctx, COMPUTER_TITLE);
@@ -413,10 +429,19 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
         {"&Grey", "Alt+V, C, G", CMD_GREY, app->applied.color == DEMO_GREY ? W95_MENU_CHECKED : 0, NULL, 0},
         {"&Marine Blue", "Alt+V, C, M", CMD_MARINE, app->applied.color == DEMO_MARINE_BLUE ? W95_MENU_CHECKED : 0, NULL, 0}
     };
+    s_w95_menu themes[W95_THEME_CUSTOM];
+
+    for(int i = 0; i < W95_THEME_CUSTOM; ++i){
+        themes[i] = (s_w95_menu){.label = w95_theme_name(ctx, i), .command = CMD_THEME + i, .flags = app->applied.theme == i ? W95_MENU_CHECKED : 0};
+    }
+
     s_w95_menu view[] = {
         {"Desktop &color", NULL, 0, 0, colors, (int)(sizeof(colors) / sizeof(colors[0]))}, {"&Grid lines", "Alt+V, G", CMD_GRID, app->applied.grid ? W95_MENU_CHECKED : 0, NULL, 0},
         {"&Diagnostics", "Alt+V, D", CMD_DETAILS, app->applied.details ? W95_MENU_CHECKED : 0, NULL, 0},
-        {"Dar&k mode", "Alt+V, K", CMD_DARK, app->applied.theme == W95_THEME_DARK ? W95_MENU_CHECKED : 0, NULL, 0}
+        {"Dar&k mode", "Alt+V, K", CMD_DARK, app->applied.theme == W95_THEME_DARK ? W95_MENU_CHECKED : 0, NULL, 0},
+        {.flags = W95_MENU_SEPARATOR},
+        {"&Theme", NULL, 0, 0, themes, W95_THEME_CUSTOM},
+        {"&Style editor...", "Alt+V, S", CMD_STYLE_EDITOR, 0, NULL, 0}
     };
     static const s_w95_menu windows[] = {
         {"&My Computer", "Alt+W, M", CMD_COMPUTER, 0, NULL, 0}, {"&Local Disk (C:)", "Alt+W, L", CMD_DRIVE, 0, NULL, 0},
@@ -841,19 +866,24 @@ static int demo_custom_theme(s_w95 *ctx){
     spruce.plot_grid = 0xc1dbceffu;
     spruce.node_background = 0xe7eeedffu;
 
-    return w95_theme_register(ctx, &spruce);
+    return w95_theme_add(ctx, "Spruce", "Classic desktop with evergreen highlights", &spruce);
 }
 
 /*========================================================================*/
 
 static void demo_theme_selector(s_w95 *ctx, s_demo *app){
-    static const char *const names[] = {"Windows Standard", "Windows Dark", "Spruce (custom)"};
     s_demo_settings *settings = &app->staged;
-    int index = settings->theme == app->custom_theme ? 2 : settings->theme;
+    int count = w95_theme_count(ctx);
+    int index = 0;
+    const char **names = demo_style_names(ctx, count, settings->theme, &index);
+
+    if(!names){
+        return;
+    }
 
     if(demo_field_begin(ctx, "Theme")){
-        if(w95_combo(ctx, "##theme", names, app->custom_theme >= 0 ? 3 : 2, &index)){
-            settings->theme = index == 2 ? app->custom_theme : index;
+        if(w95_combo(ctx, "##theme", names, count, &index)){
+            settings->theme = w95_theme_id(ctx, index);
         }
 
         w95_end_container(ctx);
@@ -1101,14 +1131,21 @@ static void demo_nodes_window(s_w95 *ctx, s_demo *app, s_w95_rect workspace){
 
 static void demo_frame(s_w95 *ctx, s_demo *app, int h){
     s_w95_style *s = w95_style(ctx);
-    w95_layout_bind(ctx, app->desktop);
-    s_w95_rect workspace = w95_layout_geometry(app->desktop, app->desktop_workspace);
-
     if(app->current_theme != app->applied.theme && w95_theme_apply(ctx, app->applied.theme)){
         app->current_theme = app->applied.theme;
+        app->staged.window_shadows = app->applied.window_shadows = s->window_shadows;
     }
 
     s->window_shadows = app->applied.window_shadows;
+    int row = w95_control_height(ctx);
+    int bar = s->menu_h ? s->menu_h : 22;
+    int text = w95_type_line(ctx, W95_TYPE_MENU) + 2 * (s->menu_padding.y < 0 ? 1 : s->menu_padding.y) + 2;
+    w95_layout_set_hint(app->desktop, app->desktop_menu, (s_w95_layout_hint){.y = {.preferred = bar > text ? bar : text, .policy = W95_SIZE_FIXED}});
+    w95_layout_set_hint(app->desktop, app->desktop_toolbar, (s_w95_layout_hint){.y = {.preferred = row > 30 ? row + 4 : 34, .policy = W95_SIZE_FIXED}});
+    w95_layout_set_hint(app->desktop, app->desktop_tasks, (s_w95_layout_hint){.y = {.preferred = row + 4, .policy = W95_SIZE_FIXED}});
+    w95_layout_set_hint(app->desktop, app->desktop_status, (s_w95_layout_hint){.y = {.preferred = row > 23 ? row + 4 : 27, .policy = W95_SIZE_FIXED}});
+    w95_layout_bind(ctx, app->desktop);
+    s_w95_rect workspace = w95_layout_geometry(app->desktop, app->desktop_workspace);
     w95_workspace(ctx, workspace);
     demo_wallpaper(ctx, workspace, &app->applied, app->patterns);
 #if !defined(W95_NO_TRUETYPE) && !defined(__EMSCRIPTEN__)
@@ -1148,6 +1185,38 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
     demo_nodes_window(ctx, app, workspace);
 #endif
     demo_engineering(ctx, &app->engineering, workspace);
+
+    if(app->style_open){
+        bool allow_overflow = s->window_overflow;
+        s->window_overflow = false;
+        s_w95_rect initial = demo_window_initial(workspace, (s_w95_rect){workspace.x + 8, workspace.y + 6, 1120, 690});
+
+        if(w95_begin_window(ctx, STYLE_TITLE, initial, &app->style_open, W95_WINDOW_DEFAULT)){
+            s->window_overflow = allow_overflow;
+#ifndef W95_NO_TRUETYPE
+            float previous = app->ui_scale;
+#endif
+            demo_style(ctx, &app->ui_scale);
+            w95_end_window(ctx);
+
+#ifndef W95_NO_TRUETYPE
+            if(previous != app->ui_scale){
+                app->widgets.fonts.scale = 0;
+            }
+#endif
+
+            if(app->current_theme != w95_theme_current(ctx)){
+                app->current_theme = app->applied.theme = app->staged.theme = w95_theme_current(ctx);
+            }
+
+            if(app->applied.window_shadows != s->window_shadows){
+                app->applied.window_shadows = app->staged.window_shadows = s->window_shadows;
+            }
+        }else{
+            s->window_overflow = allow_overflow;
+        }
+    }
+
     w95_layout_select(ctx, app->desktop, app->desktop_tasks);
     w95_task_strip(ctx, "Open windows");
     w95_layout_select(ctx, app->desktop, app->desktop_status);
@@ -1212,7 +1281,7 @@ static bool demo_step(s_demo_loop *loop){
     s_w95 *ctx = loop->ctx;
     s_w95_glfw *backend = loop->backend;
     GLFWwindow *window = loop->window;
-    float scale = loop->requested_scale;
+    float scale = app->ui_scale;
 
 #ifdef __EMSCRIPTEN__
     double css_w, css_h;
@@ -1260,6 +1329,19 @@ static bool demo_step(s_demo_loop *loop){
     scale = demo_font_scale(fonts, scale);
 #endif
 
+    if(loop->themes_smoke){
+        int pass = loop->frames / (4 * W95_THEME_CUSTOM);
+
+        if(pass == 6){
+            puts("Rendered seven themes at six scales.");
+
+            return false;
+        }
+
+        app->applied.theme = (loop->frames / 4) % W95_THEME_CUSTOM;
+        scale = (pass + 3) * 0.25f;
+    }
+
     if(loop->widgets_smoke){
         int pass = loop->frames / (2 * WIDGET_FAMILY_COUNT);
 
@@ -1303,15 +1385,15 @@ static bool demo_step(s_demo_loop *loop){
     if(loop->engineering_smoke){
         int pass = loop->frames / (3 * DEMO_ENGINEERING_COUNT);
 
-        if(pass == 4){
-            puts("Rendered all engineering tabs in both themes at both test scales.");
+        if(pass == 2 * W95_THEME_CUSTOM){
+            puts("Rendered all engineering tabs in seven themes at both test scales.");
 
             return false;
         }
 
         app->engineering.page = (loop->frames / 3) % DEMO_ENGINEERING_COUNT;
-        app->applied.theme = pass & 1 ? W95_THEME_DARK : W95_THEME_CLASSIC;
-        app->scale = 1 + pass / 2;
+        app->applied.theme = pass % W95_THEME_CUSTOM;
+        app->scale = 1 + pass / W95_THEME_CUSTOM;
     }
 
     if(loop->widgets_smoke || loop->gallery_smoke || loop->engineering_smoke){
@@ -1422,6 +1504,13 @@ static bool demo_step(s_demo_loop *loop){
     }
 #endif
 
+    if(loop->themes_smoke && (w95_theme_current(ctx) != (loop->frames / 4) % W95_THEME_CUSTOM || scale != (loop->frames / (4 * W95_THEME_CUSTOM) + 3) * 0.25f)){
+        fprintf(stderr, "Theme or DPI selection failed at frame %d.\n", loop->frames);
+        loop->result = EXIT_FAILURE;
+
+        return false;
+    }
+
     if(w95_error(ctx) || (loop->smoke && (glGetError() != GL_NO_ERROR || !app->last.command_count))){
         fprintf(stderr, "Frame failed: %s\n", w95_error(ctx) ? w95_error(ctx) : "OpenGL smoke check");
         loop->result = EXIT_FAILURE;
@@ -1444,7 +1533,7 @@ static bool demo_step(s_demo_loop *loop){
     }
 #endif
 
-    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && !loop->engineering_smoke && loop->frames == smoke_frames){
+    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && !loop->engineering_smoke && !loop->themes_smoke && loop->frames == smoke_frames){
         printf("Rendered %zu batches, %zu vertices, %zu indices.\n", app->last.command_count, app->last.vertex_count, app->last.index_count);
         return false;
     }
@@ -1627,7 +1716,8 @@ static int demo_run(int argc, char **argv){
     bool nodes_open = false;
 #endif
     bool layouts_open = false, focus_open = false;
-    bool dark = false;
+    bool styles_open = false;
+    int theme = W95_THEME_CLASSIC;
 #ifndef W95_NO_TRUETYPE
     bool fonts_open = false;
     const char *font_path = NULL;
@@ -1643,7 +1733,21 @@ static int demo_run(int argc, char **argv){
         if(!strcmp(argv[i], "--smoke")){
             loop.smoke = true;
         }else if(!strcmp(argv[i], "--dark")){
-            dark = true;
+            theme = W95_THEME_DARK;
+        }else if(!strcmp(argv[i], "--theme") && i + 1 < argc){
+            const char *value = argv[++i];
+
+            if(value[0] < '0' || value[0] >= '0' + W95_THEME_CUSTOM || value[1]){
+                fprintf(stderr, "Expected a theme number from 0 to %d.\n", W95_THEME_CUSTOM - 1);
+
+                return EXIT_FAILURE;
+            }
+
+            theme = value[0] - '0';
+        }else if(!strcmp(argv[i], "--styles")){
+            styles_open = true;
+        }else if(!strcmp(argv[i], "--themes-smoke")){
+            loop.themes_smoke = loop.smoke = styles_open = true;
         }else if(!strcmp(argv[i], "--engineering")){
             engineering_open = true;
         }else if(!strcmp(argv[i], "--engineering-smoke")){
@@ -1693,12 +1797,12 @@ static int demo_run(int argc, char **argv){
             char *end;
             loop.requested_scale = strtof(argv[++i], &end);
 
-            if(*end || !(loop.requested_scale >= 1 && loop.requested_scale <= 8)){
-                fprintf(stderr, "Expected a scale between 1 and 8.\n");
+            if(*end || !(loop.requested_scale >= 0.75f && loop.requested_scale <= 8)){
+                fprintf(stderr, "Expected a scale between 0.75 and 8.\n");
                 return EXIT_FAILURE;
             }
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..6] [--styles] [--themes-smoke] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1772,9 +1876,11 @@ static int demo_run(int argc, char **argv){
 
     w95_style(ctx)->window_overflow = true;
     app->computer = app->drive = app->display = true;
-    app->custom_theme = demo_custom_theme(ctx);
+    demo_custom_theme(ctx);
+    app->style_open = styles_open;
+    app->ui_scale = loop.requested_scale;
     app->applied = (s_demo_settings){
-        .theme = dark ? W95_THEME_DARK : W95_THEME_CLASSIC, .color = DEMO_THEME_COLOR, .custom_color = w95_style(ctx)->desktop,
+        .theme = theme, .color = DEMO_THEME_COLOR, .custom_color = w95_style(ctx)->desktop,
         .preview = true, .extra_tab = true, .archive = 2, .spacing = 3, .intensity = 0.45f, .zoom = 1.0f,
         .window_shadows = w95_style(ctx)->window_shadows
     };

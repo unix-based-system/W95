@@ -58,7 +58,7 @@ TEST_SOURCES = tests/layout.c tests/core.c tests/focus.c tests/windows.c tests/w
 $(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h demos/demo_symbols.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-test: $(BUILD)/test-core test-fonts test-images test-resample test-nodes test-science test-engineering
+test: $(BUILD)/test-core test-fonts test-images test-resample test-nodes test-science test-engineering test-styles
 	$(BUILD)/test-core
 
 .PHONY: test-fonts
@@ -142,6 +142,26 @@ gallery-smoke: $(BUILD)/demo
 widgets-smoke: $(BUILD)/demo
 	$(BUILD)/demo --widgets-smoke
 
+.PHONY: test-styles themes-smoke bench-styles
+
+STYLE_TESTS = skin skin_controls skin_fonts skin_science theme_io style_editor
+STYLE_BINS = $(addprefix $(BUILD)/test-,$(STYLE_TESTS))
+
+$(STYLE_BINS): $(BUILD)/test-%: tests/%.c w95.h tests/layout_fixture.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+$(BUILD)/test-skin_fonts: demos/demo_symbols.h
+$(BUILD)/test-style_editor: demos/demo_style.h
+
+test-styles: $(STYLE_BINS)
+	@set -e; for test in $^; do "$$test"; done
+
+themes-smoke: $(BUILD)/demo
+	$< --themes-smoke
+
+bench-styles: $(BUILD)/test-skin
+	$< --bench
+
 .PHONY: engineering-smoke test-engineering bench-engineering
 
 engineering-smoke: $(BUILD)/demo
@@ -188,7 +208,7 @@ bench-ui: $(BUILD)/ui_bench
 
 clean:
 	$(RM) demo
-	$(RM) $(FONT_TESTS) $(SCENE_BINS) $(ENGINEERING_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
+	$(RM) $(STYLE_BINS) $(FONT_TESTS) $(SCENE_BINS) $(ENGINEERING_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-glfw-focus $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)

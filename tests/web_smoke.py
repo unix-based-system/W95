@@ -275,6 +275,11 @@ def check_demo(browser, url):
     wait.until(lambda _: all(130 < y < old - 10 for y, old in zip(linked_rows(), before)),
                "Selecting the first table row did not move the model, drawing and stack highlights")
 
+    browser.get(url + "?styles&theme=3")
+    wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+    # Modern Dark shows a blue accent swatch on the left and matching progress on the right.
+    wait.until(lambda driver: preview_color(driver, [98, 168, 255]), "Missing style inspector or live preview")
+
     browser.get(url + "?nodes&dark")
     wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
     # The purple mixer title straddles the center of the initial studio view.
@@ -328,7 +333,7 @@ def main(directory):
                 check_demo(browser, f"http://127.0.0.1:{server.server_port}/{directory.name}/")
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, bitmap and TrueType fonts, theme switching, axis labels, camera controls, plot exports, engineering tabs and node editor tabs passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, bitmap and TrueType fonts, theme switching, style editor, axis labels, camera controls, plot exports, engineering tabs and node editor tabs passed.")
 
 
 if __name__ == "__main__":
