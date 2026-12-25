@@ -47,16 +47,26 @@ For finer [codec control](docs/images.md), use `W95_NO_IMAGE_FILES`, `W95_NO_PNG
 
 ## Themes and style scopes
 
-New contexts start with `W95_THEME_CLASSIC`. Call `w95_theme_apply(ctx, W95_THEME_DARK)` before frame submission for a consistent switch across all windows. Theme changes retain control metrics, window options, selections, camera state and application data. See [theme registration, scoped previews and color roles](docs/themes.md) and [UI memory measurements](docs/ui-performance.md).
+New contexts start with `W95_THEME_CLASSIC`. Apply a preset before frame submission to change all windows at once. See the [complete guide and migration notes](docs/themes.md), [control hooks](docs/skin-controls.md), [type roles](docs/theme-typography.md), [scientific views](docs/skin-science.md) and [INI format](docs/theme-format.md).
 
 | Call | Contract |
 | --- | --- |
-| `w95_theme_get(ctx, id, &style)` | Copies a built-in or registered palette into the caller’s `s_w95_style`, keeping the current metrics and window options. Invalid IDs or null arguments return false and leave the output untouched. |
-| `w95_theme_register(ctx, &style)` | Copies the palette and returns an ID local to this context, starting at `W95_THEME_CUSTOM`. Returns −1 on failure. Entries live until context destruction. Modify a retrieved copy to define another preset. |
-| `w95_theme_apply(ctx, id)` | Applies the palette without allocating. Returns false for a null context or invalid ID. Existing draw commands retain their colors. |
-| `w95_style_push(ctx, &style)`, `w95_style_pop(ctx)` | Push saves the active GUI and plot styles and installs a complete style copy, including metrics. Pop restores the saved pair. Both return false on invalid arguments. Push can fail on allocation and pop can fail on an empty stack. Balance each successful push, even across frames. |
+| `w95_create_themed(allocator, id)` | Create with any built-in ID. Returns null for a bad ID or allocation failure. |
+| `w95_theme_count(ctx)`, `w95_theme_id(ctx, index)` | Enumerate built-ins followed by live custom presets. Invalid indices return −1. |
+| `w95_theme_current(ctx)`, `w95_theme_name(ctx, id)`, `w95_theme_description(ctx, id)` | Query the selected preset or borrow a label. Copy registered strings before modifying the registry. |
+| `w95_theme_defaults(id, &out)`, `w95_theme_get(ctx, id, &out)` | Copy independent built-in defaults, or resolve a context preset. The legacy Classic/Dark and registered palette paths retain active sizing and window options when switching among themselves. Use detached output storage. |
+| `w95_theme_add(ctx, name, description, &style)`, `w95_theme_register(ctx, &style)` | Register a full preset or a legacy palette. Returns a context-local ID or −1. |
+| `w95_theme_update(ctx, id, &style)`, `w95_theme_remove(ctx, id)`, `w95_theme_reset(ctx, id)` | Replace a custom preset, remove it outside a style scope or restore original values. Reset can also restore an active built-in. |
+| `w95_theme_apply(ctx, id)`, `w95_style_apply(ctx, &style)` | Apply a named preset or a working copy. A working copy keeps the selected preset ID. |
+| `w95_theme_accent(&style, rgba)` | Derive related highlights and a contrasting foreground. Use an opaque color. |
+| `w95_style_property(key)`, `w95_style_read`, `w95_style_write`, `w95_style_equal` | Inspect, validate and compare individual properties in the range from zero to `W95_STYLE_COUNT - 1`. |
+| `w95_style_push`, `w95_theme_push`, `w95_visual_style_push`, `w95_push_color`, `w95_push_int`, `w95_push_float`, `w95_push_pair`, `w95_push_skin` | Save the current GUI, theme ID and plot state. Call `w95_style_pop(ctx)` once per successful push. A frame cannot pop an outer scope. Leaked frame scopes unwind at frame end and set `w95_error`. |
+| `w95_control_height(ctx)`, `w95_type_line(ctx, role)`, `w95_type_set(ctx, role)` | Get logical control height, measure a role or select a role and return the previous role. |
+| `w95_box(ctx, rect, fill, end, border, width, radius, corners)` | Fill a solid or vertically graded box. Zero end color selects solid fill. Combine `W95_CORNER_*` flags to round specific corners. |
+| `w95_plot_style_pin(ctx, pin)` | Hold the current plot style through UI changes. Unpin to resume tracking fields that still match the last inherited defaults. |
+| `w95_theme_import`, `w95_theme_export` | Read a versioned INI byte span or write full INI, delta INI or C99. Caller owns the buffers. |
 
-Scope a whole container or plot through its end call. Individual plot colors that still equal their previous defaults follow the theme. To pin an identical color, assign it after applying the palette. Keep custom colormap arrays alive while any active or saved plot style refers to them.
+Scope a whole container or plot through its end call. Individual plot fields that still equal their previous defaults follow the theme. Keep custom colormap arrays and callback user data alive while any active, registered or saved style refers to them.
 
 ## Identities and input
 

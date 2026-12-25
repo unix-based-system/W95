@@ -2,7 +2,7 @@
 
 A single-header, immediate-mode GUI library written in C99. Each frame, the application submits windows and widgets to an explicit context. The core handles layout, input, focus, and window ordering, then emits clipped, textured triangles. The bundled GLFW input adapter and OpenGL renderer can be enabled independently. The renderer supports desktop OpenGL 3.3 and WebGL 2 through Emscripten.
 
-> Classic and dark Windows 95 controls, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
+> Seven runtime themes, custom widget skins, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
 
 [**Try the live demo**](https://unix-based-system.github.io/W95/) · [Fonts and icons](#fonts-and-icons) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [Engineering](#engineering-and-scientific-visualization) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
@@ -10,29 +10,57 @@ A single-header, immediate-mode GUI library written in C99. Each frame, the appl
 
 ## Runtime themes
 
-Use **Display Properties → Appearance** to preview Windows Standard, Windows Dark and the demo's custom Spruce palette. Choose **Apply**, or toggle **View → Dark mode** while working. The bevels, inset fields, focus rings, bitmap typography and window geometry stay in place. The code editor, spreadsheet, plot decorations and node canvas use the same context style.
-
-[Open the dark desktop](https://unix-based-system.github.io/W95/?dark) · [Compare editors](docs/themes.md#color-roles-and-data) · [Try a dark 3D scene](https://unix-based-system.github.io/W95/?dark&scene)
-
-![Desktop Explorer in the default classic and dark themes](docs/widgets/themes.png)
-
-Every new context starts with `W95_THEME_CLASSIC`. To switch at a frame boundary, call `w95_theme_apply(ctx, W95_THEME_DARK)`. To make a preset, modify a copy and register it once per context.
+Windows 95 Classic is the default. To change the entire application, including controls, windows and plot decorations, make one call before submitting a frame.
 
 ```c
-s_w95_style forest;
+w95_theme_apply(ctx, W95_THEME_MODERN_DARK);
+```
 
-if(w95_theme_get(ctx, W95_THEME_DARK, &forest)){
-    forest.title = forest.selection = 0x12574affu;
-    forest.title_end = 0x418572ffu;
-    int id = w95_theme_register(ctx, &forest);
+Open **View → Theme** to switch presets at runtime. Try the [live style editor](https://unix-based-system.github.io/W95/?styles&theme=3) or run `build/demo --styles --theme 3`. **View → Style editor** also opens it over an existing workspace. Change the accent, search 218 properties, adjust spacing, try a custom switch, undo edits, and export a complete theme, an INI patch or C99 code. **Display Properties → Appearance** still offers a staged preview and the custom Spruce preset.
 
-    if(id >= 0){
-        w95_theme_apply(ctx, id);
-    }
+These are framebuffer captures of the same editor, controls and signal at 100% scale. Select a theme name to open the corresponding live example.
+
+| [Windows 95 Classic](https://unix-based-system.github.io/W95/?styles&theme=0) | [Windows 95 Dark](https://unix-based-system.github.io/W95/?styles&theme=1) |
+| --- | --- |
+| ![Silver beveled controls and classic title bar](docs/themes/classic.png) | ![Dark beveled desktop and bright traces](docs/themes/dark.png) |
+| **[Modern Dark](https://unix-based-system.github.io/W95/?styles&theme=3)** | **[Modern Light](https://unix-based-system.github.io/W95/?styles&theme=4)** |
+| ![Charcoal controls, switches and slim scrollbars](docs/themes/modern-dark.png) | ![Light panels and rounded controls](docs/themes/modern-light.png) |
+| **[NeXTSTEP](https://unix-based-system.github.io/W95/?styles&theme=5)** | **[Motif / CDE](https://unix-based-system.github.io/W95/?styles&theme=6)** |
+| ![Monochrome workstation with strong bevels](docs/themes/nextstep.png) | ![Slate workstation with diamond choices](docs/themes/motif.png) |
+
+**[Windows 2000 Classic](https://unix-based-system.github.io/W95/?styles&theme=2)**
+
+![Warm desktop, rectangular controls and a blue gradient title](docs/themes/windows-2000.png)
+
+A theme is a copyable `s_w95_style`. Each context owns a registry and an override stack. Widgets handle layout and interaction once. The active style supplies the colors, dimensions, typography and drawing callbacks. To make a preset, register a copy once, then use its ID at frame boundaries.
+
+```c
+s_w95_style bench;
+w95_theme_defaults(W95_THEME_MODERN_LIGHT, &bench);
+w95_theme_accent(&bench, 0x126859ffu);
+bench.button_radius = 4;
+bench.type[W95_TYPE_PLOT].line_height = 18;
+bench.plot_grid = 0xcddedaffu;
+int id = w95_theme_add(ctx, "Bench", "Light with green highlights", &bench);
+
+if(id >= 0){
+    w95_theme_apply(ctx, id);
 }
 ```
 
-Registration copies the palette. Keep the ID to apply it later. Wrap a widget or complete plot in a successful `w95_style_push` and matching `w95_style_pop` for a temporary override. A theme switch retains layout metrics, window options, user data and camera state. Explicit data colors and scientific ramps remain under application control. Plot fields equal to the old theme defaults follow the new defaults. See the [color roles, ownership and examples](docs/themes.md).
+Use a local override around a control or a complete container. Every successful style push takes one pop. A skin can also replace a control's drawing and measurement while retaining its normal keyboard and pointer behavior.
+
+```c
+if(w95_push_color(ctx, W95_COL_ACCENT, 0xa23d24ffu)){
+    w95_progress(ctx, 0.72f);
+    w95_style_pop(ctx);
+}
+```
+
+- [Theme API, advanced example and migration](docs/themes.md) · [Control skins](docs/skin-controls.md) · [Fonts, icons and chrome](docs/theme-typography.md)
+- [Live editor, INI files and C export](docs/theme-format.md) · [Scientific views and plot overrides](docs/skin-science.md) · [Measurements and limitations](docs/theme-review.md)
+
+Use `w95_glfw_begin_scaled(backend, 1.25f)` for 125% zoom. Style metrics stay in logical units. Use `w95_plot_style_pin(ctx, true)` to hold plot decoration across theme changes. Explicit data colors, scalar colormaps, selections and camera state stay with the application. Rebuild consumers of the enlarged public structs. The original Classic/Dark pair keeps its compatibility behavior for host sizing.
 
 ## Fonts and icons
 
@@ -1440,6 +1468,9 @@ The following names match the gallery's selectors.
 | Target | What it exercises |
 | --- | --- |
 | `make test` | Backend-independent image, GUI and plotting tests. Covers transforms, projection seams, 3D depth ordering, contour boundaries, spectral normalization, fitting, tick generation, clipping, histogram boundaries, strides, ring offsets, peak-preserving downsampling, subplot layout, input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
+| `make test-styles` | Presets, scoped overrides, callbacks, font roles, engineering colors, theme files and editor interactions. Included in `make test`. |
+| `make themes-smoke` | Render the desktop and style editor with all seven presets at six zoom levels. Requires a GLFW display. |
+| `make bench-styles` | Time 100,000 preset switches with a live plot style. |
 | `make test-science` | Themes, colors, legends, cameras, depth, clipping, picking, cache invalidation and image, CSV and OBJ exports. Included in `make test`. |
 | `make test-optional` | All 16 combinations of the four major exclusions, with a C99 implementation and C++11 consumer. |
 | `make bench-plots`, `make bench-ui` | Reproducible CPU frame and allocator measurements for dense plots, meshes, cached scenes and six UI workloads. |

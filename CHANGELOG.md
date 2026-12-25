@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Themes, typography and widget skins
+
+- Added [seven built-in themes](README.md#runtime-themes), named context-local presets, nested overrides, semantic colors and typed style properties. Windows 95 Classic remains the default.
+- Shared painting, clipping and measurement now support custom skins, rounded and gradient boxes, font roles, per-axis spacing and fractional scaling down to 25% in the GLFW adapter. Added `w95_bitmap_tree` for tree node images.
+- Added plot style pinning and [visualization scopes](docs/skin-science.md) for plots, scientific images, models, canvases, layers, gizmos and node editors. User-supplied scalar maps and data colors retain priority.
+- Added **View → Theme** and a [live style editor](docs/theme-format.md) with undo, redo, searchable properties, custom controls, INI load/save and C export. Use `--styles`, `--theme 0..6` or `?styles&theme=3`.
+- Recompile all translation units. Custom IDs now start at seven. Keep IDs returned by the registry and use `w95_theme_add` for complete styles. See [migration notes](docs/themes.md#migration), [performance and testing](docs/theme-review.md).
+
 ### Engineering and scientific visualization
 
 - Added a [2D canvas](docs/canvas.md), [layer and cross-section viewer](docs/layers.md), [3D model viewer](docs/model-viewer.md), [navigation gizmo](docs/gizmo.md) and [scientific image viewer](docs/scientific-image.md) in `w95.h`. The new [demo](https://unix-based-system.github.io/W95/?engineering) includes six tabs with a linked inspection workspace.

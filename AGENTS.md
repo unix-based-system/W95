@@ -134,3 +134,11 @@ void w95_tabs_end(s_w95 *ctx);
 - Keep the standalone calendar and popup date picker on the same calendar grid. The host supplies the date used for today's highlight.
 - Use the existing MDI manager for floating panels and keep restorable docking and splitter positions in application-owned state.
 - Keep backend font uploads sized from `W95_FONT_WIDTH` and `W95_FONT_HEIGHT`. The UI and code editor share the embedded atlas.
+
+## Themes and skins
+
+- Keep widget behavior, focus, layout and hit testing independent of appearance. Resolve semantic colors, dimensions and type roles through the context. Keep built-in theme IDs in preset definitions and application selection code.
+- Use shared frame, box, focus, content, clipping and measurement helpers. Submit each ID once and reuse it for measurement, interaction and paint. Keep the default painter available when an optional skin declines to draw.
+- Define editable style fields in the typed property table with units, valid ranges and inherited defaults. Keep callbacks, pointers, font handles and application data out of theme files. Store measurements in logical units and apply device scaling once.
+- Preserve explicit data colors, scalar mappings, camera and view state across theme changes. Pair each successful style push with a pop in the same scope. Document new role fallbacks and the parts a skin owns.
+- Test new appearance options and interaction through the public header. Cover the default Classic drawing, keyboard behavior, nested overrides, clipping and other themes using `make test-styles` and the relevant gallery smoke tests.
