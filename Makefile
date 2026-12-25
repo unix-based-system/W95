@@ -55,11 +55,24 @@ $(WEB_DIR)/%.js $(WEB_DIR)/%.wasm: $(DEMO_SOURCES) Makefile | $(WEB_DIR)
 
 TEST_SOURCES = tests/layout.c tests/core.c tests/focus.c tests/windows.c tests/widgets.c tests/navigation.c tests/value_controls.c tests/dialog_controls.c tests/views.c tests/editors.c tests/meters.c tests/file_dialog.c tests/properties.c tests/commands.c tests/logs.c tests/series.c tests/plot_engine.c tests/plot_charts.c tests/plot_fields.c tests/plot_spatial.c tests/plot_analysis.c tests/plot_layout.c tests/sheet_model.c tests/sheet_edit.c tests/sheet_view.c tests/extended_controls.c tests/hierarchy.c tests/code_editor.c tests/arrangement.c
 
-$(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h | $(BUILD)
+$(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h demos/demo_symbols.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-test: $(BUILD)/test-core test-images test-resample test-nodes test-science
+test: $(BUILD)/test-core test-fonts test-images test-resample test-nodes test-science
 	$(BUILD)/test-core
+
+.PHONY: test-fonts
+FONT_TESTS = $(addprefix $(BUILD)/test-,fonts icons tt_fuzz)
+
+$(FONT_TESTS): $(BUILD)/test-%: tests/%.c tests/layout_fixture.h demos/demo_symbols.h w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+test-fonts: $(FONT_TESTS)
+	@file=$$(mktemp) || exit 1; \
+	trap 'rm -f "$$file"' EXIT; \
+	$(BUILD)/test-fonts "$$file"
+	$(BUILD)/test-icons
+	$(BUILD)/test-tt_fuzz
 
 $(BUILD)/test-nodes: tests/nodes.c tests/layout_fixture.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
@@ -104,7 +117,7 @@ $(BUILD)/image-tool: tests/image_tool.c w95.h | $(BUILD)
 test-image-interop: $(BUILD)/image-tool
 	python3 tests/image_interop.py $< $(IMAGE_FILES)
 
-$(BUILD)/test-gl: tests/gl.c w95.h | $(BUILD)
+$(BUILD)/test-gl: tests/gl.c w95.h demos/demo_symbols.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -I. $(shell pkg-config --cflags egl gl) tests/gl.c $(LDFLAGS) $(shell pkg-config --libs egl gl) -lm $(LDLIBS) -o $@
 
 test-gl: $(BUILD)/test-gl
@@ -156,7 +169,7 @@ bench-ui: $(BUILD)/ui_bench
 
 clean:
 	$(RM) demo
-	$(RM) $(SCENE_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
+	$(RM) $(FONT_TESTS) $(SCENE_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-glfw-focus $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)

@@ -1,9 +1,6 @@
 #ifndef W95_NO_IMAGES
 #if defined(__EMSCRIPTEN__) || !defined(W95_NO_IMAGE_FILES)
 #define DEMO_IMAGE_PICKER
-#ifndef __EMSCRIPTEN__
-#include "../demo_image_picker.h"
-#endif
 #endif
 
 typedef struct{
@@ -150,51 +147,6 @@ EMSCRIPTEN_KEEPALIVE void demo_web_image(s_demo_images *state, const uint8_t *by
         demo_image_replace(state, bitmap, name);
     }
 }
-
-/*========================================================================*/
-
-//<----- a newer selection or a closed demo invalidates any outstanding browser read.
-EM_JS(void, demo_web_images, (s_demo_images *state, size_t limit), {
-    const input = document.getElementById('image-file');
-    let serial = 0;
-    const select = async () => {
-        const file = input.files[0];
-        input.value = "";
-        Module['canvas'].focus();
-        if(!file){
-            return;
-        }
-
-        const ticket = ++serial;
-        if(file.size > limit){
-            _demo_web_image(state, 0, limit + 1, 0);
-            return;
-        }
-
-        let buffer;
-        try {
-            buffer = await file.arrayBuffer();
-        } catch {
-            buffer = null;
-        }
-        if(input.onchange !== select || ticket !== serial){
-            return;
-        }
-
-        const bytes = buffer ? _malloc(file.size || 1) : 0;
-        const name = stringToNewUTF8(file.name);
-        try {
-            if(bytes){
-                HEAPU8.set(new Uint8Array(buffer), bytes);
-            }
-            _demo_web_image(state, bytes, file.size, name);
-        } finally {
-            _free(name);
-            _free(bytes);
-        }
-    };
-    input.onchange = state ? select : null;
-})
 
 /*========================================================================*/
 
@@ -385,7 +337,7 @@ static void demo_widget_images(s_w95 *ctx, s_demo_images *state){
 
 static void demo_images_destroy(s_demo_images *state){
 #ifdef __EMSCRIPTEN__
-    demo_web_images(NULL, 0);
+    demo_web_files(NULL, 0, false);
 #elif !defined(W95_NO_IMAGE_FILES)
     demo_image_picker_destroy(&state->picker);
 #endif

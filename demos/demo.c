@@ -28,6 +28,7 @@ enum{
     CMD_GRID,
     CMD_GALLERY,
     CMD_WIDGETS,
+    CMD_FONTS,
     CMD_NODES,
     CMD_IMAGE,
     CMD_CASCADE,
@@ -160,7 +161,7 @@ typedef struct{
     bool smoke;
     bool widgets_smoke;
     bool gallery_smoke;
-    int requested_scale;
+    float requested_scale;
     int frames;
     int result;
 #ifdef __EMSCRIPTEN__
@@ -325,6 +326,13 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
             app->widgets.open = true;
             w95_window_raise(ctx, WIDGETS_TITLE);
             break;
+#ifndef W95_NO_TRUETYPE
+        case CMD_FONTS:
+            app->widgets.open = true;
+            app->widgets.page = WIDGET_FONTS;
+            w95_window_raise(ctx, WIDGETS_TITLE);
+            break;
+#endif
 #ifndef W95_NO_NODES
         case CMD_NODES:
             app->nodes_open = true;
@@ -406,6 +414,9 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
         {"&My Computer", "Alt+W, M", CMD_COMPUTER, 0, NULL, 0}, {"&Local Disk (C:)", "Alt+W, L", CMD_DRIVE, 0, NULL, 0},
         {"&Display Properties", "Alt+W, D", CMD_DISPLAY, 0, NULL, 0}, {"&Plot Gallery", "Alt+W, P", CMD_GALLERY, 0, NULL, 0},
         {"&Widget Gallery", "Alt+W, W", CMD_WIDGETS, 0, NULL, 0},
+#ifndef W95_NO_TRUETYPE
+        {"&Fonts and Icons", "Alt+W, F", CMD_FONTS, 0, NULL, 0},
+#endif
 #ifndef W95_NO_NODES
         {"&Node Editor", "Alt+W, N", CMD_NODES, 0, NULL, 0},
 #endif
@@ -1090,6 +1101,13 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
     s->window_shadows = app->applied.window_shadows;
     w95_workspace(ctx, workspace);
     demo_wallpaper(ctx, workspace, &app->applied, app->patterns);
+#if !defined(W95_NO_TRUETYPE) && !defined(__EMSCRIPTEN__)
+    s_demo_fonts *fonts = &app->widgets.fonts;
+
+    if(fonts->picker.open){
+        fonts->pending = demo_image_picker_dialog(ctx, &fonts->picker, demo_icon(app, W95_ICON_FOLDER, 24), demo_icon(app, W95_ICON_PAGE, 24)) != NULL;
+    }
+#endif
 #if defined(DEMO_IMAGE_PICKER) && !defined(__EMSCRIPTEN__)
     s_demo_images *images = &app->widgets.images;
     const char *path = demo_image_picker_dialog(ctx, &images->picker, demo_icon(app, W95_ICON_FOLDER, 24), demo_icon(app, W95_ICON_PICTURE, 24));
@@ -1107,7 +1125,15 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
     demo_gallery(ctx, &app->gallery, workspace, demo_icon(app, W95_ICON_CHART, 32), app->fps, app->render_ms);
     app->widgets.hierarchy.folder_image = demo_icon(app, W95_ICON_FOLDER, 16);
     app->widgets.hierarchy.file_image = demo_icon(app, W95_ICON_PAGE, 16);
+#ifndef W95_NO_TRUETYPE
+    //<----- keep the scale selector reachable after zooming into a smaller desktop.
+    bool overflow = s->window_overflow;
+    s->window_overflow = overflow && app->widgets.page != WIDGET_FONTS;
+#endif
     demo_widgets(ctx, &app->widgets, workspace, demo_icon(app, W95_ICON_COMPUTER, 16));
+#ifndef W95_NO_TRUETYPE
+    s->window_overflow = overflow;
+#endif
 #ifndef W95_NO_NODES
     demo_nodes_window(ctx, app, workspace);
 #endif
@@ -1175,6 +1201,7 @@ static bool demo_step(s_demo_loop *loop){
     s_w95 *ctx = loop->ctx;
     s_w95_glfw *backend = loop->backend;
     GLFWwindow *window = loop->window;
+    float scale = loop->requested_scale;
 
 #ifdef __EMSCRIPTEN__
     double css_w, css_h;
@@ -1208,14 +1235,18 @@ static bool demo_step(s_demo_loop *loop){
     }else{
         glfwWaitEvents();
     }
+#endif
 
-#ifdef GLFW_SCALE_TO_MONITOR
-    if(!loop->requested_scale){
-        float horizontal, vertical;
-        glfwGetWindowContentScale(window, &horizontal, &vertical);
-        app->scale = (int)fminf(8.0f, fmaxf(1.0f, fmaxf(horizontal, vertical) + 0.5f));
+#ifndef W95_NO_TRUETYPE
+    s_demo_fonts *fonts = &app->widgets.fonts;
+#ifndef __EMSCRIPTEN__
+    //<----- report load errors in the gallery before starting the next frame.
+    if(fonts->pending){
+        demo_font_loaded(fonts, w95_font_load_file(ctx, fonts->picker.selection, NULL, 0));
+        fonts->pending = false;
     }
 #endif
+    scale = demo_font_scale(fonts, scale);
 #endif
 
     if(loop->widgets_smoke){
@@ -1228,6 +1259,9 @@ static bool demo_step(s_demo_loop *loop){
 
         app->scale = pass + 1;
         app->widgets.page = (loop->frames / 2) % WIDGET_FAMILY_COUNT;
+#ifndef W95_NO_TRUETYPE
+        fonts->tab = pass ? DEMO_FONT_INSPECTOR : DEMO_FONT_BUTTONS;
+#endif
 #ifndef W95_NO_IMAGES
         if(app->widgets.page == WIDGET_IMAGES && loop->frames % 2 == 0){
             app->widgets.images.format = pass;
@@ -1255,13 +1289,26 @@ static bool demo_step(s_demo_loop *loop){
         }
     }
 
+    if(loop->widgets_smoke || loop->gallery_smoke){
+        scale = (float)app->scale;
+    }
+
+#ifndef W95_NO_TRUETYPE
+    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && app->widgets.page == WIDGET_FONTS){
+        fonts->tab = loop->frames / 3;
+        fonts->atlas = 2;
+    }
+#endif
+
     double start = glfwGetTime();
 #ifndef __EMSCRIPTEN__
     int old_x = w95_input(ctx)->mx, old_y = w95_input(ctx)->my;
     s_w95_id old_widget = w95_focused_widget(ctx);
     s_w95_id old_window = w95_focused_window(ctx);
 #endif
-    w95_glfw_begin(backend, app->scale);
+    w95_glfw_begin_scaled(backend, scale);
+    scale = w95_pixel_scale(ctx);
+    app->scale = (int)ceilf(scale);
     s_w95_rect desktop = w95_client_rect(ctx);
 #ifndef __EMSCRIPTEN__
     //<----- widgets can consume input edges while drawing the frame.
@@ -1287,9 +1334,13 @@ static bool demo_step(s_demo_loop *loop){
         const char *error = NULL;
         bool jpeg = app->gallery.export_plot == 2;
         app->gallery.export_plot = 0;
+        s_w95_rect plot = app->gallery.bounds;
+        int left = (int)lround(plot.x * (double)scale);
+        int top = (int)lround(plot.y * (double)scale);
+        s_w95_rect crop = {left, top, (int)lround((plot.x + (double)plot.w) * scale) - left, (int)lround((plot.y + (double)plot.h) * scale) - top};
 
         if(app->gallery.emitted && w95_glfw_capture(backend, &frame, NULL, &error) &&
-           w95_plot_encode(&frame, app->gallery.bounds, app->scale, jpeg ? W95_IMAGE_JPEG : W95_IMAGE_PNG, &encoded, NULL, &error)){
+           w95_plot_encode(&frame, crop, 1, jpeg ? W95_IMAGE_JPEG : W95_IMAGE_PNG, &encoded, NULL, &error)){
             s_demo_images download = {0};
             demo_image_export(&download, &encoded, jpeg ? "w95-plot.jpg" : "w95-plot.png");
             snprintf(app->gallery.status, sizeof(app->gallery.status), "%s", download.status);
@@ -1355,7 +1406,20 @@ static bool demo_step(s_demo_loop *loop){
     glfwSwapBuffers(window);
     ++loop->frames;
 
-    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && loop->frames == 3){
+    int smoke_frames = 3;
+#ifndef W95_NO_TRUETYPE
+    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && app->widgets.page == WIDGET_FONTS){
+        smoke_frames = 9;
+
+        if(loop->frames == smoke_frames && !w95_font_stats(ctx).rasterizations){
+            fprintf(stderr, "Expected the font showcase to rasterize the sample.\n");
+            loop->result = EXIT_FAILURE;
+            return false;
+        }
+    }
+#endif
+
+    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && loop->frames == smoke_frames){
         printf("Rendered %zu batches, %zu vertices, %zu indices.\n", app->last.command_count, app->last.vertex_count, app->last.index_count);
         return false;
     }
@@ -1377,6 +1441,13 @@ static void demo_cleanup(s_demo_loop *loop){
     }
 
     if(app){
+#ifndef W95_NO_TRUETYPE
+#ifdef __EMSCRIPTEN__
+        demo_web_files(NULL, 0, true);
+#else
+        demo_image_picker_destroy(&app->widgets.fonts.picker);
+#endif
+#endif
 #ifndef W95_NO_NODES
         demo_nodes_destroy(&app->nodes);
 #endif
@@ -1527,6 +1598,10 @@ static int demo_run(int argc, char **argv){
 #endif
     bool layouts_open = false, focus_open = false;
     bool dark = false;
+#ifndef W95_NO_TRUETYPE
+    bool fonts_open = false;
+    const char *font_path = NULL;
+#endif
 #ifndef W95_NO_IMAGES
     bool images_open = false;
 #ifndef W95_NO_IMAGE_FILES
@@ -1560,6 +1635,13 @@ static int demo_run(int argc, char **argv){
             layouts_open = widgets_open = true;
         }else if(!strcmp(argv[i], "--workspace")){
             dock_open = widgets_open = true;
+#ifndef W95_NO_TRUETYPE
+        }else if(!strcmp(argv[i], "--fonts")){
+            fonts_open = widgets_open = true;
+        }else if(!strcmp(argv[i], "--font") && i + 1 < argc){
+            fonts_open = widgets_open = true;
+            font_path = argv[++i];
+#endif
 #ifndef W95_NO_IMAGES
         }else if(!strcmp(argv[i], "--images")){
             images_open = widgets_open = true;
@@ -1573,10 +1655,16 @@ static int demo_run(int argc, char **argv){
             loop.widgets_smoke = widgets_open = loop.smoke = true;
         }else if(!strcmp(argv[i], "--gallery-smoke")){
             loop.smoke = gallery_open = loop.gallery_smoke = true;
-        }else if(!strcmp(argv[i], "--scale") && i + 1 < argc && strlen(argv[i + 1]) == 1 && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '8'){
-            loop.requested_scale = argv[++i][0] - '0';
+        }else if(!strcmp(argv[i], "--scale") && i + 1 < argc){
+            char *end;
+            loop.requested_scale = strtof(argv[++i], &end);
+
+            if(*end || !(loop.requested_scale >= 1 && loop.requested_scale <= 8)){
+                fprintf(stderr, "Expected a scale between 1 and 8.\n");
+                return EXIT_FAILURE;
+            }
         }else{
-            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 1..8] [--dark] [--smoke] [--gallery] [--scene] [--axes] [--gallery-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1656,7 +1744,6 @@ static int demo_run(int argc, char **argv){
         .preview = true, .extra_tab = true, .archive = 2, .spacing = 3, .intensity = 0.45f, .zoom = 1.0f,
         .window_shadows = w95_style(ctx)->window_shadows
     };
-    app->scale = loop.requested_scale ? loop.requested_scale : 1;
     app->icon = -1;
     app->columns[0] = (s_w95_column){"Name", W95_COL_WEIGHT, 2, 0};
     app->columns[1] = (s_w95_column){"Type", W95_COL_FIXED, 113, 0};
@@ -1679,6 +1766,34 @@ static int demo_run(int argc, char **argv){
 #endif
     demo_widgets_init(&app->widgets);
     app->widgets.open = widgets_open;
+#ifndef W95_NO_TRUETYPE
+    s_demo_fonts *fonts = &app->widgets.fonts;
+    fonts->ctx = ctx;
+    fonts->tile = (s_w95_image){app->patterns, PATTERN_SIZE, PATTERN_SIZE, 4.0f / PATTERN_COUNT, 0, 5.0f / PATTERN_COUNT, 1};
+#ifdef __EMSCRIPTEN__
+    demo_web_files(fonts, W95_FONT_FILE_LIMIT, true);
+#endif
+
+    if(fonts_open){
+        app->widgets.page = WIDGET_FONTS;
+
+        if(loop.requested_scale){
+            w95_set_pixel_scale(ctx, loop.requested_scale);
+        }
+
+        demo_fonts_init(ctx, fonts);
+
+        if(font_path){
+            if(!demo_font_loaded(fonts, w95_font_load_file(ctx, font_path, NULL, 0))){
+                fprintf(stderr, "%s\n", fonts->status);
+                demo_cleanup(&loop);
+                return EXIT_FAILURE;
+            }
+
+            fonts->tab = DEMO_FONT_PREVIEW;
+        }
+    }
+#endif
 #ifndef W95_NO_NODES
     app->nodes_open = nodes_open;
 #endif
@@ -1696,7 +1811,7 @@ static int demo_run(int argc, char **argv){
     images->options.max_height = demo_widget_clamp(max_texture, 1, images->options.max_height);
 
 #ifdef __EMSCRIPTEN__
-    demo_web_images(images, images->options.max_bytes);
+    demo_web_files(images, images->options.max_bytes, false);
 #endif
 #ifndef W95_NO_IMAGE_FILES
     if(image_path && !demo_image_load(images, image_path)){

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fonts, icons and image buttons
+
+- Added on-demand [TrueType rendering](docs/fonts.md), scoped faces and sizes, kerning, range-based icon merging, glyph preloading, cache diagnostics, bounded atlas pages and fractional GLFW scaling. The embedded UI and editor bitmaps remain the defaults.
+- Extended the [stock atlas and caption layout](docs/icons.md) to 39 icons, independent text and image scaling, alignment, filtering, overflow options and shared button, toggle, label and widget paths. Added custom editor cells and updated text metrics across widgets and plots.
+- Added the **Fonts and Icons** gallery, `--fonts`, `--font PATH`, a small original W95 Symbols fixture and [benchmarks](docs/font-performance.md). Run `make test-fonts` for CPU, interaction, parser mutation and resource tests.
+- Rebuild consumers for `s_w95_command.linear`, `s_w95_code_options` and the new icon atlas dimensions. Custom renderers using TrueType must handle [page uploads and retirement](docs/fonts.md#custom-renderers). The bundled renderers do this automatically.
+
 ### Focus and input routing
 
 - Added [focus queries, requests, navigation options and events](README.md#focus-and-keyboard-navigation) with an interactive `--focus` gallery page. Added Ctrl+F6 window cycling, per-window and tab-page restoration, nested scrolling to newly focused controls and F10 / Shift+F10 menu access.

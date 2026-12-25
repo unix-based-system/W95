@@ -4,6 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef W95_NO_TRUETYPE
+#include "../demos/demo_symbols.h"
+#endif
+
 typedef struct{
     int calls;
     int fail;
@@ -421,6 +425,67 @@ static void code_test_focus(void){
 
 /*========================================================================*/
 
+static void code_test_fonts(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_code *doc = w95_code_create("AVÁ\nABCD\nABCD", NULL);
+    s_w95_code_options opt = {.font_size = 30};
+    assert(ctx && doc);
+
+    //<----- the enlarged embedded face uses 16 by 30 cells and 31-pixel rows.
+    code_test_frame(ctx, doc, &opt, (s_w95_input){.mx = 52, .my = 50, .pressed = {true}, .down = {true}});
+    code_test_frame(ctx, doc, &opt, (s_w95_input){.mx = 52, .my = 50, .released = {true}});
+    size_t caret;
+    w95_code_selection(doc, NULL, &caret);
+    assert(caret == strlen("AVÁ\nAB"));
+    assert(w95_font_current(ctx) == W95_FONT_EMBEDDED && w95_font_size(ctx) == W95_FONT_LINE);
+
+#ifndef W95_NO_TRUETYPE
+    s_w95_font font = w95_font_load_memory(ctx, demo_symbols, sizeof(demo_symbols), "Source", 0u, W95_FONT_BORROW);
+    assert(font != W95_FONT_INVALID && w95_font_set_default(ctx, font, 25.0f));
+    int step = w95_text_width(ctx, "M");
+    int row = w95_font_line(ctx) + 1;
+    int columns = (320 - 4 - 8 - w95_style(ctx)->scrollbar) / step;
+    assert(step > 8 && row > 16 && columns > 4);
+
+    //<----- an application-wide custom font leaves the default editor untouched.
+    code_test_frame(ctx, doc, NULL, (s_w95_input){0});
+    assert(!w95_font_stats(ctx).rasterizations);
+    assert(w95_font_current(ctx) == font && w95_font_size(ctx) == 25.0f);
+    opt = (s_w95_code_options){.font = W95_FONT_CURRENT, .flags = W95_CODE_WRAP};
+    int mx = 20 + 3 * step;
+    code_test_frame(ctx, doc, &opt, (s_w95_input){.mx = mx, .my = 16, .pressed = {true}, .down = {true}, .time = 1.0});
+    code_test_frame(ctx, doc, &opt, (s_w95_input){.mx = mx, .my = 16, .released = {true}, .time = 1.1});
+    w95_code_selection(doc, NULL, &caret);
+    assert(caret == strlen("AVÁ") && w95_font_stats(ctx).rasterizations >= 5u);
+    assert(code_test_frame(ctx, doc, &opt, (s_w95_input){.key = {[W95_KEY_BACKSPACE] = true}}));
+    assert(!strcmp(w95_code_text(doc), "AV\nABCD\nABCD"));
+    assert(w95_code_select(doc, 0, strlen(w95_code_text(doc))));
+    assert(w95_code_replace(doc, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"));
+    assert(w95_code_select(doc, 0, 0));
+    assert(w95_font_set_default(ctx, W95_FONT_EMBEDDED, 19.0f));
+    opt.font = font;
+    opt.font_size = 25.0f;
+    int my = 16 + row;
+    code_test_frame(ctx, doc, &opt, (s_w95_input){.mx = mx, .my = my, .pressed = {true}, .down = {true}, .time = 2.0});
+    code_test_frame(ctx, doc, &opt, (s_w95_input){.mx = mx, .my = my, .released = {true}, .time = 2.1});
+    w95_code_selection(doc, NULL, &caret);
+    assert((int)caret == columns + 3);
+    code_test_frame(ctx, doc, &opt, (s_w95_input){.key = {[W95_KEY_UP] = true}});
+    w95_code_selection(doc, NULL, &caret);
+    assert(caret == 3u);
+    opt.flags = W95_CODE_DEFAULT;
+    opt.font_size = 18.0f;
+    code_test_frame(ctx, doc, &opt, (s_w95_input){0});
+    assert(w95_font_current(ctx) == W95_FONT_EMBEDDED && w95_font_size(ctx) == 19.0f);
+    assert(w95_font_remove(ctx, font));
+#endif
+
+    w95_code_destroy(doc);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 void test_code_editor(void){
     unsigned state = 0;
     e_w95_code_token token = W95_CODE_PLAIN;
@@ -433,6 +498,7 @@ void test_code_editor(void){
     code_test_allocation();
     code_test_input();
     code_test_focus();
+    code_test_fonts();
     code_test_large();
     code_test_incremental_layout();
 }

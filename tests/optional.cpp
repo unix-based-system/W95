@@ -1,4 +1,5 @@
 #include "../w95.h"
+#include "../demos/demo_symbols.h"
 #include <cassert>
 
 /*========================================================================*/
@@ -7,6 +8,24 @@ int main(void){
     s_w95 *ctx = w95_create(nullptr);
     assert(ctx);
     assert(w95_theme_apply(ctx, W95_THEME_DARK));
+
+    s_w95_font symbols = w95_font_load_memory(ctx, demo_symbols, sizeof(demo_symbols), nullptr, 0, W95_FONT_BORROW);
+
+#ifdef W95_NO_TRUETYPE
+    assert(symbols == W95_FONT_INVALID && w95_error(ctx));
+    assert(w95_font_current(ctx) == W95_FONT_EMBEDDED);
+#else
+    assert(symbols != W95_FONT_INVALID);
+    assert(w95_font_push(ctx, symbols, 18.5f));
+    assert(w95_font_preload(ctx, "AV") && w95_font_stats(ctx).glyphs == 2);
+    w95_font_pop(ctx);
+    assert(w95_font_remove(ctx, symbols));
+#endif
+
+#ifdef W95_NO_EMBEDDED_FONTS
+    assert(!w95_font_has_glyph(ctx, W95_FONT_EMBEDDED, 'A'));
+    assert(w95_font_has_glyph(ctx, W95_FONT_EMBEDDED, 0xfffdu));
+#endif
 
 #ifndef W95_NO_SCENE3
     s_w95_view3 view = w95_view3_default();

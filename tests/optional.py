@@ -15,6 +15,8 @@ def check_optional(config):
 if __name__ == "__main__":
     names = ["NODES", "RESAMPLE", "IMAGES", "SCENE3"]
     configs = [[k for k, off in zip(names, mask) if off] for mask in product([0, 1], repeat=len(names))]
+    configs.extend([["TRUETYPE"], ["EMBEDDED_FONTS"], ["EMBEDDED_FONTS", "IMAGES"],
+                    ["TRUETYPE", "IMAGES", "NODES", "RESAMPLE", "SCENE3"]])
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(check_optional, configs))
     print(f"Passed {len(configs)} C99 / C++11 optional configurations.")

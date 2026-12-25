@@ -88,7 +88,13 @@ static void demo_light_selector(s_w95 *ctx, e_w95_light *color, bool list){
 #include "widgets/demo_widget_arrangement.h"
 #include "widgets/demo_widget_extended.h"
 #include "widgets/demo_widget_layouts.h"
+#if !defined(W95_NO_TRUETYPE) || (!defined(W95_NO_IMAGES) && (defined(__EMSCRIPTEN__) || !defined(W95_NO_IMAGE_FILES)))
+#include "demo_image_picker.h"
+#endif
 #include "widgets/demo_widget_images.h"
+#ifndef W95_NO_TRUETYPE
+#include "widgets/demo_widget_fonts.h"
+#endif
 
 enum{
     WIDGET_DISPLAY,
@@ -120,6 +126,9 @@ enum{
 #ifndef W95_NO_IMAGES
     WIDGET_IMAGES,
 #endif
+#ifndef W95_NO_TRUETYPE
+    WIDGET_FONTS,
+#endif
     WIDGET_FAMILY_COUNT
 };
 
@@ -143,6 +152,9 @@ typedef struct{
     s_demo_layouts layouts;
 #ifndef W95_NO_IMAGES
     s_demo_images images;
+#endif
+#ifndef W95_NO_TRUETYPE
+    s_demo_fonts fonts;
 #endif
     bool open;
     bool sample_open;
@@ -323,7 +335,10 @@ static void demo_widget_window_settings(s_w95 *ctx, s_demo_widgets *g){
 static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_w95_image image){
     static const char *const families[WIDGET_FAMILY_COUNT] = {"Display", "Buttons and choices", "Layout", "Inputs and ranges", "Lists", "Tables", "Menus and dialogs", "Windows", "Focus management", "Trees and splitters", "Combos, commands and dates", "Range and level meters", "Scroll panels and icons", "Open and save files", "Properties and time", "Toolbars and paths", "Reordering and logs", "Spreadsheet", "Hierarchies and virtual lists", "Source editor", "Docked workspace", "Search and completion", "Calendar", "Toolbox and commands", "Standard dialogs", "Hierarchical layouts",
 #ifndef W95_NO_IMAGES
-        "PNG and JPEG"
+        "PNG and JPEG",
+#endif
+#ifndef W95_NO_TRUETYPE
+        "Fonts and Icons",
 #endif
     };
     int preferred_width = g->page == WIDGET_DOCK ? 860 : 570;
@@ -404,6 +419,11 @@ static void demo_widgets(s_w95 *ctx, s_demo_widgets *g, s_w95_rect workspace, s_
 #ifndef W95_NO_IMAGES
                 case WIDGET_IMAGES:
                     demo_widget_images(ctx, &g->images);
+                    break;
+#endif
+#ifndef W95_NO_TRUETYPE
+                case WIDGET_FONTS:
+                    demo_widget_fonts(ctx, &g->fonts);
                     break;
 #endif
                 case WIDGET_DOCK:

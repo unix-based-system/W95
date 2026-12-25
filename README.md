@@ -4,7 +4,7 @@ A single-header, immediate-mode GUI library written in C99. Each frame, the appl
 
 > Classic and dark Windows 95 controls, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
 
-[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Fonts and icons](#fonts-and-icons) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
 
@@ -33,6 +33,49 @@ if(w95_theme_get(ctx, W95_THEME_DARK, &forest)){
 ```
 
 Registration copies the palette. Keep the ID to apply it later. Wrap a widget or complete plot in a successful `w95_style_push` and matching `w95_style_pop` for a temporary override. A theme switch retains layout metrics, window options, user data and camera state. Explicit data colors and scientific ramps remain under application control. Plot fields equal to the old theme defaults follow the new defaults. See the [color roles, ownership and examples](docs/themes.md).
+
+## Fonts and icons
+
+Run `build/demo --fonts` to resize the Save button, change the icon position, inspect texture pages or load a local TrueType font. Try `build/demo --dark --font /path/to/face.ttf --scale 1.5` for a high-DPI preview. The gallery includes an original W95 Symbols font, so the preview also works offline with no font files.
+
+![Save, Open, Print and Upload in the Fonts and Icons gallery](docs/widgets/fonts-icons.png)
+
+`w95_image_button` already accepts a caption. For a button that grows with its grid cell, use `w95_content_button`. It keeps the icon and text centered as one control. The default icon size follows the available height and preserves the aspect ratio.
+
+```c
+s_w95_content save = w95_content(w95_stock_icon(ctx, W95_ICON_SAVE, 16, 1));
+save.spacing = 6;
+save.max_height = 32;
+save.overflow = W95_CONTENT_ELLIPSIS;
+w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y.policy = W95_SIZE_EXPANDING});
+
+if(w95_content_button(ctx, "Save", save, W95_BUTTON_DEFAULT)){
+    save_document();
+}
+```
+
+The embedded UI and editor fonts remain the defaults. To use a custom typeface, register it once and choose its size in logical pixels.
+
+```c
+s_w95_font ui = w95_font_load_file(ctx, "Interface.ttf", "Interface", 0);
+
+if(ui != W95_FONT_INVALID){
+    w95_font_set_default(ctx, ui, 14.0f);
+}
+```
+
+A font scope can surround any widget or window. This example keeps the current face.
+
+```c
+if(w95_font_push(ctx, W95_FONT_CURRENT, 24.0f)){
+    w95_label(ctx, "Results");
+    w95_font_pop(ctx);
+}
+```
+
+The header rasterizes quadratic outlines on demand and keeps cached glyphs separate from the embedded bitmap atlas. OpenGL and WebGL handle updates automatically. Custom renderers can register a texture callback. Text supports Unicode code points and pair kerning. Complex shaping, bidirectional layout, hinting and CFF outlines are outside the current implementation.
+
+[Stock icon catalog and content controls](docs/icons.md) · [Font loading, icon merging and DPI](docs/fonts.md) · [Renderer integration](docs/fonts.md#custom-renderers) · [Measured costs](docs/font-performance.md)
 
 ## Native PNG and JPEG
 
@@ -163,11 +206,11 @@ Copy `w95.h` into the project. Compile the implementation once as C99 and link t
 
 Define `W95_NO_SCENE3`, `W95_NO_NODES`, `W95_NO_RESAMPLE` or `W95_NO_IMAGES` consistently before inclusion to omit independent subsystems. The smaller orthographic plot and low-level raster APIs remain available without interactive scenes. The [configuration guide](docs/optional.md) describes the combinations and narrower codec switches. Build the full gallery with the defaults.
 
-A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W95_FONT_HEIGHT` atlas and a consumer for the clipped indexed triangles. Depth-tested scenes use CPU buffers. Supply a texture callback for large views or use the ordinary filled-span fallback. Neither path requires a new graphics API. [Backend contract](API.md#platform-and-rendering-adapters)
+A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W95_FONT_HEIGHT` atlas and a consumer for the clipped indexed triangles. TrueType users also supply [dynamic page handling](docs/fonts.md#custom-renderers). Depth-tested scenes use CPU buffers. Supply a texture callback for large views or use the ordinary filled-span fallback. Neither path requires a new graphics API. [Backend contract](API.md#platform-and-rendering-adapters)
 
 ## Run the demo in a browser
 
-The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?focus`, `?gallery`, `?scene`, `?axes`, `?widgets`, `?images`, `?sheet` or `?nodes` to open an example directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
+The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?fonts`, `?focus`, `?gallery`, `?scene`, `?axes`, `?widgets`, `?images`, `?sheet` or `?nodes` to open an example directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
 
 To build locally, activate the Emscripten SDK (the Pages build uses 4.0.22), then run the following commands. [Emscripten installation guide](https://emscripten.org/docs/getting_started/downloads.html)
 
@@ -274,7 +317,7 @@ build/demo --widgets
 build/demo --widgets --scale 2
 ```
 
-The gallery contains **27 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
+The gallery contains **28 widget families**. Application values live in ordinary C variables, so the same controls can drive a settings dialog, file browser, instrument panel, editor, or data viewer.
 
 ### Widget screenshots
 
@@ -287,7 +330,7 @@ Captured from the current renderer with the embedded antialiased font and gradie
 | ![Expandable tree and split panes](docs/widgets/widget-08.png) | ![Property inspector and time fields](docs/widgets/widget-13.png) |
 
 <details>
-<summary>Browse all 27 widget families in classic and dark</summary>
+<summary>Browse all 28 widget families in classic and dark</summary>
 
 #### Display
 
@@ -451,6 +494,12 @@ Captured from the current renderer with the embedded antialiased font and gradie
 | --- | --- |
 | ![Contact form with Name focused in classic](docs/widgets/focus.png) | ![Contact form with Name focused in dark](docs/widgets/focus-dark.png) |
 
+#### Fonts and Icons
+
+| Classic buttons | Dark font preview |
+| --- | --- |
+| ![Buttons with stock icons](docs/widgets/fonts-icons.png) | ![Merged symbol font](docs/widgets/fonts-preview-dark.png) |
+
 </details>
 
 ### Text, buttons, and choices
@@ -461,7 +510,7 @@ Captured from the current renderer with the embedded antialiased font and gradie
 | Value labels | Bold numeric readouts with whole-pixel scaling that adapts to the available space. |
 | Image labels | Texture-backed pictures with optional captions, alignment, and proportional fitting. |
 | Push buttons | Ordinary, default-action, and text buttons. |
-| Image buttons | Commands with application-supplied icons or pictures. |
+| Image buttons | Commands with stock icons, font glyphs or application pictures and an optional label on any side. |
 | Toggle buttons | Latched on/off actions bound to a Boolean. |
 | Checkboxes | Two-state settings and three-state checks with a mixed value. |
 | Radio buttons | Mutually exclusive choices sharing a selected value. |

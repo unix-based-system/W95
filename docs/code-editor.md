@@ -33,7 +33,7 @@ Physical line indices start at zero. Selections use UTF-8 byte offsets, with an 
 | `w95_code_selection(code, anchor, caret)` | Writes the current offsets through either or both optional output pointers. A null document yields zero offsets. |
 | `w95_code_replace(code, text)` | Replaces the selection, or inserts at an empty selection. Copies and normalizes the string, including a borrowed substring of the document. A successful edit collapses the selection at the inserted text’s end. Returns false for null arguments, malformed input, size/allocation failure or empty insertion into an empty selection. |
 | `w95_code_undo(code)`, `w95_code_redo(code)` | Apply one change. Undo restores the original anchor and caret. Returns false when unavailable. A new edit discards redo history. The document retains up to 128 edits, storing the removed and inserted bytes. |
-| `w95_code_find(code, needle, case_sensitive, whole_word)` | Searches forward from the end of the selection and wraps once. Selects a match and returns true. An empty query, missing match or null argument returns false. Case-insensitive search folds ASCII. Whole-word boundaries treat ASCII letters, digits, underscore and non-ASCII code points as word characters. |
+| `w95_code_find(code, needle, case_sensitive, whole_word)` | Searches forward from the end of the selection and wraps once. Selects a match and returns true. An empty query, missing match or null argument returns false. Case-insensitive search uses [simple case folding](fonts.md#format-and-layout-boundaries). Whole-word boundaries treat ASCII letters, digits, underscore and non-ASCII code points as word characters. |
 | `w95_code_replace_all(code, needle, replacement, case_sensitive, whole_word)` | Replaces all non-overlapping matches in the original document in one undoable operation. Returns the replacement count, or zero for no matches, invalid input or allocation failure. Replacement text may contain the query or be empty. |
 | `w95_code_mark(code, line, markers, color)` | Sets line indicators to any combination of `W95_CODE_BOOKMARK` and `W95_CODE_ERROR`. Zero clears them. Pass a packed color or zero for each indicator’s default. Returns false for an invalid document, line or flag. |
 | `w95_code_markers(code, line, color)` | Reads the marker bit mask and optionally writes its packed color. An invalid document or line yields zero for both. |
@@ -63,6 +63,28 @@ Programmatic document operations work independently of view permissions. Failed 
 | `W95_CODE_DEFAULT` | Enables lines, folding, automatic indentation, tabs to spaces, bracket matching, current-line highlighting and position display. |
 
 Click or drag in the text to place or extend a selection. Double-click selects a word. Shift extends keyboard selection. Click the marker margin to toggle a bookmark and the line number to select a line. Arrow keys, Page Up/Down, Home/End and Ctrl+Home/End navigate. Ctrl+A selects all. Ctrl+C/X/V use the host clipboard. Ctrl+Z undoes and Ctrl+Y or Ctrl+Shift+Z redoes. Ctrl+F and Ctrl+H request the find or replace dialog. Ctrl+Tab moves focus out of an editable document. The mouse wheel scrolls vertically and Shift+wheel scrolls horizontally when wrapping is disabled.
+
+## Source fonts
+
+The default editor keeps the embedded 8 × 15 source cells and 16-pixel rows even when the surrounding UI uses a different font. Set only `font_size` to scale the embedded cells. For a custom face, load the font once and pass its context-local handle with each editor call.
+
+```c
+//<----- during setup.
+s_w95_font mono = w95_font_load_file(ctx, "Mono.ttf", "Source", 0u);
+s_w95_code_options view = {.flags = W95_CODE_DEFAULT | W95_CODE_WRAP};
+
+if(mono != W95_FONT_INVALID){
+    view.font = mono;
+    view.font_size = 18.0f;
+}
+
+//<----- inside the panel each frame.
+bool edited = w95_code_editor(ctx, "Source", source, &view);
+```
+
+Set `font = W95_FONT_CURRENT` to follow the active UI face. With a custom handle or `W95_FONT_CURRENT`, zero `font_size` inherits the current UI size. The editor restores the previous font before returning. It does not retain the handle between frames. Change the options before submitting another frame if the application removes the font.
+
+Custom source cells use the rounded advance of `M` and the selected line height. The row adds one pixel of leading and reserves a minimum of 14 pixels for gutter markers. Wrapping, tab stops, selection, caret placement, scrolling and mouse input all use the same grid. The editor centers each glyph in its cell and clips overhangs. It skips pair kerning between cells. Choose a monospaced face that covers the source language to avoid clipping wide glyphs. Fallback ranges and the dynamic atlas work as they do for UI text.
 
 ## Highlighting and rendering
 

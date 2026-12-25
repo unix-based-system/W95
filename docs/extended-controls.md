@@ -22,7 +22,7 @@ Typing opens the suggestions. Down opens the dropdown, arrows and Page Up/Down m
 | Field | Effect |
 | --- | --- |
 | `mode` | `e_w95_match` supports `W95_MATCH_SUBSTRING` (default), `W95_MATCH_PREFIX`, and `W95_MATCH_EXACT`. |
-| `case_sensitive` | Compare bytes exactly. The default matcher folds ASCII letters and compares other UTF-8 bytes literally. |
+| `case_sensitive` | Compare bytes exactly. The default matcher uses [simple case folding](fonts.md#format-and-layout-boundaries) for ASCII and common Latin, Greek and Cyrillic letters. |
 | `match`, `user` | Optional `w95_match_fn(item, query, offset, length, user)` replaces the built-in matcher for nonempty queries. Return true to include the item. Write an in-bounds byte span at code point boundaries for highlighting, or length zero for no underline. |
 | `highlight` | Underlines the matching span in visible results. |
 | `complete` | When typing at the end yields a unique prefix match, inserts the full item and selects its suffix so further typing replaces it. |

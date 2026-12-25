@@ -2,6 +2,7 @@
 
 import base64
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -42,10 +43,28 @@ def check_demo(browser, url):
     """)
     assert colors > 4 and error == 0, f"Unexpected menu pixels or WebGL error: {colors}, {error}"
 
+    def click(x, y):
+        actions = ActionChains(browser)
+        actions.w3c_actions.pointer_action.move_to_location(x, y)
+        actions.click().perform()
+
+    def open_picker(element, x, y):
+        # Intercept the system chooser, then let WebDriver make the selection.
+        picker = browser.find_element(By.ID, element)
+        browser.execute_script("""
+            const input = arguments[0];
+            input.addEventListener("click", event => {
+                event.preventDefault();
+                input.dataset.opened = String(navigator.userActivation.isActive);
+            }, {once: true});
+        """, picker)
+        click(x, y)
+        wait.until(lambda _: picker.get_attribute("data-opened") == "true",
+                   f"{element} did not request a file during user activation")
+        return picker
+
     # Open File with the pointer and activate its Exit mnemonic with the keyboard.
-    actions = ActionChains(browser)
-    actions.w3c_actions.pointer_action.move_to_location(16, 10)
-    actions.click().perform()
+    click(16, 10)
     browser.execute_async_script("""
         const done = arguments[0];
         requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
@@ -64,20 +83,7 @@ def check_demo(browser, url):
     wait.until(lambda driver: preview_color(driver, [255, 236, 155]), "Missing demo image")
 
     # Chrome produces independent fixtures outside the directory served by HTTP.
-    picker = browser.find_element(By.ID, "image-file")
-    # Intercept the system chooser, then let WebDriver make the selection.
-    browser.execute_script("""
-        const input = arguments[0];
-        input.addEventListener("click", event => {
-            event.preventDefault();
-            input.dataset.opened = String(navigator.userActivation.isActive);
-        }, {once: true});
-    """, picker)
-    actions = ActionChains(browser)
-    actions.w3c_actions.pointer_action.move_to_location(372, 39)
-    actions.click().perform()
-    wait.until(lambda _: picker.get_attribute("data-opened") == "true",
-               "The Open image toolbar action did not request a file during user activation")
+    picker = open_picker("image-file", 372, 39)
 
     with tempfile.TemporaryDirectory() as work:
         for fmt, color in [("png", [220, 30, 180]), ("jpeg", [45, 205, 75])]:
@@ -102,29 +108,51 @@ def check_demo(browser, url):
                 assert preview_color(browser, color), "Invalid JPEG discarded the previous image"
 
     browser.set_window_size(1100, 860)
-    browser.get(url + "?scene")
-    wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
-    wait.until(lambda driver: preview_color(driver, [192, 192, 192]))
 
-    def click(x, y):
-        actions = ActionChains(browser)
-        actions.w3c_actions.pointer_action.move_to_location(x, y)
-        actions.click().perform()
-
-    def surface():
-        # Include only the center of the data area, excluding controls and metrics.
+    def surface(left=350, bottom=445, width=190, height=140):
+        # Read only the preview area, excluding controls and metrics.
         return browser.execute_async_script("""
-            const done = arguments[0];
+            const [left, bottom, width, height, done] = arguments;
             requestAnimationFrame(() => requestAnimationFrame(() => {
                 const gl = document.querySelector("canvas").getContext("webgl2");
-                const pixels = new Uint8Array(190 * 140 * 4);
-                gl.readPixels(350, gl.drawingBufferHeight - 445, 190, 140,
+                const pixels = new Uint8Array(width * height * 4);
+                gl.readPixels(left, gl.drawingBufferHeight - bottom, width, height,
                               gl.RGBA, gl.UNSIGNED_BYTE, pixels);
                 const colors = new Set(new Uint32Array(pixels.buffer));
                 done([colors.size, gl.getError()]);
             }));
-        """)
+        """, left, bottom, width, height)
 
+    browser.get(url + "?fonts")
+    wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+    cx, cy = browser.execute_script("return [innerWidth >> 1, innerHeight >> 1]")
+
+    def glyph_colors(icon=False):
+        area = (cx + 169, cy - 14, 64, 50) if icon else (cx - 95, cy + 56, 190, 60)
+        colors, error = surface(*area)
+        assert not error, f"WebGL error reading the font sample: {error}"
+        return colors
+
+    # Switch from antialiased W95 Symbols to the bitmap W95 face, then load
+    # a local copy of the demo font. No host-installed fonts are needed.
+    wait.until(lambda _: glyph_colors(icon=True) > 6, "Missing Upload icon")
+    click(cx - 194, cy - 166)
+    wait.until(lambda _: glyph_colors() > 32, "Missing antialiased font preview")
+    click(cx - 60, cy - 136)
+    click(cx - 60, cy - 115)
+    wait.until(lambda _: 1 < glyph_colors() <= 32, "Missing bitmap font preview")
+    picker = open_picker("font-file", cx + 164, cy - 136)
+    with tempfile.TemporaryDirectory() as work:
+        header = Path(__file__).resolve().parents[1] / "demos" / "demo_symbols.h"
+        path = Path(work) / "Local symbols.ttf"
+        data = re.findall(r"0x([0-9a-fA-F]{2})", header.read_text(encoding="utf-8"))
+        path.write_bytes(bytes.fromhex("".join(data)))
+        picker.send_keys(str(path))
+        wait.until(lambda _: glyph_colors() > 32, "Local TrueType font did not render")
+
+    browser.get(url + "?scene")
+    wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+    wait.until(lambda driver: preview_color(driver, [192, 192, 192]))
     baseline, error = surface()
     assert baseline > 100 and not error, f"Missing surface: {baseline}, {error}"
     click(54, 10)
@@ -249,7 +277,7 @@ def main(directory):
                 check_demo(browser, f"http://127.0.0.1:{server.server_port}/{directory.name}/")
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, theme switching, axis labels, camera controls, plot exports and node editor tabs passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, bitmap and TrueType fonts, theme switching, axis labels, camera controls, plot exports and node editor tabs passed.")
 
 
 if __name__ == "__main__":

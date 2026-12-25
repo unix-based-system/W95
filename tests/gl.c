@@ -10,6 +10,7 @@
 #define W95_IMPLEMENTATION
 #define W95_OPENGL
 #include "w95.h"
+#include "../demos/demo_symbols.h"
 
 #define CHECK(expression) do{ if(!(expression)){ fprintf(stderr, "check failed at line %d: %s\n", __LINE__, #expression); exit(EXIT_FAILURE); } }while(0)
 
@@ -60,6 +61,63 @@ static void test_font_pixels(s_w95 *ctx, s_w95_gl *renderer){
 
     CHECK(fringe && overhang);
 }
+
+#ifndef W95_NO_TRUETYPE
+
+/*========================================================================*/
+
+static void test_dynamic_pixels(s_w95 *ctx, s_w95_gl *renderer){
+    s_w95_font font = w95_font_load_memory(ctx, demo_symbols, sizeof(demo_symbols), NULL, 0, W95_FONT_BORROW);
+    CHECK(w95_font_push(ctx, font, 20));
+    CHECK(w95_set_pixel_scale(ctx, 2));
+    int buffer = integer_state(GL_PIXEL_UNPACK_BUFFER_BINDING);
+    int sampler = integer_state(GL_SAMPLER_BINDING);
+    int alignment = integer_state(GL_UNPACK_ALIGNMENT);
+    int skip = integer_state(GL_UNPACK_SKIP_ROWS);
+    int binding = integer_state(GL_TEXTURE_BINDING_2D);
+    GLuint texture = 0;
+
+    for(int pass = 0; pass < 2; ++pass){
+        w95_begin_frame(ctx, 32, 32, NULL);
+        w95_fill(ctx, (s_w95_rect){0, 0, 32, 32}, 0xffffffffu);
+        w95_text(ctx, 3, 3, pass ? "Á" : "O", 0x000000ffu);
+        w95_end_frame(ctx);
+        w95_gl_render(renderer, w95_draw_data(ctx), 64, 64);
+        CHECK(!w95_error(ctx) && glGetError() == GL_NO_ERROR);
+        CHECK(integer_state(GL_PIXEL_UNPACK_BUFFER_BINDING) == buffer && integer_state(GL_UNPACK_ALIGNMENT) == alignment);
+        CHECK(integer_state(GL_UNPACK_SKIP_ROWS) == skip && integer_state(GL_TEXTURE_BINDING_2D) == binding);
+        CHECK(integer_state(GL_SAMPLER_BINDING) == sampler);
+        CHECK(renderer->pages[0] && (!pass || texture == renderer->pages[0]));
+        texture = renderer->pages[0];
+        s_w95_font_page page;
+        CHECK(w95_font_page(ctx, 0, &page) && !page.dirty.w);
+        s_w95_draw_data data = w95_draw_data(ctx);
+        CHECK(data.command_count == 2 && data.commands[1].linear && data.commands[1].texture == page.texture);
+        const s_w95_vertex *v = data.vertices + data.indices[data.commands[1].first];
+        int x = (int)lround(v[0].x * 2), y = (int)lround(v[0].y * 2);
+        int u = (int)lround(v[0].u * page.width), t = (int)lround(v[0].v * page.height);
+        int w = (int)lround((v[2].x - v[0].x) * 2), h = (int)lround((v[2].y - v[0].y) * 2);
+        CHECK(w > 10 && h > 20 && x >= 0 && y >= 0 && x + w <= 64 && y + h <= 64);
+        uint8_t pixels[64][64][4];
+        glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+
+        for(int j = 0; j < h; ++j){
+            for(int i = 0; i < w; ++i){
+                int alpha = page.alpha[(t + j) * page.width + u + i];
+                CHECK(abs(255 - alpha - pixels[63 - y - j][x + i][0]) <= 1);
+            }
+        }
+    }
+
+    w95_font_pop(ctx);
+    CHECK(w95_font_remove(ctx, font));
+    CHECK(glIsTexture(texture));
+    w95_begin_frame(ctx, 64, 64, NULL);
+    w95_end_frame(ctx);
+    CHECK(!glIsTexture(texture));
+    CHECK(w95_set_pixel_scale(ctx, 1));
+}
+#endif
 
 /*========================================================================*/
 
@@ -510,6 +568,9 @@ static void test_render(void){
     test_image_pixels(ctx, renderer, buffers[0]);
 #endif
     test_font_pixels(ctx, renderer);
+#ifndef W95_NO_TRUETYPE
+    test_dynamic_pixels(ctx, renderer);
+#endif
     test_outline_pixels(ctx, renderer);
     test_plot_pixels(ctx, renderer);
     test_plot_line_antialias(ctx, renderer);

@@ -17,7 +17,7 @@ Use **Open image…** in the toolbar or File menu, or **Load PNG/JPEG…** in th
 
 In the browser, the system file chooser passes the selected bytes to the same W95 decoder entirely on your device. Canceling or choosing a corrupt image preserves the previous preview. The selected filename appears next to the load button. **Output format** controls the preview and export independently of the input format.
 
-W95 embeds the [desktop icon sheet](../assets/demo-icons.png) in its single header. The OpenGL renderer uploads it once and the demo shares that texture with file dialogs. Its rows hold 32, 24 and 16 pixel icons. Builds without PNG decoding use the indexed artwork at the same atlas coordinates.
+W95 embeds the [desktop icon sheet](../assets/demo-icons.png) in its single header. The OpenGL renderer uploads it once and the demo shares that texture with file dialogs. The first band holds the original 32, 24 and 16 pixel images. Four more bands contain the new command icons. Use the public atlas dimensions and [stock icon API](icons.md#atlas-backends-and-origin) to select a variant. Builds without PNG decoding use the indexed artwork at the same atlas coordinates.
 
 ## Load and display an icon or photo
 
@@ -67,7 +67,7 @@ if(show_photo && photo.texture){
 }
 ```
 
-The returned `s_w95_image` uses the whole texture. Reuse it for toolbar tools, icon views, file dialogs, bitmap combos, spreadsheet cell images and `w95_plot_image`. Adjust the logical width and height in a copy to display a smaller icon. For direct drawing, use `w95_picture` with the same texture and UVs. Custom renderers can request `options.channels = 4` for tightly packed RGBA8.
+The returned `s_w95_image` uses the whole texture. Reuse it for toolbar tools, icon views, file dialogs, bitmap combos, spreadsheet cell images and `w95_plot_image`. Adjust the logical width and height in a copy to display a smaller icon. For direct drawing, use `w95_picture` with the same texture and UVs. Append a final `true` to `w95_picture_filtered` to request bilinear sampling. The [shared content API](icons.md) handles image sizing and text placement. Custom renderers can request `options.channels = 4` for tightly packed RGBA8.
 
 Once all queued drawing using the textures has finished, release them before destroying the renderer.
 

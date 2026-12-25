@@ -1,3 +1,52 @@
+#ifdef __EMSCRIPTEN__
+
+/*========================================================================*/
+
+//<----- a newer selection or a closed demo invalidates any outstanding browser read.
+EM_JS(void, demo_web_files, (void *state, size_t limit, int fonts), {
+    const input = document.getElementById(fonts ? 'font-file' : 'image-file');
+    const load = Module[fonts ? '_demo_web_font' : '_demo_web_image'];
+    let serial = 0;
+    const select = async () => {
+        const file = input.files[0];
+        input.value = "";
+        Module['canvas'].focus();
+        if(!file){
+            return;
+        }
+
+        const ticket = ++serial;
+        if(file.size > limit){
+            load(state, 0, limit + 1, 0);
+            return;
+        }
+
+        let buffer;
+        try {
+            buffer = await file.arrayBuffer();
+        } catch {
+            buffer = null;
+        }
+        if(input.onchange !== select || ticket !== serial){
+            return;
+        }
+
+        const bytes = buffer ? _malloc(file.size || 1) : 0;
+        const name = stringToNewUTF8(file.name);
+        try {
+            if(bytes){
+                HEAPU8.set(new Uint8Array(buffer), bytes);
+            }
+            load(state, bytes, file.size, name);
+        } finally {
+            _free(name);
+            _free(bytes);
+        }
+    };
+    input.onchange = state ? select : null;
+})
+
+#else
 //<----- the native demo uses the directory interfaces shared by posix and mingw-w64.
 #include <dirent.h>
 #include <strings.h>
@@ -25,6 +74,7 @@ typedef struct{
     int count;
     int directory;
     bool open;
+    bool fonts;
     s_w95_image folder_image;
     s_w95_image file_image;
 } s_demo_image_picker;
@@ -55,8 +105,12 @@ static int demo_image_entry_order(const void *a, const void *b){
 
 /*========================================================================*/
 
-static bool demo_image_filename(const char *name){
+static bool demo_picker_filename(const char *name, bool fonts){
     const char *suffix = strrchr(name, '.');
+
+    if(fonts){
+        return suffix && (!strcasecmp(suffix, ".ttf") || !strcasecmp(suffix, ".ttc") || !strcasecmp(suffix, ".otf"));
+    }
 
     return suffix && (!strcasecmp(suffix, ".png") || !strcasecmp(suffix, ".jpg") || !strcasecmp(suffix, ".jpeg"));
 }
@@ -94,7 +148,7 @@ static bool demo_image_scan(s_demo_image_picker *p, const char *path, int direct
 
         struct stat info;
 
-        if(stat(full, &info) || (!S_ISDIR(info.st_mode) && !(S_ISREG(info.st_mode) && demo_image_filename(name)))){
+        if(stat(full, &info) || (!S_ISDIR(info.st_mode) && !(S_ISREG(info.st_mode) && demo_picker_filename(name, p->fonts)))){
             continue;
         }
 
@@ -231,7 +285,8 @@ static const char *demo_image_picker_dialog(s_w95 *ctx, s_demo_image_picker *p, 
 
     p->folder_image = folder;
     p->file_image = file;
-    e_w95_dialog_result result = w95_file_dialog(ctx, "Open PNG or JPEG", &p->open, W95_FILE_OPEN, &p->directory,
+    const char *title = p->fonts ? "Open TrueType font" : "Open PNG or JPEG";
+    e_w95_dialog_result result = w95_file_dialog(ctx, title, &p->open, W95_FILE_OPEN, &p->directory,
                                                 p->name, sizeof(p->name), demo_image_listing, p);
 
     if(!p->open){
@@ -240,3 +295,4 @@ static const char *demo_image_picker_dialog(s_w95 *ctx, s_demo_image_picker *p, 
 
     return result == W95_DIALOG_YES && demo_image_join(p->selection, p->path, p->name, false) ? p->selection : NULL;
 }
+#endif
