@@ -1,12 +1,76 @@
 # w95
 
-A single-header, immediate-mode GUI library written in C99. Each frame, the application submits windows and widgets to an explicit context. The core handles layout, input, focus, and window ordering, then emits clipped, textured triangles. The bundled GLFW input adapter and OpenGL renderer can be enabled independently. The renderer supports desktop OpenGL 3.3 and WebGL 2 through Emscripten.
+A single-header, immediate-mode GUI library written in C99. Each frame, the application submits windows and widgets to an explicit context. The core handles layout, input, focus, and window ordering, then emits clipped, textured triangles. Choose desktop OpenGL 3.3, WebGL 2 through Emscripten, a portable software framebuffer or a custom renderer.
 
-> Five runtime themes, custom widget skins, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
+> Five runtime themes, application tools, source editing, spreadsheets, node graphs, scientific imaging, interactive plots and report export in one C99 header.
 
-[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Detachable windows](#detachable-mdi-windows) · [Fonts and icons](#fonts-and-icons) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [Engineering](#engineering-and-scientific-visualization) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Framework Lab](#framework-lab) · [Backends](#backend-choices) · [Detachable windows](#detachable-mdi-windows) · [Fonts and icons](#fonts-and-icons) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [Engineering](#engineering-and-scientific-visualization) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
+
+## Framework Lab
+
+Run `make` and `build/demo --lab` or choose **Window → Framework Lab**. The five tabs combine the same widgets, layout, focus, styling and rendering APIs used elsewhere in Desktop Explorer. Each example accepts a direct command-line switch. A locally built web demo also accepts the corresponding query string, such as `?volume&theme=3`.
+
+| Start here | Try this |
+| --- | --- |
+| [Application](docs/application.md) · `--lab` | Edit two channels together, search nested properties, save a preset, reorder stages, undo changes and open the action palette with **Ctrl+Shift+P**. |
+| [Studio](docs/studio.md) · `--studio`, `--wizard` | Resize responsive cards, interrupt a transition, review notifications and advance through a validated form with conditional steps. |
+| [Timeline](docs/studio.md#timeline) · `--timeline`, `--curves` | Loop a range, drag clip edges, select keys or edit constrained tangents and numerical coordinates on an ordinary plot. |
+| [Assets](docs/studio.md#asset-browser) · `--assets`, `--console`, `--merge` | Filter a virtual collection, drag a resource, recall a console command and resolve a three-way conflict in the source editor. |
+| [Scientific analysis](docs/analysis.md) · `--analysis`, `--volume` | Inspect control signals and distributions, pause a rolling spectrum, orbit a scalar volume, extract a threshold surface, align images and trace flow. |
+| [Reports and drawing](docs/drawing.md) · `--report` | Adjust a signal in a two-page report, zoom, pan and turn pages. The desktop example saves PDF and SVG. |
+| [Developer tools](docs/application.md#scheduling-memory-and-diagnostics) · `--inspect` | Select a submitted interaction, inspect its parent, bounds, effective style and clip, then open the performance window to see frame-time distributions. |
+
+| Application settings in Modern Dark | Hermite curve in Modern Light |
+| --- | --- |
+| ![Multi-object editor with mixed fields, units and reset buttons](docs/lab/lab.png) | ![Gain curve with an adjustable control point and two tangent handles](docs/lab/curves.png) |
+| **Maximum intensity projection** | **Report preview** |
+| ![CPU-rendered volume and interactive XYZ camera](docs/lab/volume.png) | ![Two-page report preview with an embedded signal plot](docs/lab/report.png) |
+
+The desktop option `--capture path.png` saves one framebuffer after startup and exits. For example, `build/demo --timeline --theme 3 --capture tracks.png` reproduces the [timeline example](docs/lab/timeline.png). The [widget inspector](docs/lab/inspect.png) is shown with Classic styling. Load the [high-contrast preset](docs/themes/high-contrast.ini) from the style editor's **Import / export** page for reduced motion and stronger focus indicators.
+
+### Add an editable setting
+
+Create a bounded history for the lifetime of an application document. Call this function inside a frame. The original callback property inspector remains available for applications that already supply their own row editors.
+
+```c
+static int sample_rate = 1000;
+static int name_width;
+
+/*========================================================================*/
+
+static void show_settings(s_w95 *ctx, s_w95_history *history){
+    const s_w95_binding rate = {
+        .key = "sensor.rate", .label = "Sample rate", .unit = "Hz",
+        .type = W95_PROP_INT, .data = &sample_rate,
+        .bounded = true, .minimum = 1, .maximum = 50000
+    };
+    w95_inspector(ctx, "Sensor", &rate, 1, &name_width, NULL, history);
+
+    if(w95_button(ctx, "Undo")){
+        w95_history_undo(history);
+    }
+}
+```
+
+Use `w95_history_create(64, NULL)` during setup and `w95_history_destroy(history)` before releasing the model. Pass NULL to the inspector to skip recording. The [application guide](docs/application.md) covers callback values, group transactions, persistent workspace keys, native services, frame scheduling, recording and replay.
+
+## Backend choices
+
+The core emits a borrowed indexed draw list. Choose platform input, renderer and presentation together or implement your own adapters. Each optional module is enabled before inclusion. The default core has no windowing or graphics dependency.
+
+| Configuration | Output and host services |
+| --- | --- |
+| [GLFW and OpenGL](API.md#platform-and-rendering-adapters) · `W95_GLFW_OPENGL` | Desktop OpenGL 3.3, clipboard, cursors, file drops and optional shared-context windows. GLFW 3.3+ adds monitor and attention requests. Input and GL can also be built separately. |
+| [Browser](docs/presentations.md) · `make web` | Emscripten, WebGL 2, canvas input and same-origin presentation windows. File pickers, clipboard and popups depend on browser permissions. |
+| [Headless](docs/software.md) · `W95_SOFTWARE` | C99 RGBA8 or BGRA8 framebuffer, clipped triangles, fonts, textures, optional supersampling and explicit damage rectangles. No display is needed. |
+| [MiniFB](docs/software.md#minifb) · `W95_MINIFB` | Resizable software window, keyboard, text, mouse and DPI. Supply clipboard hooks when available. |
+| [SDL3](docs/software.md#sdl3) · `W95_SDL3` | Application-owned SDL window, CPU surface, monitors, scaling, clipboard, cursors, drops, URL launch and asynchronous file and folder dialogs. |
+| [Win32 and GDI](docs/win32.md) · `backends/w95_win32.h` | Optional native adapter for an application-owned Unicode window. Uses the software renderer, Windows messages, DPI, clipboard, file drops and one-shot timers. Cross-compiled and checked under Wine. Native Windows testing is pending. |
+| [Documents](docs/drawing.md#pages-and-exports) · `W95_REPORT`, `W95_PDF`, `W95_SVG` | Independent page dimensions, preview and compatible vector or raster output. SVG input supports a documented icon subset. PDF uses substitute text and optional raster tiles for unsupported primitives. |
+
+**Upgrading.** Recompile all translation units with the same options. The style, diagnostic and scientific descriptors have grown. Prefer zero initialization and designated fields in C. Existing code can continue using its own input loop and model. The new application, Studio and analysis layers default on. The software renderer, document writers and desktop integrations are opt-in. See [compile-time configuration](docs/optional.md), [statistical and sampling assumptions](docs/analysis.md), [ownership and memory](docs/application.md#scheduling-memory-and-diagnostics) and the [implementation and benchmark report](docs/framework-review.md).
 
 ## Detachable MDI windows
 
@@ -35,7 +99,7 @@ Windows 95 Classic is the default. To change the entire application, including c
 w95_theme_apply(ctx, W95_THEME_MODERN_DARK);
 ```
 
-Open **View → Theme** to switch presets at runtime. Try the [live style editor](https://unix-based-system.github.io/W95/?styles&theme=3) or run `build/demo --styles --theme 3`. **View → Style editor** also opens it over an existing workspace. Change the accent, search 218 properties, adjust spacing, try a custom switch, undo edits, and export a complete theme, an INI patch or C99 code. **Display Properties → Appearance** still offers a staged preview and the custom Spruce preset.
+Open **View → Theme** to switch presets at runtime. Try the [live style editor](https://unix-based-system.github.io/W95/?styles&theme=3) or run `build/demo --styles --theme 3`. **View → Style editor** also opens it over an existing workspace. Change the accent, search 219 properties, adjust spacing, try a custom switch, undo edits, and export a complete theme, an INI patch or C99 code. **Display Properties → Appearance** still offers a staged preview and the custom Spruce preset.
 
 These are framebuffer captures of the same editor, controls and signal at 100% scale. Select a theme name to open the corresponding live example.
 
@@ -266,7 +330,7 @@ Run `build/demo --scale 2` for two physical pixels per logical pixel. The initia
 
 Copy `w95.h` into the project. Compile the implementation once as C99 and link the standard math library where required. C++11 clients can include the declarations and link that C object. Rebuild all translation units when upgrading. Several public structs have new fields. Prefer zero initialization and designated initializers in C.
 
-Define `W95_NO_SCENE3`, `W95_NO_GEOMETRY_IMPORT`, `W95_NO_NODES`, `W95_NO_RESAMPLE` or `W95_NO_IMAGES` consistently before inclusion to omit independent subsystems. The smaller orthographic plot and low-level raster APIs remain available without interactive scenes. The [configuration guide](docs/optional.md) describes the combinations and narrower codec switches. Build the full gallery with the defaults.
+Define `W95_NO_APPLICATION`, `W95_NO_STUDIO`, `W95_NO_ANALYSIS`, `W95_NO_SCENE3`, `W95_NO_GEOMETRY_IMPORT`, `W95_NO_NODES`, `W95_NO_RESAMPLE` or `W95_NO_IMAGES` consistently before inclusion to omit independent subsystems. The smaller orthographic plot and low-level raster APIs remain available without interactive scenes. The [configuration guide](docs/optional.md) describes the combinations and narrower codec switches. Build the full gallery with the defaults.
 
 A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W95_FONT_HEIGHT` atlas and a consumer for the clipped indexed triangles. TrueType users also supply [dynamic page handling](docs/fonts.md#custom-renderers). Depth-tested scenes and scientific images use CPU buffers. Register a [surface callback](docs/visualization.md#custom-renderer-contract) for large views or use the ordinary filled-span fallback. [Backend contract](API.md#platform-and-rendering-adapters)
 
@@ -1497,7 +1561,12 @@ The following names match the gallery's selectors.
 | `make themes-smoke` | Render the desktop and style editor with all five presets at six zoom levels. Requires a GLFW display. |
 | `make bench-styles` | Time 100,000 preset switches with a live plot style. |
 | `make test-science` | Themes, colors, legends, cameras, depth, clipping, picking, cache invalidation and image, CSV and OBJ exports. Included in `make test`. |
-| `make test-optional` | All 16 combinations of the four major exclusions, with a C99 implementation and C++11 consumer. |
+| `make test-optional` | 26 C99 and C++11 configurations covering feature exclusions, font combinations and scalar fallback. |
+| `make test-application`, `make test-studio` | Transactions, validation, presets, input replay, actions, controls, timeline, curves, console, assets and merge decisions. Included in `make test`. |
+| `make test-analysis`, `make bench-history` | Statistical and engineering checks, numerical sampling, mesh reuse and rolling texture updates. |
+| `make test-drawing`, `make bench-drawing` | Software pixel tests, split and full repaints, theme references, transformed paths, SVG icons, PDF and page export. The benchmark times framebuffer rendering. |
+| `make lab-smoke` | Render all 16 Framework Lab pages at two scales in every built-in theme. |
+| `make test-sdl3`, `make test-minifb` | Optional adapter tests. See [dependencies and build flags](docs/software.md#desktop-presentation). |
 | `make bench-plots`, `make bench-ui` | CPU times and allocations for dense plots, simultaneous plots, meshes, cached scenes and 15 UI workloads including all themes. |
 | `make bench-zoom` | Measure fresh 3D renders, median and tail times, coverage and checksums from 1× to 100,000×. No display required. |
 | `make test-nodes` | Graph mutations, layout, cycles, nested groups, dependency traversal, input restrictions, independent canvases, export and culling in a 10,000-node chain. Included in `make test`. |

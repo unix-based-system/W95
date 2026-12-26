@@ -82,6 +82,8 @@ Each remaining section uses the group from `w95_style_property(key)->group`. The
 | Boolean | `true`, `false`, `1` or `0`. |
 | Float | Finite decimal with a period and optional exponent. File syntax stays the same across numeric locales. |
 
+In `[Appearance]`, `reduce_motion = true` snaps Studio transitions to their targets and disables motion in the activity indicator. The default is false. Load the [high contrast example](themes/high-contrast.ini) to preview this alongside stronger focus indicators.
+
 In `[Appearance]`, `check_mode` accepts 0 (Classic), 1 (Flat) or 2 (Switch). `scrollbar_mode` accepts 0 (Classic) or 1 (Slim). `title_mode` accepts 0 (Classic) or 1 (Center).
 
 An individual `accent` in `[Colors]` changes only that color role. A linked accent in `[theme]` supplies the related roles first, so an explicit `focus` or `selection` still wins. Export writes the resolved values and preserves these individual overrides.

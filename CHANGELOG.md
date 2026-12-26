@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Application framework and developer tools
+
+- Added [typed inspector rows, bounded transactions, action routing, a command palette, drag payloads and keyed workspace records](docs/application.md). Existing callback-based controls stay available.
+- Added locale and semantic callbacks, optional host services, allocation budgets, frame deadlines and input recording. Extended diagnostics with interaction snapshots, bounds overlays, frame percentiles, memory high-water marks and CSV export.
+- Added the [high-contrast palette](docs/themes/high-contrast.ini) and a reduced-motion property in the existing theme format. Recompile callers of the extended style and diagnostic structs.
+- Added [Framework Lab](README.md#framework-lab), direct page switches, desktop captures, browser checks and a multi-theme smoke test.
+
+### Editors and analysis
+
+- Added [Studio controls](docs/studio.md), transitions, wizard steps, a track timeline, editable plot curves, a provider-backed asset browser, a bounded ANSI log and two- or three-way source comparison.
+- Added [process control and statistical functions](docs/analysis.md), rolling waterfall uploads, CPU volume projections and slices, cached marching tetrahedra, registration, calibrated dimensions, particle tracing and contour geometry.
+- Added optional paired SSE2 interpolation with a portable fallback and exact channel comparisons. See the [benchmark review](docs/framework-review.md).
+
+### Rendering and publication
+
+- Added a [software renderer](docs/software.md) for memory targets, MiniFB and SDL3, plus an [optional GDI host](docs/win32.md). Added headless visual comparisons and split-region repaint tests.
+- Added [transformed paths, convex clipping, drawing replay, SVG icons, reports and PDF and SVG export](docs/drawing.md). The guide describes the supported subsets and raster fallback.
+- See [build switches and dependencies](docs/optional.md) before enabling adapters or omitting portable features.
+
 ### Detachable MDI windows
 
 - Added opt-in [presentation surfaces](docs/presentations.md), caption and menu actions, focus routing, close policies and versioned window records. Applications keep their existing submission loop.

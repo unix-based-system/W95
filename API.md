@@ -4,6 +4,20 @@ The public declarations appear at the beginning of the header. GUI functions tak
 
 [Build options](#build-options) · [Focus](#focus-and-capture) · [Themes](#themes-and-style-scopes) · [Controls](#controls) · [Tables](#tables) · [Nodes](#node-editor) · [Visualization](#engineering-and-scientific-visualization) · [Scientific images](#scientific-image-viewer) · [Plotting](#plotting) · [Scalar colors and legends](#scalar-colors-markers-and-legends) · [3D scenes](#interactive-3d-scenes) · [Export](#plot-and-geometry-export) · [Adapters](#platform-and-rendering-adapters)
 
+## Application and scientific extensions
+
+| API family | Contract and examples |
+| --- | --- |
+| `w95_history_*`, `w95_property_*`, `w95_inspector` | [Value storage, validation, mixed selections and transactions](docs/application.md#property-descriptors) |
+| `w95_actions_init`, `w95_action_*`, `w95_command_palette`, `w95_drag_*`, `w95_drop_target` | [Scope priority, descriptors, keyboard handling and borrowed payloads](docs/application.md#actions-and-drag-targets) |
+| `w95_workspace_*`, `w95_set_locale`, `w95_services` | [Versioned records, translation and optional host callbacks](docs/application.md#workspace-records) |
+| `w95_observe`, `w95_request_frame`, `w95_memory_limit`, `w95_record_frame`, `w95_replay_frame` | [Semantic events, deadlines, allocator limits and input replay](docs/application.md#scheduling-memory-and-diagnostics) |
+| `w95_segments`, `w95_transition`, `w95_wizard`, `w95_timeline`, `w95_plot_curve` | [Composable controls and editors](docs/studio.md) |
+| `w95_diff_*`, `w95_console_*`, `w95_asset_browser` | [Snapshots, conflict resolution, log retention and provider revisions](docs/studio.md#source-comparison-and-merging) |
+| `w95_spc`, `w95_regression`, `w95_qq`, `w95_plot_waterfall` | [Subgroup assumptions, signal rules, statistics and incremental updates](docs/analysis.md) |
+| `w95_volume_viewer`, `w95_isosurface`, `w95_image_register`, `w95_flow_trace`, `w95_contour_geometry` | [World coordinates, numerical algorithms and display cache revisions](docs/analysis.md#scalar-volumes) |
+| `w95_path_draw`, `w95_draw_replay`, `w95_report_*`, `w95_svg_draw` | [Affine geometry, page lifetime, vector output and supported SVG subset](docs/drawing.md) |
+
 ## Extended widget architecture
 
 | Subsystem | Ownership and integration |
@@ -53,19 +67,25 @@ The window records up to 120 positive finite frame intervals while drawing. Aver
 | Fields of `s_w95_frame_stats` | What they count between frame begin and end |
 | --- | --- |
 | `interactions`, `visible_interactions` | Submitted interaction rectangles with an ID and the subset intersecting the current clip. A compound control can submit several. Passive labels can submit none. Visibility here ignores overlying windows. |
+| `peak_bytes`, `windows`, `vertices` | High-water context bytes, visible windows and submitted vertices. |
 | `commands`, `triangles` | Final draw-list commands and index triples, including the diagnostics window itself if drawn. |
 | `allocations`, `bytes` | Successful context allocation calls this frame and live context bytes at frame end. Separate document allocators, caller storage and driver memory are outside these counters. |
 | `scene_faces`, `scene_rejected` | Input triangles reaching scene face processing and those discarded there before drawing, including early viewport, plane and backface rejects. Whole objects skipped upstream and later pixel depth failures are outside these counts. |
 | `scene_triangles`, `scene_hits` | Filled triangles sent to the rasterizer after clipping, and reused scene rasters. A clipped face may generate several triangles. A hit bypasses face processing. |
 
-The window and counters have their own cost. For timing runs, close the window or build without the define. See the [benchmark protocol and results](docs/performance.md).
+Use `w95_frame_sample`, `w95_frame_percentiles` and `w95_frame_csv` for custom logging. [Capture and overlay examples](docs/application.md#scheduling-memory-and-diagnostics) describe snapshot lifetimes. The window and counters have their own cost. For timing runs, close the window or build without the define. See the [benchmark protocol and results](docs/performance.md).
 
 ## Build options
 
-Define `W95_IMPLEMENTATION` in one C99 translation unit. Set optional subsystem macros before the first include and use the same configuration in every C or C++ translation unit. The default build includes every subsystem listed below. See [optional configurations and C++ linking tests](docs/optional.md).
+Define `W95_IMPLEMENTATION` in one C99 translation unit. Set optional subsystem macros before the first include and use the same configuration in every C or C++ translation unit. The default build includes the portable widgets and analysis APIs. Rendering adapters and document exporters require opt-in defines. See [optional configurations and C++ linking tests](docs/optional.md).
 
 | Define | Effect |
 | --- | --- |
+| `W95_NO_APPLICATION` | Omit history, typed bindings, actions, drag payloads, workspace records, localization, services, replay and scheduling. Diagnostics can still use the observer. |
+| `W95_NO_STUDIO`, `W95_NO_ANALYSIS` | Independently omit the [Studio](docs/studio.md) and [analysis](docs/analysis.md) APIs. |
+| `W95_NO_SIMD` | Use portable scalar color interpolation even in an SSE2 build. |
+| `W95_VECTOR`, `W95_REPORT`, `W95_SVG`, `W95_PDF` | Enable paths, reports and individual document formats. Reports include vector and software rendering. Each format enables reports. |
+| `W95_SOFTWARE`, `W95_MINIFB`, `W95_SDL3` | Enable CPU output or a particular desktop host. Both hosts include software rendering. |
 | `W95_DIAGNOSTICS` | Adds [frame counters and an optional performance window](#frame-diagnostics). The desktop demo enables it. |
 | `W95_NO_NODES` | Omits the retained graph editor, its layout operations and diagram exports. The 2D canvas, layer viewer and hierarchy controls remain available. |
 | `W95_NO_RESAMPLE` | Omits the CPU sampler, scientific image viewer, ROI analysis and associated exports. Basic image transforms, texture widgets and codecs remain available. |
@@ -928,7 +948,7 @@ Call `palette_swatch(ctx, "teal", W95_RGBA(0, 128, 128, 255))` during submission
 
 ## Platform and rendering adapters
 
-The implementation translation unit enables its adapters with `W95_GLFW`, `W95_OPENGL` or the combined `W95_GLFW_OPENGL`. Define the same adapter macros before including the header in code that uses their declarations.
+For portable framebuffer output use [the software renderer and optional SDL3 and MiniFB hosts](docs/software.md) or [the Win32 adapter](docs/win32.md). The implementation translation unit enables GLFW and OpenGL with `W95_GLFW`, `W95_OPENGL` or the combined `W95_GLFW_OPENGL`. Define the same adapter macros before including the header in code that uses their declarations.
 
 | Adapter | Lifecycle |
 | --- | --- |
