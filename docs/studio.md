@@ -140,3 +140,56 @@ edits to the selected knot. Keep the curve and knots alive through plot end.
   control hull. Display sampling is bounded by the visible horizontal span
   in transformed pixels plus knot count. For measurements call the evaluator.
   On log axes only positive coordinates are displayable.
+
+## Source comparison and merging
+
+`w95_diff_create(left, right, base, allocator)` takes UTF-8 strings and returns
+an owned comparison, or null on invalid input, allocation failure or size
+overflow. Pass `w95_code_text(source)` to snapshot an open document.
+The comparison owns normalized copies of both sides. A supplied allocator
+must outlive it. Use `w95_diff_destroy` to release all memory. Comparison runs
+once at creation. Rebuild if a source changes.
+
+Use a null base for a two-way comparison. All changes initially choose the
+left side. With a base, the engine compares both branches against the same
+ancestor, combines overlapping edits, takes one-sided changes automatically
+and flags differing overlapping replacements as pending. Identical edits
+need no decision. The ancestor copy is released before returning. Lines are
+compared including their normalized line breaks. A missing final newline
+is significant.
+
+`w95_diff_count` and `w95_diff_hunk` expose zero-based line ranges. The
+`choice` in each hunk controls its contribution to the merged document.
+`w95_diff_resolve` accepts left, right or pending. `w95_diff_apply(diff, output)`
+refuses pending decisions. Otherwise it composes the result and replaces the
+entire output source in one undoable edit if different. The result always
+uses the snapshots. Edits to the output are overwritten on another Apply.
+
+```c
+w95_diff_view(ctx, "Incoming patch", comparison, W95_DIFF_COLLAPSE, &current);
+
+if(w95_button(ctx, "Apply")){
+    applied = w95_diff_apply(comparison, output);
+}
+```
+
+The view returns true on a resolution button press. Give it a writable
+current hunk index. Select a changed row or use Previous and Next. Add
+`W95_DIFF_READ_ONLY` to disable resolution in the view. `W95_DIFF_INLINE`
+shows removed lines followed by their replacements. The default uses two
+aligned panes with one vertical and one horizontal scrollbar. Shift+wheel
+scrolls columns. Select text in one source and press Ctrl+C to copy.
+Selections use the underlying source, including hidden lines.
+`W95_DIFF_COLLAPSE` summarizes unchanged spans longer than two lines.
+
+The viewer shares syntax classification, line indexing, type metrics, glyph
+batching and selection with the code editor. It renders only visible lines.
+The line matcher searches a bounded 32-line neighborhood on each side for
+the nearest common anchor and coalesces adjacent edits. It can group a long
+insertion and nearby edits together or choose a different anchor in repeated
+text. It does not guarantee a minimal diff. Character highlighting covers the
+changed middle after stripping a common UTF-8 prefix and suffix. Multiple
+changes on one line produce one marked span. Check choices before applying,
+particularly when merging generated files or repeated blocks. Processing
+and storage use source data and line indices plus the change list, without
+a quadratic matrix.

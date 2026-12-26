@@ -228,6 +228,106 @@ static void test_timeline(s_w95 *ctx){
 
 /*========================================================================*/
 
+static void test_diff_samples(void){
+    const char *samples[] = {"", "a", "a\n", "\n\n", "a\nb\n", "b\nc\nd\n", "b\nd", "a\n\nc\n", "b\nc\nc\n", "c\na\nb\n"};
+    s_w95_code *output = w95_code_create("", NULL);
+    int count = (int)(sizeof(samples) / sizeof(*samples));
+
+    for(int a = 0; a < count; ++a){
+        for(int b = 0; b < count; ++b){
+            for(int c = -1; c < count; ++c){
+                s_w95_diff *diff = w95_diff_create(samples[a], samples[b], c < 0 ? NULL : samples[c], NULL);
+                assert(diff);
+                assert((w95_diff_count(diff) == 0) == (a == b));
+
+                for(int side = 0; side < 2; ++side){
+                    for(int i = 0; i < w95_diff_count(diff); ++i){
+                        assert(w95_diff_resolve(diff, i, side ? W95_DIFF_RIGHT : W95_DIFF_LEFT));
+                    }
+
+                    assert(w95_diff_apply(diff, output));
+                    assert(!strcmp(w95_code_text(output), samples[side ? b : a]));
+                }
+
+                w95_diff_destroy(diff);
+            }
+        }
+    }
+
+    w95_code_destroy(output);
+}
+
+typedef struct{
+    int live;
+    int until;
+} s_test_allocator;
+
+/*========================================================================*/
+
+static void *test_diff_alloc(void *user, size_t bytes){
+    s_test_allocator *a = user;
+
+    if(!--a->until){
+        return NULL;
+    }
+
+    void *p = malloc(bytes);
+    a->live += p != NULL;
+
+    return p;
+}
+
+/*========================================================================*/
+
+static void test_diff_free(void *user, void *ptr){
+    s_test_allocator *a = user;
+    a->live -= ptr != NULL;
+    free(ptr);
+}
+
+/*========================================================================*/
+
+static void test_diff(s_w95 *ctx){
+    test_diff_samples();
+    const char *base = "alpha\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
+    const char *left = "Alpha\nb\nc\nd\ne\nf\ng\nh\nÍ\nj\n";
+    const char *right = "alpha\nb\nC\nd\ne\nf\ng\nh\nï\nj\n";
+
+    for(int i = 1; i < 32; ++i){
+        s_test_allocator state = {.until = i};
+        s_w95_allocator a = {&state, test_diff_alloc, test_diff_free};
+        s_w95_diff *trial = w95_diff_create(left, right, base, &a);
+        w95_diff_destroy(trial);
+        assert(!state.live);
+    }
+
+    s_w95_diff *diff = w95_diff_create(left, right, base, NULL);
+    s_w95_code *out = w95_code_create("old", NULL);
+    assert(diff && out && w95_diff_count(diff) == 3);
+    s_w95_hunk hunk;
+    assert(w95_diff_hunk(diff, 0, &hunk) && hunk.choice == W95_DIFF_LEFT && !hunk.conflict);
+    assert(w95_diff_hunk(diff, 1, &hunk) && hunk.choice == W95_DIFF_RIGHT && !hunk.conflict);
+    assert(w95_diff_hunk(diff, 2, &hunk) && hunk.choice == W95_DIFF_PENDING && hunk.conflict);
+    assert(!w95_diff_apply(diff, out) && !strcmp(w95_code_text(out), "old"));
+    int current = 2;
+
+    for(unsigned flags = 0; flags < 8; ++flags){
+        w95_begin_frame(ctx, 600, 400, NULL);
+        assert(!w95_diff_view(ctx, "compare", diff, flags, &current));
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    assert(w95_diff_resolve(diff, 2, W95_DIFF_RIGHT));
+    assert(w95_diff_apply(diff, out));
+    assert(!strcmp(w95_code_text(out), "Alpha\nb\nC\nd\ne\nf\ng\nh\nï\nj\n"));
+    assert(w95_code_undo(out) && !strcmp(w95_code_text(out), "old"));
+    w95_diff_destroy(diff);
+    w95_code_destroy(out);
+}
+
+/*========================================================================*/
+
 int main(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
@@ -236,6 +336,7 @@ int main(void){
     test_modern(ctx);
     test_curves(ctx);
     test_timeline(ctx);
+    test_diff(ctx);
     w95_destroy(ctx);
     puts("studio tests passed");
 

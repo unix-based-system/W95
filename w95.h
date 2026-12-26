@@ -1961,6 +1961,42 @@ bool w95_code_fold(s_w95_code *code, int first_line, int last_line, bool collaps
 size_t w95_code_c_token(const char *text, size_t bytes, unsigned *state, e_w95_code_token *token, void *user);
 bool w95_code_editor(s_w95 *ctx, const char *label, s_w95_code *code, const s_w95_code_options *options);
 
+#ifndef W95_NO_STUDIO
+
+typedef struct s_w95_diff s_w95_diff;
+
+typedef enum{
+    W95_DIFF_PENDING,
+    W95_DIFF_LEFT,
+    W95_DIFF_RIGHT
+} e_w95_diff_choice;
+
+typedef struct{
+    int left;
+    int left_count;
+    int right;
+    int right_count;
+    bool conflict;
+    e_w95_diff_choice choice;
+} s_w95_hunk;
+
+enum{
+    W95_DIFF_INLINE = 1u,
+    W95_DIFF_COLLAPSE = 2u,
+    W95_DIFF_READ_ONLY = 4u
+};
+
+//<----- copies both texts. supply a common ancestor for three-way merge, NULL for comparison.
+s_w95_diff *w95_diff_create(const char *left, const char *right, const char *base, const s_w95_allocator *allocator);
+void w95_diff_destroy(s_w95_diff *diff);
+int w95_diff_count(const s_w95_diff *diff);
+bool w95_diff_hunk(const s_w95_diff *diff, int index, s_w95_hunk *out);
+bool w95_diff_resolve(s_w95_diff *diff, int index, e_w95_diff_choice choice);
+bool w95_diff_apply(const s_w95_diff *diff, s_w95_code *output);
+bool w95_diff_view(s_w95 *ctx, const char *label, s_w95_diff *diff, unsigned flags, int *current);
+
+#endif
+
 bool w95_edit(s_w95 *ctx, const char *label, char *buffer, size_t capacity, bool multiline);
 bool w95_password(s_w95 *ctx, const char *label, char *buffer, size_t capacity);
 bool w95_input_int(s_w95 *ctx, const char *label, int *value);
@@ -26725,6 +26761,18 @@ static void w95_code_pointer(s_w95 *ctx, s_w95_code *code, s_w95_rect body, int 
 
 /*========================================================================*/
 
+static void w95_code_metrics(s_w95 *ctx, s_w95_code *code){
+    bool mono = w95_font_current(ctx) == W95_FONT_EMBEDDED;
+    int cell_h = w95_font_line(ctx);
+    int cell_w = w95_max(1, mono ? (8 * (int)ceilf(w95_font_size(ctx)) + W95_FONT_LINE / 2) / W95_FONT_LINE + ctx->tracking : w95_text_width(ctx, "M"));
+    code->mono = mono;
+    code->cell_w = cell_w;
+    code->cell_h = cell_h;
+    code->row_h = w95_max(14, cell_h + 1);
+}
+
+/*========================================================================*/
+
 bool w95_code_editor(s_w95 *ctx, const char *label, s_w95_code *code, const s_w95_code_options *options){
     const s_w95_code_options defaults = {.flags = W95_CODE_DEFAULT};
     const s_w95_code_options *opt = options ? options : &defaults;
@@ -26743,14 +26791,12 @@ bool w95_code_editor(s_w95 *ctx, const char *label, s_w95_code *code, const s_w9
     }
 
     e_w95_type_role saved = w95_type_set(ctx, W95_TYPE_CODE);
-    bool mono = w95_font_current(ctx) == W95_FONT_EMBEDDED;
-    int cell_h = w95_font_line(ctx);
-    int cell_w = w95_max(1, mono ? (8 * (int)ceilf(w95_font_size(ctx)) + W95_FONT_LINE / 2) / W95_FONT_LINE + ctx->tracking : w95_text_width(ctx, "M"));
-    bool resized = code->cell_w != cell_w || code->cell_h != cell_h;
-    code->mono = mono;
-    code->cell_w = cell_w;
-    code->cell_h = cell_h;
-    code->row_h = w95_max(14, cell_h + 1);
+    int previous_w = code->cell_w;
+    int previous_h = code->cell_h;
+    w95_code_metrics(ctx, code);
+    int cell_w = code->cell_w;
+    bool mono = code->mono;
+    bool resized = previous_w != cell_w || previous_h != code->cell_h;
     unsigned flags = opt->flags;
     s_w95_rect box = w95_place_view(ctx, 0, w95_max(160, 4 * code->row_h));
     s_w95_color field = w95_ink((flags & W95_CODE_READ_ONLY) ? ctx->style.input_read_only : ctx->style.input, ctx->style.field);
@@ -26960,6 +27006,693 @@ static bool w95_parse_number(const char *text, int *integer, float *real){
 
     return false;
 }
+
+#ifndef W95_NO_STUDIO
+
+/*========================================================================*/
+
+static bool w95_studio_row(s_w95 *ctx, const char *label){
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y = {.preferred = w95_control_height(ctx), .policy = W95_SIZE_FIXED}});
+
+    if(!w95_panel_begin(ctx, label, 0)){
+        return false;
+    }
+
+    w95_layout_box(ctx, W95_LAYOUT_HBOX);
+
+    return true;
+}
+
+#endif
+
+#ifndef W95_NO_STUDIO
+
+typedef struct{
+    int start;
+    int end;
+    int inserted;
+} s_w95_diff_edit;
+
+typedef struct{
+    s_w95_diff_edit *edits;
+    size_t capacity;
+    int count;
+    int at;
+} s_w95_diff_plan;
+
+typedef struct{
+    s_w95_hunk hunk;
+    int first;
+} s_w95_diff_block;
+
+struct s_w95_diff{
+    s_w95_allocator allocator;
+    s_w95_code *document[2];
+    s_w95_diff_block *blocks;
+    size_t capacity;
+    int count;
+    int rows;
+    int first;
+    int left;
+    int side;
+    int previous;
+    unsigned layout;
+};
+
+/*========================================================================*/
+
+static int w95_diff_lines(const s_w95_code *code){
+    return code->line_count - (code->lines[code->line_count - 1].start == code->length);
+}
+
+/*========================================================================*/
+
+static size_t w95_diff_byte(const s_w95_code *code, int line){
+    return line < code->line_count ? code->lines[line].start : code->length;
+}
+
+/*========================================================================*/
+
+static bool w95_diff_same(const s_w95_code *a, int i, const s_w95_code *b, int j, int count){
+    size_t lhs = w95_diff_byte(a, i);
+    size_t rhs = w95_diff_byte(b, j);
+    size_t bytes = w95_diff_byte(a, i + count) - lhs;
+
+    return bytes == w95_diff_byte(b, j + count) - rhs && !memcmp(a->text + lhs, b->text + rhs, bytes);
+}
+
+/*========================================================================*/
+
+static bool w95_diff_compare(const s_w95_code *base, const s_w95_code *code, s_w95_diff_plan *plan){
+    int a = w95_diff_lines(base);
+    int b = w95_diff_lines(code);
+    int i = 0;
+    int j = 0;
+
+    while(a && b && w95_diff_same(base, a - 1, code, b - 1, 1)){
+        --a;
+        --b;
+    }
+
+    while(i < a || j < b){
+        if(i < a && j < b && w95_diff_same(base, i, code, j, 1)){
+            ++i;
+            ++j;
+            continue;
+        }
+
+        //<----- find a nearby exact anchor, then advance in bounded blocks on large replacements.
+        int left = w95_min(a - i, 32);
+        int right = w95_min(b - j, 32);
+        bool found = false;
+
+        for(int cost = 1; cost <= left + right && !found; ++cost){
+            for(int x = w95_max(0, cost - right); x <= w95_min(cost, left); ++x){
+                int y = cost - x;
+
+                if(i + x < a && j + y < b && w95_diff_same(base, i + x, code, j + y, 1)){
+                    left = x;
+                    right = y;
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        if(plan->count && plan->edits[plan->count - 1].end == i){
+            plan->edits[plan->count - 1].end += left;
+            plan->edits[plan->count - 1].inserted += right;
+        }else{
+            s_w95_diff_edit *edits = w95_model_reserve(code->allocator, plan->edits, &plan->capacity, (size_t)plan->count + 1, sizeof(*edits));
+
+            if(!edits){
+                return false;
+            }
+
+            plan->edits = edits;
+            plan->edits[plan->count++] = (s_w95_diff_edit){i, i + left, right};
+        }
+
+        i += left;
+        j += right;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_diff_combine(s_w95_diff *diff, s_w95_diff_plan plans[2], bool merge){
+    int line[2] = {0, 0};
+    int cursor = 0;
+
+    while(plans[0].at < plans[0].count || plans[1].at < plans[1].count){
+        int from = INT_MAX;
+
+        for(int s = 0; s < 2; ++s){
+            if(plans[s].at < plans[s].count){
+                from = w95_min(from, plans[s].edits[plans[s].at].start);
+            }
+
+            line[s] -= cursor;
+        }
+
+        int end = from;
+        int delta[2] = {0, 0};
+        bool changed[2] = {false, false};
+        bool more;
+
+        do{
+            more = false;
+
+            for(int s = 0; s < 2; ++s){
+                s_w95_diff_plan *plan = &plans[s];
+
+                if(plan->at >= plan->count){
+                    continue;
+                }
+
+                s_w95_diff_edit edit = plan->edits[plan->at];
+
+                if(edit.start == from || edit.start < end){
+                    delta[s] += edit.inserted - (edit.end - edit.start);
+                    end = w95_max(end, edit.end);
+                    changed[s] = true;
+                    more = true;
+                    ++plan->at;
+                }
+            }
+        }while(more);
+
+        int n = end - from + delta[0];
+        int m = end - from + delta[1];
+        line[0] += from;
+        line[1] += from;
+
+        if(n != m || !w95_diff_same(diff->document[0], line[0], diff->document[1], line[1], n)){
+            s_w95_diff_block *blocks = w95_model_reserve(diff->allocator, diff->blocks, &diff->capacity, (size_t)diff->count + 1u, sizeof(*blocks));
+
+            if(!blocks){
+                return false;
+            }
+
+            bool conflict = changed[0] && changed[1];
+            e_w95_diff_choice choice = conflict ? W95_DIFF_PENDING : merge && changed[1] ? W95_DIFF_RIGHT : W95_DIFF_LEFT;
+            diff->blocks = blocks;
+            blocks[diff->count++] = (s_w95_diff_block){.hunk = {line[0], n, line[1], m, conflict, choice}};
+        }
+
+        cursor = end;
+        line[0] += n;
+        line[1] += m;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+s_w95_diff *w95_diff_create(const char *left, const char *right, const char *base, const s_w95_allocator *allocator){
+    s_w95_allocator a = allocator ? *allocator : (s_w95_allocator){NULL, w95_default_alloc, w95_default_free};
+
+    if(!a.alloc || !a.free || !left || !right){
+        return NULL;
+    }
+
+    s_w95_diff *diff = a.alloc(a.user, sizeof(*diff));
+
+    if(!diff){
+        return NULL;
+    }
+
+    *diff = (s_w95_diff){.allocator = a, .previous = -1, .layout = UINT_MAX};
+    diff->document[0] = w95_code_create(left, &a);
+    diff->document[1] = w95_code_create(right, &a);
+    s_w95_code *ancestor = base ? w95_code_create(base, &a) : diff->document[0];
+    s_w95_diff_plan plans[2] = {0};
+    bool ok = ancestor && diff->document[0] && diff->document[1];
+    ok = ok && w95_diff_lines(diff->document[0]) <= INT_MAX - w95_diff_lines(diff->document[1]);
+    ok = ok && (!base || w95_diff_compare(ancestor, diff->document[0], &plans[0]));
+    ok = ok && w95_diff_compare(ancestor, diff->document[1], &plans[1]) && w95_diff_combine(diff, plans, base != NULL);
+
+    for(int s = 0; s < 2; ++s){
+        if(plans[s].edits){
+            a.free(a.user, plans[s].edits);
+        }
+    }
+
+    if(base){
+        w95_code_destroy(ancestor);
+    }
+
+    if(!ok){
+        w95_diff_destroy(diff);
+
+        return NULL;
+    }
+
+    return diff;
+}
+
+/*========================================================================*/
+
+void w95_diff_destroy(s_w95_diff *diff){
+    if(!diff){
+        return;
+    }
+
+    w95_code_destroy(diff->document[0]);
+    w95_code_destroy(diff->document[1]);
+
+    if(diff->blocks){
+        diff->allocator.free(diff->allocator.user, diff->blocks);
+    }
+
+    diff->allocator.free(diff->allocator.user, diff);
+}
+
+/*========================================================================*/
+
+int w95_diff_count(const s_w95_diff *diff){
+    return diff ? diff->count : 0;
+}
+
+/*========================================================================*/
+
+bool w95_diff_hunk(const s_w95_diff *diff, int index, s_w95_hunk *out){
+    if(!diff || !out || index < 0 || index >= diff->count){
+        return false;
+    }
+
+    *out = diff->blocks[index].hunk;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_diff_resolve(s_w95_diff *diff, int index, e_w95_diff_choice choice){
+    if(!diff || index < 0 || index >= diff->count || (unsigned)choice > W95_DIFF_RIGHT){
+        return false;
+    }
+
+    diff->blocks[index].hunk.choice = choice;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_diff_apply(const s_w95_diff *diff, s_w95_code *output){
+    if(!diff || !output){
+        return false;
+    }
+
+    const s_w95_code *left = diff->document[0];
+    const s_w95_code *right = diff->document[1];
+    size_t bytes = left->length;
+
+    for(int i = 0; i < diff->count; ++i){
+        s_w95_hunk h = diff->blocks[i].hunk;
+
+        if(h.choice == W95_DIFF_PENDING){
+            return false;
+        }
+        if(h.choice == W95_DIFF_RIGHT){
+            bytes -= w95_diff_byte(left, h.left + h.left_count) - w95_diff_byte(left, h.left);
+            bytes += w95_diff_byte(right, h.right + h.right_count) - w95_diff_byte(right, h.right);
+
+            if(bytes >= INT_MAX){
+                return false;
+            }
+        }
+    }
+
+    char *text = diff->allocator.alloc(diff->allocator.user, bytes + 1);
+
+    if(!text){
+        return false;
+    }
+
+    size_t at = 0;
+    size_t cursor = 0;
+
+    for(int i = 0; i < diff->count; ++i){
+        s_w95_hunk h = diff->blocks[i].hunk;
+
+        if(h.choice == W95_DIFF_RIGHT){
+            size_t keep = w95_diff_byte(left, h.left) - cursor;
+            size_t from = w95_diff_byte(right, h.right);
+            size_t take = w95_diff_byte(right, h.right + h.right_count) - from;
+            memcpy(text + at, left->text + cursor, keep);
+            memcpy(text + at + keep, right->text + from, take);
+            at += keep + take;
+            cursor = w95_diff_byte(left, h.left + h.left_count);
+        }
+    }
+
+    memcpy(text + at, left->text + cursor, left->length - cursor + 1);
+    bool changed = output->length != bytes || memcmp(output->text, text, bytes);
+    bool ok = true;
+
+    if(changed){
+        s_w95_edit_view old = output->view;
+        output->view.anchor = 0;
+        output->view.caret = output->length;
+        ok = w95_code_replace(output, text);
+
+        if(!ok){
+            output->view = old;
+        }else{
+            s_w95_code_change *change = output->history[output->history_at - 1];
+            change->anchor = old.anchor;
+            change->caret = old.caret;
+        }
+    }
+
+    diff->allocator.free(diff->allocator.user, text);
+
+    return ok;
+}
+
+/*========================================================================*/
+
+static int w95_diff_gap(int lines, unsigned flags){
+    return (flags & W95_DIFF_COLLAPSE) && lines > 2 ? 1 : lines;
+}
+
+/*========================================================================*/
+
+static int w95_diff_block_rows(s_w95_hunk h, unsigned flags){
+    return (flags & W95_DIFF_INLINE) ? h.left_count + h.right_count : w95_max(h.left_count, h.right_count);
+}
+
+/*========================================================================*/
+
+static void w95_diff_layout(s_w95_diff *diff, unsigned flags){
+    flags &= W95_DIFF_INLINE | W95_DIFF_COLLAPSE;
+
+    if(diff->layout == flags){
+        return;
+    }
+
+    int at = 0;
+    int offset = 0;
+
+    for(int i = 0; i < diff->count; ++i){
+        s_w95_diff_block *block = &diff->blocks[i];
+        s_w95_hunk h = block->hunk;
+        block->first = offset + w95_diff_gap(h.left - at, flags);
+        offset = block->first + w95_diff_block_rows(h, flags);
+        at = h.left + h.left_count;
+    }
+
+    diff->rows = offset + w95_diff_gap(w95_diff_lines(diff->document[0]) - at, flags);
+    diff->layout = flags;
+    diff->previous = -1;
+}
+
+typedef struct{
+    int line[2];
+    int block;
+    int folded;
+    int side;
+} s_w95_diff_row;
+
+/*========================================================================*/
+
+static s_w95_diff_row w95_diff_lookup(const s_w95_diff *diff, int row){
+    int lo = 0;
+    int hi = diff->count;
+
+    while(lo < hi){
+        int mid = lo + (hi - lo) / 2;
+
+        if(diff->blocks[mid].first <= row){
+            lo = mid + 1;
+        }else{
+            hi = mid;
+        }
+    }
+
+    int offset = 0;
+    int left = 0;
+    int right = 0;
+
+    if(lo){
+        const s_w95_diff_block *block = &diff->blocks[lo - 1];
+        s_w95_hunk h = block->hunk;
+        offset = block->first + w95_diff_block_rows(h, diff->layout);
+
+        if(row < offset){
+            int index = row - block->first;
+            int side = 0;
+
+            if((diff->layout & W95_DIFF_INLINE) && index >= h.left_count){
+                index -= h.left_count;
+                side = 1;
+            }
+
+            left = index < h.left_count ? h.left + index : -1;
+            right = index < h.right_count ? h.right + index : -1;
+
+            return (s_w95_diff_row){{left, right}, lo - 1, 0, side};
+        }
+
+        left = h.left + h.left_count;
+        right = h.right + h.right_count;
+    }
+
+    int gap = (lo == diff->count ? w95_diff_lines(diff->document[0]) : diff->blocks[lo].hunk.left) - left;
+    int folded = gap == w95_diff_gap(gap, diff->layout) ? 0 : gap;
+    int index = row - offset;
+
+    return (s_w95_diff_row){{left + index, right + index}, -1, folded, 0};
+}
+
+/*========================================================================*/
+
+static void w95_diff_highlight(s_w95 *ctx, s_w95_rect body, const s_w95_code *code, int row, const s_w95_code *other, int peer, s_w95_color color){
+    size_t first = code->lines[row].start;
+    size_t end = w95_code_end(code, row);
+    size_t b = other->lines[peer].start;
+    size_t limit = w95_code_end(other, peer);
+
+    while(first < end && b < limit && code->text[first] == other->text[b]){
+        ++first;
+        ++b;
+    }
+
+    while(first > code->lines[row].start && ((unsigned char)code->text[first] & 0xc0u) == 0x80u){
+        --first;
+        --b;
+    }
+
+    while(end > first && limit > b && code->text[end - 1] == other->text[limit - 1]){
+        --end;
+        --limit;
+    }
+
+    while(((unsigned char)code->text[end] & 0xc0u) == 0x80u){
+        ++end;
+    }
+
+    int left = w95_code_column(code, row, first) - code->view.x_scroll;
+    int right = w95_code_column(code, row, end) - code->view.x_scroll;
+    int x = w95_coord((int64_t)body.x + (int64_t)left * code->cell_w);
+    int width = w95_coord((int64_t)(right - left) * code->cell_w);
+    w95_fill(ctx, (s_w95_rect){x, body.y, width, body.h}, color);
+}
+
+/*========================================================================*/
+
+static void w95_diff_draw(s_w95 *ctx, s_w95_diff *diff, s_w95_diff_row row, int side, s_w95_rect r, s_w95_action action, int *current){
+    s_w95_code *code = diff->document[side];
+    int line = row.line[side];
+    int peer = row.line[1 - side];
+    int gutter = w95_min(r.w, 6 * code->cell_w);
+    s_w95_rect body = {r.x + gutter, r.y, r.w - gutter, r.h};
+    s_w95_color ink = side ? w95_ink(ctx->style.success, ctx->style.accent) : w95_ink(ctx->style.error, ctx->style.plot_down);
+
+    if(row.block >= 0){
+        bool active = row.block == *current;
+        w95_fill(ctx, r, w95_tint_mix(ctx->style.field, ink, active ? .22f : .10f));
+        w95_fill(ctx, (s_w95_rect){r.x, r.y, w95_max(1, ctx->style.focus_width), r.h}, ink);
+
+        if(action.pressed && w95_contains(r, ctx->input.mx, ctx->input.my)){
+            *current = row.block;
+        }
+    }
+
+    if(line < 0){
+        return;
+    }
+
+    char number[32];
+    snprintf(number, sizeof(number), "%c%d", row.block < 0 ? ' ' : side ? '+' : '-', line + 1);
+    w95_widget_run(ctx, (s_w95_rect){r.x, r.y, gutter, r.h}, number, strlen(number), W95_RIGHT, ctx->style.text, action.disabled);
+
+    if(!w95_push_clip(ctx, body)){
+        return;
+    }
+
+    if((action.pressed || action.held) && w95_contains(r, ctx->input.mx, ctx->input.my)){
+        if(action.pressed){
+            diff->side = side;
+        }
+
+        if(diff->side == side){
+            int column = 0;
+            int delta = w95_max(0, ctx->input.mx - body.x + code->cell_w / 2);
+            size_t pos = w95_code_offset(code, line, w95_coord((int64_t)diff->left + delta / code->cell_w), &column);
+            w95_code_select(code, action.pressed && !ctx->input.shift ? pos : code->view.anchor, pos);
+        }
+    }
+
+    if(row.block >= 0 && peer >= 0){
+        w95_diff_highlight(ctx, body, code, line, diff->document[1 - side], peer, w95_tint_mix(ctx->style.field, ink, .42f));
+    }
+
+    action.focused &= side == diff->side;
+    w95_code_draw_row(ctx, code, line, line, r.y, body, W95_CODE_READ_ONLY, action);
+    w95_pop_clip(ctx);
+}
+
+/*========================================================================*/
+
+static bool w95_diff_controls(s_w95 *ctx, s_w95_diff *diff, int *current, bool read_only){
+    if(!w95_studio_row(ctx, "changes")){
+        return false;
+    }
+
+    bool disabled = ctx->disabled;
+    bool resolved = false;
+    w95_set_disabled(ctx, disabled || !diff->count);
+
+    if(w95_button(ctx, "Previous")){
+        *current = *current > 0 ? *current - 1 : diff->count - 1;
+    }
+
+    if(w95_button(ctx, "Next")){
+        *current = *current + 1 < diff->count ? *current + 1 : 0;
+    }
+
+    w95_set_disabled(ctx, disabled || !diff->count || read_only);
+
+    if(w95_button(ctx, "Use left")){
+        resolved = w95_diff_resolve(diff, *current, W95_DIFF_LEFT);
+    }
+
+    if(w95_button(ctx, "Use right")){
+        resolved = w95_diff_resolve(diff, *current, W95_DIFF_RIGHT);
+    }
+
+    w95_set_disabled(ctx, disabled);
+    s_w95_hunk h;
+
+    if(w95_diff_hunk(diff, *current, &h)){
+        char status[96];
+        const char *choice = h.choice == W95_DIFF_PENDING ? "Unresolved" : h.choice == W95_DIFF_LEFT ? "Left" : "Right";
+        snprintf(status, sizeof(status), "%d / %d    %s%s", *current + 1, diff->count, h.conflict ? "Conflict    " : "", choice);
+        w95_label(ctx, status);
+    }else{
+        w95_label(ctx, "No changes");
+    }
+
+    w95_end_container(ctx);
+
+    return resolved;
+}
+
+/*========================================================================*/
+
+bool w95_diff_view(s_w95 *ctx, const char *label, s_w95_diff *diff, unsigned flags, int *current){
+    if(!ctx || !label || !diff || !current || !w95_panel_begin(ctx, label, 0)){
+        return false;
+    }
+
+    *current = diff->count ? w95_clamp(*current, 0, diff->count - 1) : -1;
+    bool resolved = w95_diff_controls(ctx, diff, current, (flags & W95_DIFF_READ_ONLY) != 0);
+    w95_diff_layout(diff, flags);
+    e_w95_type_role saved = w95_type_set(ctx, W95_TYPE_CODE);
+    int width = 0;
+
+    for(int s = 0; s < 2; ++s){
+        s_w95_code *code = diff->document[s];
+        w95_code_metrics(ctx, code);
+        w95_code_layout(code, &(s_w95_code_options){.flags = W95_CODE_READ_ONLY}, 0);
+        width = w95_max(width, code->widest);
+    }
+
+    int cell = diff->document[0]->cell_w;
+    int row = diff->document[0]->row_h;
+    s_w95_rect frame = w95_place_view(ctx, 0, 8 * row);
+    s_w95_rect area = w95_inset(frame, 2);
+    w95_frame(ctx, frame, ctx->style.field, ctx->style.input_radius, true);
+    int bar = w95_min(ctx->style.scrollbar, w95_min(area.w, area.h));
+    area.w -= bar;
+    area.h -= bar;
+    int page = w95_max(1, area.h / row);
+    int panes = (flags & W95_DIFF_INLINE) ? 1 : 2;
+    int columns = w95_max(1, area.w / panes / cell - 6);
+    s_w95_viewport vp = w95_viewport_input(ctx, w95_id(ctx, "documents"), area, W95_MOUSE_LEFT, true);
+
+    if(*current >= 0 && diff->previous != *current){
+        w95_widget_reveal(&diff->first, diff->blocks[*current].first, page, diff->rows);
+    }
+
+    diff->previous = *current;
+
+    if(vp.action.focused){
+        if(ctx->input.ctrl && (ctx->input.key[W95_KEY_A] || ctx->input.key[W95_KEY_C])){
+            w95_code_keys(ctx, diff->document[diff->side], W95_CODE_READ_ONLY, page);
+        }else if(diff->rows){
+            diff->first = w95_widget_list_key(ctx, diff->first, diff->rows, page);
+        }
+
+        w95_focus_ring(ctx, frame);
+    }
+
+    if(ctx->input.shift){
+        diff->left = w95_coord((int64_t)diff->left - 3LL * vp.wheel);
+    }else{
+        diff->first = w95_coord((int64_t)diff->first - 3LL * vp.wheel);
+    }
+
+    diff->first = w95_clamp(diff->first, 0, diff->rows - page);
+    diff->left = w95_clamp(diff->left, 0, width - columns);
+    w95_scrollbar_draw(ctx, "rows", (s_w95_rect){area.x + area.w, area.y, bar, area.h}, true, &diff->first, diff->rows, page);
+    w95_scrollbar_draw(ctx, "columns", (s_w95_rect){area.x, area.y + area.h, area.w, bar}, false, &diff->left, width, columns);
+    diff->document[0]->view.x_scroll = diff->document[1]->view.x_scroll = diff->left;
+
+    if(w95_push_clip(ctx, area)){
+        for(int i = diff->first; i < diff->rows && i - diff->first <= page; ++i){
+            s_w95_diff_row item = w95_diff_lookup(diff, i);
+            int y = area.y + (i - diff->first) * row;
+
+            if(item.folded){
+                char text[64];
+                snprintf(text, sizeof(text), "%d unchanged lines", item.folded);
+                w95_widget_run(ctx, (s_w95_rect){area.x, y, area.w, row}, text, strlen(text), W95_CENTER, ctx->style.text, true);
+                continue;
+            }
+
+            for(int j = 0; j < panes; ++j){
+                s_w95_rect line = {area.x + j * (area.w / panes), y, area.w / panes, row};
+                w95_diff_draw(ctx, diff, item, panes == 1 ? item.side : j, line, vp.action, current);
+            }
+        }
+
+        w95_pop_clip(ctx);
+    }
+
+    w95_type_set(ctx, saved);
+    w95_end_container(ctx);
+
+    return resolved;
+}
+
+#endif
 
 /*========================================================================*/
 
@@ -36349,20 +37082,6 @@ double w95_transition(const s_w95 *ctx, s_w95_transition *channel, double target
 
 s_w95_color w95_transition_color(s_w95_color from, s_w95_color to, double fraction){
     return w95_tint_mix(from, to, (float)fmax(0, fmin(1, fraction)));
-}
-
-/*========================================================================*/
-
-static bool w95_studio_row(s_w95 *ctx, const char *label){
-    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y = {.preferred = w95_control_height(ctx), .policy = W95_SIZE_FIXED}});
-
-    if(!w95_panel_begin(ctx, label, 0)){
-        return false;
-    }
-
-    w95_layout_box(ctx, W95_LAYOUT_HBOX);
-
-    return true;
 }
 
 /*========================================================================*/
