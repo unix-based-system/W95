@@ -3686,7 +3686,13 @@ typedef enum{
     W95_MEASURE3_XY,
     W95_MEASURE3_XZ,
     W95_MEASURE3_YZ,
-    W95_MEASURE3_ANGLE
+    W95_MEASURE3_ANGLE,
+    W95_MEASURE3_X,
+    W95_MEASURE3_Y,
+    W95_MEASURE3_Z,
+    W95_MEASURE3_RADIUS,
+    W95_MEASURE3_DIAMETER,
+    W95_MEASURE3_THICKNESS
 } e_w95_measure3;
 
 typedef struct{
@@ -3777,6 +3783,7 @@ bool w95_model_viewer(s_w95 *ctx, const char *label, s_w95_model3 *model, const 
 bool w95_model3_fit(s_w95_model3 *model, const s_w95_object3 *objects, size_t count, bool selected_only);
 bool w95_object3_bounds(const s_w95_object3 *object, s_w95_range bounds[3]);
 double w95_measure3_value(const s_w95_measure3 *measurement);
+bool w95_measure3_csv(const s_w95_measure3 *measurements, size_t count, w95_geometry_write_fn write, void *user);
 bool w95_measure3_draw(s_w95 *ctx, const s_w95_projection3 *projection, const s_w95_measure3 *measurement);
 //<----- compose parent * translation * rotation * scale. a null parent denotes identity.
 bool w95_transform3(s_w95_transform3 *out, const s_w95_transform3 *parent, s_w95_point3 position, s_w95_quat3 rotation, s_w95_point3 scale);
@@ -4163,7 +4170,8 @@ typedef enum{
     W95_IMAGE_BLEND,
     W95_IMAGE_DIFFERENCE,
     W95_IMAGE_ABSOLUTE,
-    W95_IMAGE_RATIO
+    W95_IMAGE_RATIO,
+    W95_IMAGE_RELATIVE
 } e_w95_image_comparison;
 
 typedef struct{
@@ -4263,6 +4271,20 @@ typedef struct{
     struct s_w95_image_cache *cache;
 } s_w95_image_viewer;
 
+#ifndef W95_NO_ANALYSIS
+
+//<----- moving physical coordinates are scaled, rotated about (0,0), then translated.
+typedef struct{
+    s_w95_point translation;
+    double radians;
+    double scale;
+    bool nearest;
+} s_w95_image_alignment;
+
+bool w95_image_alignment_fit(const s_w95_point *fixed, const s_w95_point *moving, size_t count, s_w95_image_alignment *alignment);
+bool w95_image_register(const s_w95_scientific_image *fixed, const s_w95_scientific_image *moving, s_w95_image_alignment alignment, e_w95_image_comparison mode, double *samples, size_t capacity, s_w95_scientific_image *out);
+#endif
+
 bool w95_image_pixel(const s_w95_scientific_image *image, int x, int y, s_w95_pixel *out);
 bool w95_image_compatible(const s_w95_scientific_image *a, const s_w95_scientific_image *b);
 bool w95_roi_statistics(const s_w95_scientific_image *image, const s_w95_roi *roi, const s_w95_roi_outputs *outputs, s_w95_roi_stats *stats);
@@ -4322,7 +4344,10 @@ typedef enum{
     W95_SHAPE_HORIZONTAL,
     W95_SHAPE_VERTICAL,
     W95_SHAPE_AREA,
-    W95_SHAPE_ANGLE
+    W95_SHAPE_ANGLE,
+    W95_SHAPE_PERIMETER,
+    W95_SHAPE_RADIUS,
+    W95_SHAPE_DIAMETER
 } e_w95_shape;
 
 typedef struct{
@@ -4434,6 +4459,10 @@ typedef struct{
     e_w95_type_role saved_role;
 } s_w95_canvas;
 
+typedef bool (*w95_measure_write_fn)(void *user, const char *text, size_t bytes);
+
+double w95_shape_measure(const s_w95_shape *shape, double units_per_world);
+bool w95_canvas_measure_csv(const s_w95_canvas *canvas, const s_w95_shape *shapes, size_t count, w95_measure_write_fn write, void *user);
 s_w95_canvas w95_canvas_default(void);
 s_w95_point w95_canvas_units(const s_w95_canvas *canvas, s_w95_point world);
 s_w95_point w95_canvas_world(const s_w95_canvas *canvas, s_w95_point units);
@@ -40774,6 +40803,27 @@ unsigned w95_timeline(s_w95 *ctx, const char *label, s_w95_timeline *view, s_w95
 
 /*========================================================================*/
 
+static bool w95_csv_text(const char *text, w95_measure_write_fn write, void *user){
+    for(const char *s = text; s && *s; ++s){
+        if(!write(user, s, 1) || (*s == '"' && !write(user, s, 1))){
+            return false;
+        }
+    }
+
+    return write(user, "\"\n", 2);
+}
+
+/*========================================================================*/
+
+static bool w95_measure_row(size_t index, unsigned kind, double value, const char *units, int power, w95_measure_write_fn write, void *user){
+    char row[128];
+    int n = snprintf(row, sizeof(row), "%llu,%u,%.17g,%d,\"", (unsigned long long)index, kind, value, power);
+
+    return isfinite(value) && n > 0 && n < (int)sizeof(row) && write(user, row, (size_t)n) && w95_csv_text(units, write, user);
+}
+
+/*========================================================================*/
+
 int w95_hist_bin(double value, s_w95_range r, int bins){
     if(bins <= 0 || !isfinite(value) || !isfinite(r.min) || !isfinite(r.max) || r.max <= r.min || value < r.min || value > r.max){
         return -1;
@@ -49745,6 +49795,12 @@ bool w95_model3_fit(s_w95_model3 *model, const s_w95_object3 *objects, size_t co
 
 /*========================================================================*/
 
+static s_w95_point3 w95_measure3_start(const s_w95_measure3 *m){
+    return m->kind == W95_MEASURE3_DIAMETER ? w95_view3_add_scaled(m->a, 1, w95_scene3_difference(m->a, m->b)) : m->a;
+}
+
+/*========================================================================*/
+
 static s_w95_point3 w95_measure3_endpoint(const s_w95_measure3 *m){
     s_w95_point3 b = m->b;
 
@@ -49752,6 +49808,28 @@ static s_w95_point3 w95_measure3_endpoint(const s_w95_measure3 *m){
         case W95_MEASURE3_XY: b.z = m->a.z; break;
         case W95_MEASURE3_XZ: b.y = m->a.y; break;
         case W95_MEASURE3_YZ: b.x = m->a.x; break;
+        case W95_MEASURE3_X:
+            b.y = m->a.y;
+            b.z = m->a.z;
+            break;
+        case W95_MEASURE3_Y:
+            b.x = m->a.x;
+            b.z = m->a.z;
+            break;
+        case W95_MEASURE3_Z:
+            b.x = m->a.x;
+            b.y = m->a.y;
+            break;
+        case W95_MEASURE3_THICKNESS: {
+            s_w95_point3 normal = w95_scene3_difference(m->c, m->b);
+
+            if(!w95_view3_unit(&normal)){
+                return (s_w95_point3){NAN, NAN, NAN};
+            }
+
+            b = w95_view3_add_scaled(m->a, w95_scene3_dot(normal, w95_scene3_difference(m->b, m->a)), normal);
+            break;
+        }
         default: break;
     }
 
@@ -49761,14 +49839,35 @@ static s_w95_point3 w95_measure3_endpoint(const s_w95_measure3 *m){
 /*========================================================================*/
 
 double w95_measure3_value(const s_w95_measure3 *measurement){
-    if(!measurement || (unsigned)measurement->kind > W95_MEASURE3_ANGLE || !w95_spatial_finite(measurement->a) || !w95_spatial_finite(measurement->b)){
+    if(!measurement || (unsigned)measurement->kind > W95_MEASURE3_THICKNESS || !w95_spatial_finite(measurement->a) || !w95_spatial_finite(measurement->b)){
         return NAN;
     }
     if(measurement->kind == W95_MEASURE3_ANGLE){
         return w95_angle3(w95_scene3_difference(measurement->a, measurement->b), w95_scene3_difference(measurement->c, measurement->b));
     }
 
-    return w95_distance3(measurement->a, w95_measure3_endpoint(measurement), NULL);
+    return w95_distance3(w95_measure3_start(measurement), w95_measure3_endpoint(measurement), NULL);
+}
+
+/*========================================================================*/
+
+bool w95_measure3_csv(const s_w95_measure3 *measurements, size_t count, w95_geometry_write_fn write, void *user){
+    const char *header = "index,kind,value,power,units\n";
+
+    if(!measurements || !write || count > SIZE_MAX / sizeof(*measurements) || !write(user, header, strlen(header))){
+        return false;
+    }
+
+    for(size_t i = 0; i < count; ++i){
+        const s_w95_measure3 *m = measurements + i;
+        const char *units = m->kind == W95_MEASURE3_ANGLE ? "rad" : m->units;
+
+        if(!w95_measure_row(i, m->kind, w95_measure3_value(m), units, 1, write, user)){
+            return false;
+        }
+    }
+
+    return true;
 }
 
 /*========================================================================*/
@@ -49792,7 +49891,7 @@ bool w95_measure3_draw(s_w95 *ctx, const s_w95_projection3 *projection, const s_
     s_w95_point a, b, c;
 
     if(!ctx || !ctx->in_frame || !isfinite(value) || !isfinite(measurement->offset) ||
-       !w95_model3_project(projection, measurement->a, &a) || !w95_model3_project(projection, w95_measure3_endpoint(measurement), &b)){
+       !w95_model3_project(projection, w95_measure3_start(measurement), &a) || !w95_model3_project(projection, w95_measure3_endpoint(measurement), &b)){
         return false;
     }
 
@@ -54680,18 +54779,6 @@ bool w95_profile_csv(const double *distance, const double *values, size_t count,
 
 /*========================================================================*/
 
-static bool w95_image_csv_text(const char *text, w95_image_write_fn write, void *user){
-    for(const char *s = text; s && *s; ++s){
-        if(!write(user, s, 1) || (*s == '"' && !write(user, s, 1))){
-            return false;
-        }
-    }
-
-    return write(user, "\"\n", 2);
-}
-
-/*========================================================================*/
-
 bool w95_roi_outline_csv(const s_w95_roi *roi, w95_image_write_fn write, void *user){
     const char *header = "kind,index,x,y,rgba,name\n";
     s_w95_point lo;
@@ -54708,7 +54795,7 @@ bool w95_roi_outline_csv(const s_w95_roi *roi, w95_image_write_fn write, void *u
         char line[128];
         int n = snprintf(line, sizeof(line), "%u,%llu,%.17g,%.17g,%08x,\"", (unsigned)roi->kind, (unsigned long long)i, point.x, point.y, (unsigned)roi->color);
 
-        if(n <= 0 || n >= (int)sizeof(line) || !write(user, line, (size_t)n) || !w95_image_csv_text(roi->name, write, user)){
+        if(n <= 0 || n >= (int)sizeof(line) || !write(user, line, (size_t)n) || !w95_csv_text(roi->name, write, user)){
             return false;
         }
     }
@@ -54731,7 +54818,7 @@ bool w95_annotations_csv(const s_w95_image_annotation *annotations, size_t count
         int n = snprintf(line, sizeof(line), "%u,%u,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%08x,\"", (unsigned)a->kind, (unsigned)a->anchor,
                          a->a.x, a->a.y, a->b.x, a->b.y, a->c.x, a->c.y, (unsigned)a->color);
 
-        if(n <= 0 || n >= (int)sizeof(line) || !write(user, line, (size_t)n) || !w95_image_csv_text(a->text, write, user)){
+        if(n <= 0 || n >= (int)sizeof(line) || !write(user, line, (size_t)n) || !w95_csv_text(a->text, write, user)){
             return false;
         }
     }
@@ -54946,7 +55033,7 @@ static bool w95_image_layout(s_w95_image_viewer *v, const s_w95_scientific_image
     size_t limit = v->max_pixels ? v->max_pixels : 16777216u;
 
     if(pane < 1 || area.h < 1 || area.w > W95_SAMPLE_MAX_AXIS || area.h > W95_SAMPLE_MAX_AXIS || (size_t)area.w > limit / area.h ||
-       (size_t)area.w > SIZE_MAX / 4u / area.h || !w95_image_plane(image, &plane) || (unsigned)v->comparison > W95_IMAGE_RATIO ||
+       (size_t)area.w > SIZE_MAX / 4u / area.h || !w95_image_plane(image, &plane) || (unsigned)v->comparison > W95_IMAGE_RELATIVE ||
        (v->comparison && !w95_image_compatible(image, v->reference))){
         return false;
     }
@@ -55015,19 +55102,159 @@ static bool w95_image_same_source(const s_w95_source *a, const s_w95_source *b){
 
 /*========================================================================*/
 
+static double w95_image_compare_value(e_w95_image_comparison mode, double a, double b){
+    if(!isfinite(a) || !isfinite(b)){
+        return NAN;
+    }
+    if(mode == W95_IMAGE_RATIO){
+        return b ? a / b : NAN;
+    }
+    if(mode == W95_IMAGE_RELATIVE){
+        return b ? (double)(((long double)a - b) / fabsl(b)) : NAN;
+    }
+
+    return mode == W95_IMAGE_ABSOLUTE ? fabs(a - b) : a - b;
+}
+
+#ifndef W95_NO_ANALYSIS
+
+/*========================================================================*/
+
+//<----- least-squares direct similarity fit without reflection.
+bool w95_image_alignment_fit(const s_w95_point *fixed, const s_w95_point *moving, size_t count, s_w95_image_alignment *alignment){
+    if(!fixed || !moving || !alignment || count < 2 || count > SIZE_MAX / sizeof(*fixed)){
+        return false;
+    }
+
+    long double x = 0, y = 0, u = 0, v = 0, dot = 0, cross = 0, norm = 0;
+
+    for(size_t i = 0; i < count; ++i){
+        if(!w95_image_point_valid(moving[i]) || !w95_image_point_valid(fixed[i])){
+            return false;
+        }
+
+        long double dx = moving[i].x - x;
+        long double dy = moving[i].y - y;
+        long double du = fixed[i].x - u;
+        long double dv = fixed[i].y - v;
+        x += dx / (i + 1);
+        y += dy / (i + 1);
+        u += du / (i + 1);
+        v += dv / (i + 1);
+        norm += dx * (moving[i].x - x) + dy * (moving[i].y - y);
+        dot += dx * (fixed[i].x - u) + dy * (fixed[i].y - v);
+        cross += dx * (fixed[i].y - v) - dy * (fixed[i].x - u);
+    }
+
+    if(!(norm > 0) || !isfinite(norm)){
+        return false;
+    }
+
+    long double a = dot / norm;
+    long double b = cross / norm;
+    s_w95_image_alignment fit = {.translation = {(double)(u - a * x + b * y), (double)(v - b * x - a * y)},
+        .scale = (double)hypotl(a, b), .radians = (double)atan2l(b, a)};
+
+    if(!(fit.scale > 0) || !isfinite(fit.scale) || !w95_image_point_valid(fit.translation)){
+        return false;
+    }
+
+    *alignment = fit;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static double w95_image_interpolate(const s_w95_image_plane *p, double x, double y, bool nearest){
+    const s_w95_source *s = &p->source;
+
+    if(!(x >= 0 && y >= 0 && x < s->width && y < s->height)){
+        return NAN;
+    }
+
+    if(nearest){
+        return w95_read_sample(s, (int)x, (int)y, p->component);
+    }
+
+    x = fmin(s->width - 1, fmax(0, x - .5));
+    y = fmin(s->height - 1, fmax(0, y - .5));
+    int left = (int)x;
+    int top = (int)y;
+    double row[2];
+
+    for(int i = 0; i <= (y > top); ++i){
+        row[i] = w95_read_sample(s, left, top + i, p->component);
+
+        if(x > left){
+            row[i] = w95_data_lerp(row[i], w95_read_sample(s, left + 1, top + i, p->component), x - left);
+        }
+    }
+
+    return y > top ? w95_data_lerp(row[0], row[1], y - top) : row[0];
+}
+
+/*========================================================================*/
+
+bool w95_image_register(const s_w95_scientific_image *fixed, const s_w95_scientific_image *moving, s_w95_image_alignment alignment, e_w95_image_comparison mode, double *samples, size_t capacity, s_w95_scientific_image *out){
+    s_w95_image_plane a, b;
+
+    if(!out || !samples || !w95_image_plane(fixed, &a) || !w95_image_plane(moving, &b) ||
+       strcmp(fixed->units ? fixed->units : "", moving->units ? moving->units : "") ||
+       (size_t)a.source.width > capacity / a.source.height || (size_t)a.source.width > SIZE_MAX / sizeof(double) / a.source.height ||
+       (mode != W95_IMAGE_SINGLE && (mode < W95_IMAGE_DIFFERENCE || mode > W95_IMAGE_RELATIVE)) ||
+       !w95_image_point_valid(alignment.translation) || !isfinite(alignment.radians) || !isfinite(alignment.scale) || alignment.scale < 0){
+        return false;
+    }
+
+    double scale = alignment.scale ? alignment.scale : 1;
+    double c = cos(alignment.radians);
+    double s = sin(alignment.radians);
+
+    for(int y = 0; y < a.source.height; ++y){
+        for(int x = 0; x < a.source.width; ++x){
+            s_w95_point p = w95_image_physical(&a, (s_w95_point){x + .5, y + .5});
+            double dx = p.x - alignment.translation.x;
+            double dy = p.y - alignment.translation.y;
+            double u = ((c * dx + s * dy) / scale - b.origin.x) / b.step.x;
+            double v = ((c * dy - s * dx) / scale - b.origin.y) / b.step.y;
+            double value = w95_image_interpolate(&b, u, v, alignment.nearest);
+
+            if(mode != W95_IMAGE_SINGLE){
+                value = w95_image_compare_value(mode, w95_read_sample(&a.source, x, y, a.component), value);
+            }
+
+            samples[(size_t)y * a.source.width + x] = value;
+        }
+
+        if(mode != W95_IMAGE_SINGLE && a.source.release){
+            a.source.release(y, y + 1, a.source.user);
+        }
+    }
+
+    //<----- rotation may revisit any moving row, so defer its release until sampling finishes.
+    if(b.source.release){
+        for(int y = 0; y < b.source.height; y += 64){
+            b.source.release(y, w95_min(y + 64, b.source.height), b.source.user);
+        }
+    }
+
+    *out = (s_w95_scientific_image){.origin = fixed->origin, .spacing = fixed->spacing, .units = fixed->units,
+        .source = {.data = samples, .format = W95_SAMPLE_F64, .width = a.source.width, .height = a.source.height}};
+
+    return true;
+}
+
+#endif
+
+/*========================================================================*/
+
 static double w95_image_difference(int x, int y, void *user){
     const s_w95_image_cache *c = user;
     double a = w95_read_sample(&c->planes[0].source, x, y, c->planes[0].component);
     double b = w95_read_sample(&c->planes[1].source, x, y, c->planes[1].component);
 
-    if(!isfinite(a) || !isfinite(b)){
-        return NAN;
-    }
-    if(c->mode == W95_IMAGE_RATIO){
-        return b ? a / b : NAN;
-    }
-
-    return c->mode == W95_IMAGE_ABSOLUTE ? fabs(a - b) : a - b;
+    return w95_image_compare_value(c->mode, a, b);
 }
 
 /*========================================================================*/
@@ -59573,8 +59800,9 @@ static size_t w95_shape_path(const s_w95_shape *s, s_w95_point *p, bool *closed)
         case W95_SHAPE_POLYGON:
         case W95_SHAPE_POLYLINE:
         case W95_SHAPE_AREA:
+        case W95_SHAPE_PERIMETER:
         case W95_SHAPE_ANGLE:
-            *closed = s->kind == W95_SHAPE_POLYGON || s->kind == W95_SHAPE_AREA;
+            *closed = s->kind == W95_SHAPE_POLYGON || s->kind == W95_SHAPE_AREA || s->kind == W95_SHAPE_PERIMETER;
 
             if(!s->points || s->count < (*closed ? 3u : 2u) || (s->kind == W95_SHAPE_ANGLE && s->count != 3)){
                 return 0;
@@ -59583,6 +59811,9 @@ static size_t w95_shape_path(const s_w95_shape *s, s_w95_point *p, bool *closed)
             memcpy(p, s->points, s->count * sizeof(*p));
 
             return s->count;
+        case W95_SHAPE_DIAMETER:
+            p[0] = (s_w95_point){a.x + (a.x - b.x), a.y + (a.y - b.y)};
+            return 2;
         case W95_SHAPE_HORIZONTAL:
             p[1].y = a.y;
             return 2;
@@ -59592,6 +59823,7 @@ static size_t w95_shape_path(const s_w95_shape *s, s_w95_point *p, bool *closed)
         case W95_SHAPE_LINE:
         case W95_SHAPE_ARROW:
         case W95_SHAPE_DISTANCE:
+        case W95_SHAPE_RADIUS:
             return 2;
         default:
             return 0;
@@ -59600,35 +59832,91 @@ static size_t w95_shape_path(const s_w95_shape *s, s_w95_point *p, bool *closed)
 
 /*========================================================================*/
 
+double w95_shape_measure(const s_w95_shape *s, double units_per_world){
+    if(!s || !isfinite(units_per_world) || units_per_world <= 0){
+        return NAN;
+    }
+
+    double dx = s->b.x - s->a.x;
+    double dy = s->b.y - s->a.y;
+
+    switch(s->kind){
+        case W95_SHAPE_AREA:
+            return w95_path_measure(s->points, s->count, true) * units_per_world * units_per_world;
+        case W95_SHAPE_PERIMETER: {
+            if(!s->points || s->count < 3 || s->count > SIZE_MAX / sizeof(*s->points)){
+                return NAN;
+            }
+
+            s_w95_point end = s->points[s->count - 1];
+            double close = hypot(end.x - s->points[0].x, end.y - s->points[0].y);
+
+            return (w95_path_measure(s->points, s->count, false) + close) * units_per_world;
+        }
+        case W95_SHAPE_ANGLE:
+            return s->points && s->count == 3 ? w95_angle2(s->points[0], s->points[1], s->points[2]) : NAN;
+        case W95_SHAPE_HORIZONTAL:
+            return fabs(dx) * units_per_world;
+        case W95_SHAPE_VERTICAL:
+            return fabs(dy) * units_per_world;
+        case W95_SHAPE_DISTANCE:
+        case W95_SHAPE_RADIUS:
+        case W95_SHAPE_DIAMETER:
+            return hypot(dx, dy) * units_per_world * (s->kind == W95_SHAPE_DIAMETER ? 2 : 1);
+        default:
+            return NAN;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_canvas_measure_csv(const s_w95_canvas *canvas, const s_w95_shape *shapes, size_t count, w95_measure_write_fn write, void *user){
+    const char *header = "index,kind,value,power,units\n";
+
+    if(!canvas || !shapes || !write || count > SIZE_MAX / sizeof(*shapes) || !write(user, header, strlen(header))){
+        return false;
+    }
+
+    for(size_t i = 0; i < count; ++i){
+        const s_w95_shape *s = shapes + i;
+
+        if(s->kind < W95_SHAPE_DISTANCE){
+            continue;
+        }
+
+        double value = w95_shape_measure(s, canvas->units_per_world);
+        const char *units = s->kind == W95_SHAPE_ANGLE ? "rad" : canvas->units;
+
+        if(!w95_measure_row(i, s->kind, value, units, s->kind == W95_SHAPE_AREA ? 2 : 1, write, user)){
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
 static void w95_canvas_measure(s_w95 *ctx, const s_w95_canvas *c, const s_w95_shape *s, const s_w95_point *p, s_w95_color ink){
     bool angle = s->kind == W95_SHAPE_ANGLE;
     bool area = s->kind == W95_SHAPE_AREA;
-    double units = c->units_per_world;
-    double dx = s->b.x - s->a.x;
-    double dy = s->b.y - s->a.y;
-    double value = hypot(dx, dy) * units;
+    double value = w95_shape_measure(s, c->units_per_world);
     char text[120];
 
-    if(area){
-        value = w95_path_measure(s->points, s->count, true) * units * units;
-    }else if(angle){
-        value = w95_angle2(s->points[0], s->points[1], s->points[2]) * 57.29577951308232;
-    }else if(s->kind == W95_SHAPE_HORIZONTAL){
-        value = fabs(dx) * units;
-    }else if(s->kind == W95_SHAPE_VERTICAL){
-        value = fabs(dy) * units;
+    if(angle){
+        value *= 57.29577951308232;
     }
 
     snprintf(text, sizeof(text), "%.*f %s%s", w95_clamp(c->precision, 0, 15), value, angle ? "°" : c->units ? c->units : "", area ? "²" : "");
 
-    if(angle || area){
+    if(angle || area || s->kind == W95_SHAPE_PERIMETER){
         s_w95_point at = p[angle ? 1 : 0];
         at.y += s->dimension_offset;
         w95_canvas_text(ctx, at, s->text ? s->text : text, W95_CENTER, 0, 0, ink);
     }else{
         w95_dimension(ctx, p[0], p[1], s->dimension_offset, s->text ? s->text : text, ink);
 
-        if(s->kind != W95_SHAPE_DISTANCE){
+        if(s->kind == W95_SHAPE_HORIZONTAL || s->kind == W95_SHAPE_VERTICAL){
             s_w95_point end = w95_rotate2(s->b, s->a, cos(s->rotation), sin(s->rotation));
             end.x += s->offset.x;
             end.y += s->offset.y;
@@ -59763,7 +60051,7 @@ static bool w95_canvas_shape(s_w95 *ctx, s_w95_canvas *c, const s_w95_shape *s, 
     }
 
     bool image = s->kind == W95_SHAPE_IMAGE;
-    bool dimension = s->kind >= W95_SHAPE_DISTANCE && s->kind <= W95_SHAPE_VERTICAL;
+    bool dimension = (s->kind >= W95_SHAPE_DISTANCE && s->kind <= W95_SHAPE_VERTICAL) || s->kind == W95_SHAPE_RADIUS || s->kind == W95_SHAPE_DIAMETER;
     s_w95_color fill = w95_spatial_opacity(s->fill, layer->opacity);
     s_w95_color ink = w95_spatial_opacity(s->stroke ? s->stroke : s->fill ? 0 : ctx->style.text, layer->opacity);
     s_w95_color highlight = c->highlight ? c->highlight : w95_ink(ctx->style.canvas_selection, ctx->style.selection);

@@ -269,11 +269,84 @@ static void test_volume(void){
 
 /*========================================================================*/
 
+static void test_registration(void){
+    uint16_t a[] = {1000, 1001, 2000, 2001, 3000, 3001};
+    uint16_t b[] = {999, 1000, 0, 2001};
+    s_w95_scientific_image fixed = {.source = {.data = a, .width = 2, .height = 3, .format = W95_SAMPLE_U16}};
+    s_w95_scientific_image moving = {.source = {.data = b, .width = 2, .height = 2, .format = W95_SAMPLE_U16}};
+    s_w95_scientific_image out;
+    s_w95_image_alignment alignment = {0};
+    double pixels[6];
+    s_w95_roi_stats stats;
+
+    assert(!w95_image_compatible(&fixed, &moving));
+    assert(!w95_image_register(&fixed, &moving, alignment, W95_IMAGE_SINGLE, pixels, 5, &out));
+    assert(w95_image_register(&fixed, &moving, alignment, W95_IMAGE_RELATIVE, pixels, 6, &out));
+    assert(w95_image_compatible(&out, &fixed));
+    assert(fabs(pixels[0] - 1.0 / 999) < 1e-12 && pixels[1] == .001 && isnan(pixels[2]) && pixels[3] == 0 && isnan(pixels[5]));
+    assert(w95_roi_statistics(&out, NULL, NULL, &stats) && stats.valid == 3 && stats.pixels == 6);
+    alignment.translation.x = .5;
+    assert(w95_image_register(&fixed, &moving, alignment, W95_IMAGE_SINGLE, pixels, 6, &out));
+    assert(pixels[1] == 999.5);
+    alignment.nearest = true;
+    assert(w95_image_register(&fixed, &moving, alignment, W95_IMAGE_SINGLE, pixels, 6, &out));
+    assert(pixels[1] == 1000);
+
+    s_w95_point source[] = {{0, 0}, {1, 0}, {2, 1}};
+    s_w95_point target[] = {{1, 1}, {1, 3}, {-1, 5}};
+
+    assert(w95_image_alignment_fit(target, source, 3, &alignment));
+    assert(fabs(alignment.radians - acos(-1) / 2) < 1e-12 && fabs(alignment.scale - 2) < 1e-12);
+    assert(fabs(alignment.translation.x - 1) < 1e-12 && fabs(alignment.translation.y - 1) < 1e-12);
+    source[1] = source[0];
+    assert(!w95_image_alignment_fit(target, source, 2, &alignment));
+
+    s_w95_image_viewer viewer = {.comparison = W95_IMAGE_RELATIVE, .reference = &out};
+
+    assert(w95_image_render(&viewer, &fixed, 60, 60));
+    w95_image_viewer_free(&viewer);
+}
+
+/*========================================================================*/
+
+static void test_measurement(void){
+    s_w95_point polygon[] = {{0, 0}, {3, 0}, {3, 4}};
+    s_w95_shape shapes[] = {
+        {.kind = W95_SHAPE_AREA, .points = polygon, .count = 3},
+        {.kind = W95_SHAPE_PERIMETER, .points = polygon, .count = 3},
+        {.kind = W95_SHAPE_DIAMETER, .b = {3, 4}},
+        {.kind = W95_SHAPE_RADIUS, .b = {3, 4}}
+    };
+    s_w95_canvas canvas = w95_canvas_default();
+    s_w95_measure3 m = {.kind = W95_MEASURE3_THICKNESS, .a = {1, 2, 3}, .b = {5, 6, 8}, .c = {5, 6, 9}};
+    size_t written = 0;
+
+    canvas.units = "mm";
+    canvas.units_per_world = 2;
+    assert(w95_shape_measure(&shapes[0], 2) == 24);
+    assert(w95_shape_measure(&shapes[1], 2) == 24);
+    assert(w95_shape_measure(&shapes[2], 2) == 20);
+    assert(w95_shape_measure(&shapes[3], 2) == 10);
+    assert(w95_canvas_measure_csv(&canvas, shapes, 4, write_mesh, &written) && written);
+    assert(w95_measure3_value(&m) == 5);
+    assert(w95_measure3_csv(&m, 1, write_mesh, &written));
+    m.c = m.b;
+    assert(isnan(w95_measure3_value(&m)));
+    m.kind = W95_MEASURE3_X;
+    assert(w95_measure3_value(&m) == 4);
+    m.kind = W95_MEASURE3_DIAMETER;
+    assert(fabs(w95_measure3_value(&m) - 2 * sqrt(57)) < 1e-12);
+}
+
+/*========================================================================*/
+
 int main(int argc, char **argv){
     test_control_limits();
     test_statistics();
     test_history();
     test_volume();
+    test_registration();
+    test_measurement();
 
     if(argc == 2 && !strcmp(argv[1], "--bench")){
         bench_history();
