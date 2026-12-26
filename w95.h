@@ -4177,9 +4177,15 @@ void w95_gl_delete_texture(s_w95_gl *renderer, s_w95_texture texture);
 #ifdef W95_GLFW_OPENGL
 //<----- combined adapter. the application owns glfw initialization, its window, event loop and buffer swaps.
 s_w95_glfw *w95_glfw_create(GLFWwindow *window, s_w95 *ctx);
+#ifndef __EMSCRIPTEN__
+//<----- borrowed desktop window while detached. the adapter owns its callbacks, context, swaps and lifetime.
+GLFWwindow *w95_glfw_window(s_w95_glfw *backend, const char *title);
+#endif
 #ifndef W95_NO_IMAGES
 s_w95_image w95_glfw_image(s_w95_glfw *backend, const s_w95_bitmap *bitmap);
 bool w95_glfw_capture(s_w95_glfw *backend, s_w95_bitmap *out, const s_w95_image_options *options, const char **error);
+//<----- capture the surface hosting a logical window, after rendering and before the main swap.
+bool w95_glfw_capture_window(s_w95_glfw *backend, const char *title, s_w95_bitmap *out, const s_w95_image_options *options, const char **error);
 #endif
 void w95_glfw_destroy(s_w95_glfw *backend);
 void w95_glfw_render(s_w95_glfw *backend);
@@ -58659,6 +58665,8 @@ bool w95_nodes_export(s_w95_nodes *editor, const char *path, e_w95_nodes_format 
 #endif
 
 enum{
+    W95_GL_SYNC_GPU_COMMANDS_COMPLETE = 0x9117,
+    W95_GL_COLOR_BUFFER_BIT = 0x4000,
     W95_GL_CLIP_ORIGIN = 0x935c,
     W95_GL_CLIP_DEPTH_MODE = 0x935d,
     W95_GL_LOWER_LEFT = 0x8ca1,
@@ -58797,7 +58805,20 @@ enum{
     X(void, BlendFuncSeparate, (unsigned src_rgb, unsigned dst_rgb, unsigned src_a, unsigned dst_a)) \
     X(void, DrawElements, (unsigned mode, int count, unsigned type, const void *indices))
 
+#if defined(W95_GLFW_OPENGL) && !defined(__EMSCRIPTEN__)
+#define W95_GL_SHARING_FUNCTIONS(X) \
+    X(void *, FenceSync, (unsigned condition, unsigned flags)) \
+    X(void, WaitSync, (void *sync, unsigned flags, uint64_t timeout)) \
+    X(void, DeleteSync, (void *sync)) \
+    X(void, Flush, (void)) \
+    X(void, Finish, (void)) \
+    X(void, Clear, (unsigned mask))
+#else
+#define W95_GL_SHARING_FUNCTIONS(X)
+#endif
+
 #define W95_GL_DESKTOP_FUNCTIONS(X) \
+    W95_GL_SHARING_FUNCTIONS(X) \
     X(void, GetIntegeri_v, (unsigned name, unsigned index, int *value)) \
     X(void, GetBooleani_v, (unsigned name, unsigned index, unsigned char *value)) \
     X(const unsigned char *, GetStringi, (unsigned name, unsigned index)) \
@@ -58924,6 +58945,7 @@ static bool w95_gl_load_functions(s_w95_gl *gl, w95_gl_loader load){
 #undef W95_GL_FUNCTIONS
 #undef W95_GL_IMAGE_FUNCTIONS
 #undef W95_GL_DESKTOP_FUNCTIONS
+#undef W95_GL_SHARING_FUNCTIONS
 
 /*========================================================================*/
 
@@ -59147,6 +59169,25 @@ static bool w95_gl_surface(void *user, s_w95_texture *texture, int width, int he
 
 /*========================================================================*/
 
+static void w95_gl_array(s_w95_gl *gl){
+    int old_vao, old_buffer;
+    gl->GetIntegerv(W95_GL_VERTEX_ARRAY_BINDING, &old_vao);
+    gl->GetIntegerv(W95_GL_ARRAY_BUFFER_BINDING, &old_buffer);
+    gl->BindVertexArray(gl->vao);
+    gl->BindBuffer(W95_GL_ARRAY_BUFFER, gl->vertex_buffer);
+    gl->BindBuffer(W95_GL_ELEMENT_ARRAY_BUFFER, gl->index_buffer);
+    gl->VertexAttribPointer(0, 2, W95_GL_FLOAT, 0, sizeof(s_w95_vertex), (const void *)offsetof(s_w95_vertex, x));
+    gl->VertexAttribPointer(1, 2, W95_GL_FLOAT, 0, sizeof(s_w95_vertex), (const void *)offsetof(s_w95_vertex, u));
+    gl->VertexAttribPointer(2, 4, W95_GL_UNSIGNED_BYTE, 1, sizeof(s_w95_vertex), (const void *)offsetof(s_w95_vertex, r));
+    gl->EnableVertexAttribArray(0);
+    gl->EnableVertexAttribArray(1);
+    gl->EnableVertexAttribArray(2);
+    gl->BindVertexArray((unsigned)old_vao);
+    gl->BindBuffer(W95_GL_ARRAY_BUFFER, (unsigned)old_buffer);
+}
+
+/*========================================================================*/
+
 s_w95_gl *w95_gl_create(s_w95 *ctx, w95_gl_loader load){
     if(!ctx){
         return NULL;
@@ -59217,20 +59258,7 @@ s_w95_gl *w95_gl_create(s_w95 *ctx, w95_gl_loader load){
     w95_font_renderer(ctx, w95_gl_font_texture, gl);
     w95_surface_renderer(ctx, w95_gl_surface, gl);
     w95_bind_icon_atlas(ctx, gl->icons);
-    int old_vao, old_buffer;
-    gl->GetIntegerv(W95_GL_VERTEX_ARRAY_BINDING, &old_vao);
-    gl->GetIntegerv(W95_GL_ARRAY_BUFFER_BINDING, &old_buffer);
-    gl->BindVertexArray(gl->vao);
-    gl->BindBuffer(W95_GL_ARRAY_BUFFER, gl->vertex_buffer);
-    gl->BindBuffer(W95_GL_ELEMENT_ARRAY_BUFFER, gl->index_buffer);
-    gl->VertexAttribPointer(0, 2, W95_GL_FLOAT, 0, sizeof(s_w95_vertex), (const void *)offsetof(s_w95_vertex, x));
-    gl->VertexAttribPointer(1, 2, W95_GL_FLOAT, 0, sizeof(s_w95_vertex), (const void *)offsetof(s_w95_vertex, u));
-    gl->VertexAttribPointer(2, 4, W95_GL_UNSIGNED_BYTE, 1, sizeof(s_w95_vertex), (const void *)offsetof(s_w95_vertex, r));
-    gl->EnableVertexAttribArray(0);
-    gl->EnableVertexAttribArray(1);
-    gl->EnableVertexAttribArray(2);
-    gl->BindVertexArray((unsigned)old_vao);
-    gl->BindBuffer(W95_GL_ARRAY_BUFFER, (unsigned)old_buffer);
+    w95_gl_array(gl);
     gl->projection = gl->GetUniformLocation(gl->program, "scale");
 #ifdef __EMSCRIPTEN__
     gl->font_mask = gl->GetUniformLocation(gl->program, "font_mask");
@@ -59299,6 +59327,8 @@ void w95_gl_delete_texture(s_w95_gl *gl, s_w95_texture texture){
 
     unsigned name = (unsigned)(texture - 2u);
     gl->DeleteTextures(1, &name);
+    //<----- the next upload can reuse a numeric name without changing the draw commands.
+    w95_presentations_invalidate(gl->ctx);
 }
 
 #ifndef W95_NO_IMAGES
@@ -59610,21 +59640,25 @@ static void w95_gl_restore(s_w95_gl *gl, const s_w95_gl_state *saved){
 
 /*========================================================================*/
 
-static void w95_gl_render_view(s_w95_gl *gl, s_w95_draw_data draw, int width, int height, int framebuffer_height){
+static bool w95_gl_sync_fonts(s_w95_gl *gl){
+    if(gl->ctx->fonts && gl->ctx->fonts->stats.pages){
+        w95_font_renderer(gl->ctx, w95_gl_font_texture, gl);
+
+        return w95_font_sync(gl->ctx);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_gl_draw_view(s_w95_gl *gl, s_w95_draw_data draw, int width, int height, int framebuffer_height){
     if(!gl || draw.width <= 0 || draw.height <= 0 || width <= 0 || height <= 0 || !draw.command_count){
         return;
     }
     if(draw.vertex_count > PTRDIFF_MAX / sizeof(s_w95_vertex) || draw.index_count > PTRDIFF_MAX / sizeof(uint32_t)){
         gl->ctx->error = "draw data exceeds OpenGL buffer size";
         return;
-    }
-
-    if(gl->ctx->fonts && gl->ctx->fonts->stats.pages){
-        w95_font_renderer(gl->ctx, w95_gl_font_texture, gl);
-
-        if(!w95_font_sync(gl->ctx)){
-            return;
-        }
     }
 
     bool linear = false;
@@ -59691,6 +59725,14 @@ static void w95_gl_render_view(s_w95_gl *gl, s_w95_draw_data draw, int width, in
 
 /*========================================================================*/
 
+static void w95_gl_render_view(s_w95_gl *gl, s_w95_draw_data draw, int width, int height, int framebuffer_height){
+    if(gl && draw.command_count && w95_gl_sync_fonts(gl)){
+        w95_gl_draw_view(gl, draw, width, height, framebuffer_height);
+    }
+}
+
+/*========================================================================*/
+
 void w95_gl_render(s_w95_gl *gl, s_w95_draw_data draw, int framebuffer_width, int framebuffer_height){
     w95_gl_render_view(gl, draw, framebuffer_width, framebuffer_height, framebuffer_height);
 }
@@ -59725,6 +59767,8 @@ struct s_w95_glfw{
     s_w95 *ctx;
     s_w95_platform previous_platform;
     s_w95_input pending;
+    s_w95_pair units;
+    s_w95_pair pixels;
     GLFWkeyfun old_key;
     GLFWcharfun old_char;
     GLFWmousebuttonfun old_button;
@@ -59972,6 +60016,35 @@ static GLFWcursor *w95_glfw_diagonal(bool mirror){
 
 /*========================================================================*/
 
+static void w95_glfw_connect(s_w95_glfw *b){
+    GLFWwindow *window = b->window;
+    b->next = GLOB_W95_GLFW_WINDOWS;
+    GLOB_W95_GLFW_WINDOWS = b;
+    b->old_key = glfwSetKeyCallback(window, w95_glfw_key_event);
+    b->old_char = glfwSetCharCallback(window, w95_glfw_char_event);
+    b->old_button = glfwSetMouseButtonCallback(window, w95_glfw_button_event);
+    b->old_scroll = glfwSetScrollCallback(window, w95_glfw_scroll_event);
+#ifndef __EMSCRIPTEN__
+    b->old_focus = glfwSetWindowFocusCallback(window, w95_glfw_focus_event);
+#endif
+}
+
+/*========================================================================*/
+
+static void w95_glfw_unlink(s_w95_glfw *b){
+    s_w95_glfw **link = &GLOB_W95_GLFW_WINDOWS;
+
+    while(*link && *link != b){
+        link = &(*link)->next;
+    }
+
+    if(*link){
+        *link = b->next;
+    }
+}
+
+/*========================================================================*/
+
 s_w95_glfw *w95_glfw_attach(GLFWwindow *window, s_w95 *ctx){
     if(!window || !ctx){
         return NULL;
@@ -60003,15 +60076,7 @@ s_w95_glfw *w95_glfw_attach(GLFWwindow *window, s_w95 *ctx){
     b->cursors[W95_CURSOR_SIZE_Y] = glfwCreateStandardCursor(GLFW_VRESIZE_CURSOR);
     b->cursors[W95_CURSOR_SIZE_NWSE] = w95_glfw_diagonal(false);
     b->cursors[W95_CURSOR_SIZE_NESW] = w95_glfw_diagonal(true);
-    b->next = GLOB_W95_GLFW_WINDOWS;
-    GLOB_W95_GLFW_WINDOWS = b;
-    b->old_key = glfwSetKeyCallback(window, w95_glfw_key_event);
-    b->old_char = glfwSetCharCallback(window, w95_glfw_char_event);
-    b->old_button = glfwSetMouseButtonCallback(window, w95_glfw_button_event);
-    b->old_scroll = glfwSetScrollCallback(window, w95_glfw_scroll_event);
-#ifndef __EMSCRIPTEN__
-    b->old_focus = glfwSetWindowFocusCallback(window, w95_glfw_focus_event);
-#endif
+    w95_glfw_connect(b);
     w95_set_platform(ctx, (s_w95_platform){window, w95_glfw_clipboard_get, w95_glfw_clipboard_set});
 
     return b;
@@ -60024,16 +60089,13 @@ void w95_glfw_detach(s_w95_glfw *b){
         return;
     }
 
-    s_w95_glfw **link = &GLOB_W95_GLFW_WINDOWS;
-
-    while(*link && *link != b){
-        link = &(*link)->next;
+#ifdef W95_GLFW_OPENGL
+    if(b->ctx->presentation_backend.user == b && !w95_set_presentation_backend(b->ctx, NULL)){
+        b->ctx->error = "destroy the GLFW backend between frames";
+        return;
     }
-
-    if(*link){
-        *link = b->next;
-    }
-
+#endif
+    w95_glfw_unlink(b);
     GLFWkeyfun key = glfwSetKeyCallback(b->window, b->old_key);
     GLFWcharfun chr = glfwSetCharCallback(b->window, b->old_char);
     GLFWmousebuttonfun btn = glfwSetMouseButtonCallback(b->window, b->old_button);
@@ -60104,16 +60166,15 @@ void w95_glfw_begin(s_w95_glfw *b, int scale){
 
 /*========================================================================*/
 
-void w95_glfw_begin_scaled(s_w95_glfw *b, float scale){
-    if(!b){
-        return;
-    }
-
+static bool w95_glfw_sample(s_w95_glfw *b, float scale, s_w95_input *sample, int *width, int *height){
     int ww, wh, fw, fh;
     double mx, my;
     glfwGetWindowSize(b->window, &ww, &wh);
     glfwGetFramebufferSize(b->window, &fw, &fh);
     glfwGetCursorPos(b->window, &mx, &my);
+    b->units = (s_w95_pair){ww, wh};
+    b->pixels = (s_w95_pair){fw, fh};
+
     if(scale == 0){
 #if !defined(__EMSCRIPTEN__) && (GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 3))
         glfwGetWindowContentScale(b->window, &scale, NULL);
@@ -60123,10 +60184,9 @@ void w95_glfw_begin_scaled(s_w95_glfw *b, float scale){
     }
 
     b->scale = scale >= 0.25f && scale <= 8 ? scale : 1;
-    w95_set_pixel_scale(b->ctx, b->scale);
     s_w95_input *in = &b->pending;
-    int width = (int)ceil(fw / (double)b->scale);
-    int height = (int)ceil(fh / (double)b->scale);
+    *width = w95_coord((int64_t)ceil(fw / (double)b->scale));
+    *height = w95_coord((int64_t)ceil(fh / (double)b->scale));
     in->mx = ww > 0 ? (int)floor(mx * ((double)fw / ww) / b->scale) : -1;
     in->my = wh > 0 ? (int)floor(my * ((double)fh / wh) / b->scale) : -1;
     in->time = glfwGetTime();
@@ -60157,16 +60217,596 @@ void w95_glfw_begin_scaled(s_w95_glfw *b, float scale){
         in->unfocused = false;
     }
 
-    w95_glfw_cursor(b);
-    w95_begin_frame(b->ctx, width, height, in);
-    b->ctx->layout_pending |= lost && focused;
+    *sample = *in;
     b->mods = 0;
     b->text_size = 0;
     in->text[0] = '\0';
     memset(in->key, 0, sizeof(in->key));
     memset(in->pressed, 0, sizeof(in->pressed));
     memset(in->released, 0, sizeof(in->released));
+
+    return lost && focused;
 }
+
+/*========================================================================*/
+
+void w95_glfw_begin_scaled(s_w95_glfw *b, float scale){
+    if(!b){
+        return;
+    }
+
+#if defined(W95_GLFW_OPENGL) && !defined(__EMSCRIPTEN__)
+    if(b->renderer && glfwGetCurrentContext() != b->window){
+        glfwMakeContextCurrent(b->window);
+    }
+#endif
+
+    s_w95_input in;
+    int width;
+    int height;
+    bool regained = w95_glfw_sample(b, scale, &in, &width, &height);
+    w95_set_pixel_scale(b->ctx, b->scale);
+    w95_glfw_cursor(b);
+    w95_begin_frame(b->ctx, width, height, &in);
+    b->ctx->layout_pending |= regained;
+}
+#endif
+
+#if defined(W95_GLFW_OPENGL) && !defined(__EMSCRIPTEN__)
+
+/*========================================================================*/
+
+GLFWwindow *w95_glfw_window(s_w95_glfw *b, const char *title){
+    if(!b || b->ctx->presentation_backend.user != b){
+        return NULL;
+    }
+
+    const s_w95_presentation *surface = w95_window_presentation(b->ctx, title);
+
+    for(s_w95_glfw *child = GLOB_W95_GLFW_WINDOWS; surface && child; child = child->next){
+        if(child == surface->handle && child->ctx == b->ctx){
+            return child->window;
+        }
+    }
+
+    return NULL;
+}
+
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 3)
+#define W95_GLFW_PRESENTATIONS
+
+typedef struct{
+    s_w95_glfw input;
+    s_w95_gl gl;
+    s_w95_rect limits;
+    s_w95_rect observed;
+    uint64_t topology;
+    bool refresh;
+    bool moved;
+} s_w95_glfw_child;
+
+typedef struct{
+    s_w95_rect work;
+    uint64_t id;
+    float dpi;
+} s_w95_glfw_display;
+
+/*========================================================================*/
+
+static bool w95_glfw_positioned(void){
+#ifdef GLFW_PLATFORM_WAYLAND
+    return glfwGetPlatform() != GLFW_PLATFORM_WAYLAND;
+#else
+    //<----- glfw 3.3 only builds one platform. a newer multi-platform runtime may list both.
+    return !strstr(glfwGetVersionString(), "Wayland");
+#endif
+}
+
+/*========================================================================*/
+
+static s_w95_rect w95_glfw_bounds(GLFWwindow *window){
+    s_w95_rect bounds = {0};
+    glfwGetWindowSize(window, &bounds.w, &bounds.h);
+
+    if(w95_glfw_positioned()){
+        glfwGetWindowPos(window, &bounds.x, &bounds.y);
+    }
+
+    return bounds;
+}
+
+/*========================================================================*/
+
+//<----- prefer the saved monitor when restoring, then the largest overlap. ties favor the primary.
+static s_w95_glfw_display w95_glfw_display(s_w95_rect bounds, uint64_t preferred){
+    int count = 0;
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    s_w95_glfw_display best = {.dpi = 1.0f};
+    int64_t area = -1;
+
+    for(int i = 0; i < count; ++i){
+        s_w95_glfw_display display = {.id = w95_hash(0, glfwGetMonitorName(monitors[i])), .dpi = 1.0f};
+        s_w95_rect *r = &display.work;
+        glfwGetMonitorWorkarea(monitors[i], &r->x, &r->y, &r->w, &r->h);
+
+        if(r->w <= 0 || r->h <= 0){
+            continue;
+        }
+
+        s_w95_rect overlap = w95_intersection(*r, bounds);
+        int64_t score = (int64_t)overlap.w * overlap.h;
+
+        if(preferred && preferred == display.id){
+            score += INT64_MAX / 2;
+        }
+
+        if(score > area){
+            glfwGetMonitorContentScale(monitors[i], &display.dpi, NULL);
+            best = display;
+            area = score;
+        }
+    }
+
+    return best;
+}
+
+/*========================================================================*/
+
+static float w95_glfw_child_scale(s_w95_glfw *b, float dpi){
+    float main_dpi = 1.0f;
+    glfwGetWindowContentScale(b->window, &main_dpi, NULL);
+    float zoom = main_dpi > 0 ? b->scale / main_dpi : 1.0f;
+
+    return fminf(8.0f, fmaxf(0.25f, dpi * zoom));
+}
+
+/*========================================================================*/
+
+static int w95_glfw_length(int length, double scale){
+    double result = round(length * scale);
+
+    return result >= INT_MAX ? INT_MAX : result >= 1 ? (int)result : 1;
+}
+
+/*========================================================================*/
+
+static void w95_glfw_limits(s_w95_glfw_child *child, const s_w95_presentation *surface, float scale){
+    s_w95_rect limits = {
+        w95_glfw_length(surface->min_w, scale), w95_glfw_length(surface->min_h, scale),
+        surface->max_w == INT_MAX ? GLFW_DONT_CARE : w95_glfw_length(surface->max_w, scale),
+        surface->max_h == INT_MAX ? GLFW_DONT_CARE : w95_glfw_length(surface->max_h, scale)
+    };
+
+    if(limits.x != child->limits.x || limits.y != child->limits.y || limits.w != child->limits.w || limits.h != child->limits.h){
+        glfwSetWindowSizeLimits(child->input.window, limits.x, limits.y, limits.w, limits.h);
+        child->limits = limits;
+    }
+}
+
+/*========================================================================*/
+
+//<----- glfw window units can differ from both logical gui units and framebuffer pixels.
+static void w95_glfw_place(s_w95_glfw *b, s_w95_presentation *surface, bool recover){
+    s_w95_glfw_child *child = surface->handle;
+    GLFWwindow *window = child->input.window;
+    s_w95_external_placement *p = &surface->placement;
+    bool position = w95_glfw_positioned();
+    bool saved = position && p->positioned && !recover;
+    s_w95_glfw_display display = w95_glfw_display(saved ? p->bounds : w95_glfw_bounds(b->window), saved ? p->monitor : 0);
+    s_w95_rect area = display.work;
+    int left = 0, top = 0, right = 0, bottom = 0;
+    int ww = 0, fw = 0;
+    glfwGetWindowSize(window, &ww, NULL);
+    glfwGetFramebufferSize(window, &fw, NULL);
+
+    if(glfwGetWindowAttrib(window, GLFW_VISIBLE)){
+        glfwGetWindowFrameSize(window, &left, &top, &right, &bottom);
+    }
+
+    if(!position){
+        glfwGetWindowContentScale(window, &display.dpi, NULL);
+    }
+
+    float scale = w95_glfw_child_scale(b, display.dpi) * (ww > 0 && fw > 0 ? (float)ww / fw : 1.0f);
+    double factor = p->scale < 0 ? 1.0 : scale / (p->scale > 0 ? (double)p->scale : 1.0);
+    s_w95_rect r = p->bounds;
+    r.w = w95_glfw_length(r.w, factor);
+    r.h = w95_glfw_length(r.h, factor);
+
+    if(area.w > 0 && area.h > 0){
+        //<----- some window managers report decoration extents only after the first configure.
+        top = w95_max(top, 32);
+        area.x = w95_coord((int64_t)area.x + left);
+        area.y = w95_coord((int64_t)area.y + top);
+        area.w = w95_max(1, area.w - left - right);
+        area.h = w95_max(1, area.h - top - bottom);
+        r.w = w95_min(r.w, area.w);
+        r.h = w95_min(r.h, area.h);
+
+        s_w95_rect visible = w95_intersection(area, r);
+
+        if(!saved || !visible.w || !visible.h){
+            r.x = w95_coord((int64_t)area.x + (area.w - r.w) / 2);
+            r.y = w95_coord((int64_t)area.y + (area.h - r.h) / 2);
+        }
+
+        r = w95_window_confine(r, area);
+    }else{
+        //<----- monitor enumeration can be empty during hotplug. avoid unbounded saved dimensions.
+        r.w = w95_min(r.w, w95_max(1, b->units.x));
+        r.h = w95_min(r.h, w95_max(1, b->units.y));
+    }
+
+    if(glfwGetWindowAttrib(window, GLFW_MAXIMIZED) || glfwGetWindowAttrib(window, GLFW_ICONIFIED)){
+        glfwRestoreWindow(window);
+    }
+
+    if(position && area.w > 0){
+        glfwSetWindowPos(window, r.x, r.y);
+    }
+
+    w95_glfw_limits(child, surface, scale);
+    glfwSetWindowSize(window, r.w, r.h);
+    p->bounds = r;
+    p->positioned = position;
+    p->scale = scale;
+    p->monitor = position ? display.id : 0;
+    child->refresh = true;
+    child->moved = position;
+
+    if(p->maximized && !recover){
+        glfwMaximizeWindow(window);
+    }
+}
+
+/*========================================================================*/
+
+//<----- order access to shared textures, streaming buffers and program uniforms on the gpu.
+//<----- a failed fence allocation is the only path that waits on the cpu.
+static void *w95_glfw_fence(s_w95_gl *gl){
+    void *sync = gl->FenceSync(W95_GL_SYNC_GPU_COMMANDS_COMPLETE, 0u);
+
+    if(sync){
+        gl->Flush();
+    }else{
+        gl->Finish();
+    }
+
+    return sync;
+}
+
+/*========================================================================*/
+
+static void w95_glfw_wait(s_w95_gl *gl, void *sync){
+    if(sync){
+        gl->WaitSync(sync, 0u, UINT64_MAX);
+        gl->DeleteSync(sync);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_glfw_refresh(GLFWwindow *window){
+    s_w95_glfw_child *child = (s_w95_glfw_child *)w95_glfw_find(window);
+
+    if(child){
+        child->refresh = true;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_glfw_moved(GLFWwindow *window, int x, int y){
+    s_w95_glfw_child *child = (s_w95_glfw_child *)w95_glfw_find(window);
+    (void)x;
+    (void)y;
+
+    if(child){
+        child->moved = true;
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_glfw_child_create(void *user, s_w95_presentation *surface){
+    s_w95_glfw *b = user;
+    s_w95_glfw_child *child = w95_allocate(b->ctx, sizeof(*child));
+
+    if(!child){
+        return false;
+    }
+
+    //<----- retain the host's context hints, application id and window class. glfw has no hint stack.
+    s_w95_rect host = w95_glfw_bounds(b->window);
+    int w = w95_clamp(surface->placement.bounds.w, 1, w95_max(1, host.w));
+    int h = w95_clamp(surface->placement.bounds.h, 1, w95_max(1, host.h));
+    GLFWwindow *window = glfwCreateWindow(w, h, surface->title, NULL, b->window);
+
+    if(!window){
+        w95_release(b->ctx, child, sizeof(*child));
+
+        return false;
+    }
+
+    *child = (s_w95_glfw_child){.input = {.window = window, .ctx = b->ctx, .cursor = -1}};
+    s_w95_gl *shared = b->renderer;
+    s_w95_gl *gl = &child->gl;
+    void *sync = w95_glfw_fence(shared);
+    glfwMakeContextCurrent(window);
+
+    if(glfwGetCurrentContext() != window || !w95_gl_load_functions(gl, glfwGetProcAddress)){
+        glfwMakeContextCurrent(b->window);
+        w95_glfw_wait(shared, sync);
+        glfwDestroyWindow(window);
+        w95_release(b->ctx, child, sizeof(*child));
+
+        return false;
+    }
+
+    w95_glfw_wait(gl, sync);
+    gl->ctx = b->ctx;
+    gl->program = shared->program;
+    gl->projection = shared->projection;
+    gl->vertex_buffer = shared->vertex_buffer;
+    gl->index_buffer = shared->index_buffer;
+    gl->white = shared->white;
+    gl->font = shared->font;
+    gl->linear = shared->linear;
+    gl->GenVertexArrays(1, &gl->vao);
+
+    if(!gl->vao){
+        glfwMakeContextCurrent(b->window);
+        glfwDestroyWindow(window);
+        w95_release(b->ctx, child, sizeof(*child));
+
+        return false;
+    }
+
+    w95_gl_array(gl);
+    //<----- leave pacing to the host window instead of waiting for each screen in turn.
+    glfwSwapInterval(0);
+    glfwMakeContextCurrent(b->window);
+    surface->handle = child;
+    w95_glfw_connect(&child->input);
+    glfwSetWindowRefreshCallback(window, w95_glfw_refresh);
+    glfwSetWindowPosCallback(window, w95_glfw_moved);
+    glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
+    glfwSetWindowAttrib(window, GLFW_RESIZABLE, GLFW_TRUE);
+    glfwShowWindow(window);
+    w95_glfw_place(b, surface, false);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_glfw_child_poll(void *user, s_w95_presentation *surface, s_w95_input *in, unsigned requests){
+    s_w95_glfw *b = user;
+    s_w95_glfw_child *child = surface->handle;
+    GLFWwindow *window = child->input.window;
+    int count = 0;
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    uint64_t topology = 0;
+
+    for(int i = 0; i < count; ++i){
+        topology = w95_mix(topology ^ (uintptr_t)monitors[i]);
+    }
+
+    bool changed = child->topology && child->topology != topology;
+    child->topology = topology;
+    surface->close_requested = glfwWindowShouldClose(window) != 0;
+
+    if(surface->close_requested){
+        glfwSetWindowShouldClose(window, GLFW_FALSE);
+    }
+
+    if(requests & (W95_PRESENT_PLACE | W95_PRESENT_RECOVER)){
+        w95_glfw_place(b, surface, (requests & W95_PRESENT_RECOVER) != 0);
+    }
+
+    if(requests & (W95_PRESENT_RAISE | W95_PRESENT_RECOVER)){
+        if(glfwGetWindowAttrib(window, GLFW_ICONIFIED)){
+            glfwRestoreWindow(window);
+        }
+
+        glfwShowWindow(window);
+        glfwFocusWindow(window);
+    }
+
+    bool minimized = glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0;
+    bool hidden = !glfwGetWindowAttrib(window, GLFW_VISIBLE);
+    bool maximized = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) != 0;
+    s_w95_external_placement *p = &surface->placement;
+    float dpi = 1.0f;
+    glfwGetWindowContentScale(window, &dpi, NULL);
+    surface->redraw |= child->refresh || (surface->minimized && !minimized) || (surface->hidden && !hidden);
+    surface->minimized = minimized;
+    surface->hidden = hidden;
+    bool regained = w95_glfw_sample(&child->input, w95_glfw_child_scale(b, dpi), in, &surface->width, &surface->height);
+    surface->focused = !in->unfocused;
+    surface->scale = child->input.scale;
+
+    //<----- some egl surfaces acquire a resized back buffer only after the next swap.
+    //<----- request one more frame even if the logical geometry stays identical.
+    child->refresh = surface->framebuffer_width != child->input.pixels.x || surface->framebuffer_height != child->input.pixels.y;
+    surface->framebuffer_width = child->input.pixels.x;
+    surface->framebuffer_height = child->input.pixels.y;
+    b->ctx->layout_pending |= regained || child->refresh;
+
+    if(!hidden && !minimized && child->input.units.x > 0 && surface->framebuffer_width > 0){
+        s_w95_rect bounds = child->observed;
+        bounds.w = child->input.units.x;
+        bounds.h = child->input.units.y;
+        float scale = surface->scale * bounds.w / surface->framebuffer_width;
+        w95_glfw_limits(child, surface, scale);
+
+        //<----- global position and work area queries may each need a round trip to the display server.
+        if(w95_glfw_positioned() && (changed || child->moved || bounds.w != child->observed.w || bounds.h != child->observed.h)){
+            glfwGetWindowPos(window, &bounds.x, &bounds.y);
+            child->observed = bounds;
+            child->moved = false;
+            s_w95_glfw_display display = w95_glfw_display(bounds, 0);
+            s_w95_rect visible = w95_intersection(bounds, display.work);
+            p->monitor = display.id;
+
+            if(changed && display.id && (!visible.w || !visible.h)){
+                w95_glfw_place(b, surface, true);
+
+                return true;
+            }
+        }
+
+        p->maximized = maximized;
+
+        if(!maximized){
+            p->bounds = bounds;
+            p->scale = scale;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_glfw_child_draw(s_w95_glfw *b, const s_w95_presentation *surface, s_w95_draw_data draw){
+    s_w95_glfw_child *child = surface->handle;
+    s_w95_gl *gl = &child->gl;
+
+    if(!draw.command_count || !w95_gl_sync_fonts(b->renderer)){
+        return false;
+    }
+
+    memcpy(gl->pages, b->renderer->pages, sizeof(gl->pages));
+    void *sync = w95_glfw_fence(b->renderer);
+    glfwMakeContextCurrent(child->input.window);
+
+    if(glfwGetCurrentContext() != child->input.window){
+        glfwMakeContextCurrent(b->window);
+        w95_glfw_wait(b->renderer, sync);
+        b->ctx->error = "could not bind detached OpenGL context";
+        child->refresh = true;
+
+        return false;
+    }
+
+    w95_glfw_wait(gl, sync);
+    int w = w95_glfw_length(draw.width, surface->scale);
+    int h = w95_glfw_length(draw.height, surface->scale);
+    gl->Clear(W95_GL_COLOR_BUFFER_BIT);
+    w95_gl_draw_view(gl, draw, w, h, surface->framebuffer_height);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_glfw_child_finish(s_w95_glfw *b, s_w95_glfw_child *child){
+    void *sync = w95_glfw_fence(&child->gl);
+    glfwMakeContextCurrent(b->window);
+    w95_glfw_wait(b->renderer, sync);
+}
+
+/*========================================================================*/
+
+static void w95_glfw_child_present(void *user, const s_w95_presentation *surface, s_w95_draw_data draw){
+    s_w95_glfw *b = user;
+    s_w95_glfw_child *child = surface->handle;
+    int cursor = (int)surface->cursor;
+
+    if(cursor >= 0 && cursor < W95_CURSOR_COUNT && cursor != child->input.cursor){
+        glfwSetCursor(child->input.window, b->cursors[cursor]);
+        child->input.cursor = cursor;
+    }
+
+    if(surface->redraw && w95_glfw_child_draw(b, surface, draw)){
+        glfwSwapBuffers(child->input.window);
+        w95_glfw_child_finish(b, child);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_glfw_focus_main(void *user){
+    s_w95_glfw *b = user;
+
+    if(glfwGetWindowAttrib(b->window, GLFW_ICONIFIED)){
+        glfwRestoreWindow(b->window);
+    }
+
+    if(glfwGetWindowAttrib(b->window, GLFW_VISIBLE)){
+        glfwFocusWindow(b->window);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_glfw_child_destroy(void *user, s_w95_presentation *surface, bool focus_main){
+    s_w95_glfw *b = user;
+    s_w95_glfw_child *child = surface->handle;
+    GLFWwindow *window = child->input.window;
+    w95_glfw_unlink(&child->input);
+    glfwMakeContextCurrent(window);
+
+    if(glfwGetCurrentContext() == window){
+        child->gl.DeleteVertexArrays(1, &child->gl.vao);
+    }
+
+    glfwMakeContextCurrent(b->window);
+    glfwDestroyWindow(window);
+    w95_release(b->ctx, child, sizeof(*child));
+    surface->handle = NULL;
+
+    if(focus_main){
+        w95_glfw_focus_main(b);
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_glfw_desktop_point(void *user, int x, int y, s_w95_pair *point){
+    s_w95_glfw *b = user;
+
+    if(!point || b->units.x < 1 || b->units.y < 1 || b->pixels.x < 1 || b->pixels.y < 1){
+        return false;
+    }
+
+    int left = 0, top = 0;
+    glfwGetWindowPos(b->window, &left, &top);
+    double px = left + x * (double)b->scale * b->units.x / b->pixels.x;
+    double py = top + y * (double)b->scale * b->units.y / b->pixels.y;
+    point->x = (int)round(fmax(INT_MIN, fmin(INT_MAX, px)));
+    point->y = (int)round(fmax(INT_MIN, fmin(INT_MAX, py)));
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_glfw_presentations(s_w95_glfw *b){
+#ifdef GLFW_PLATFORM_NULL
+    if(glfwGetPlatform() == GLFW_PLATFORM_NULL){
+        return;
+    }
+#endif
+    s_w95_presentation_backend backend = {
+        .user = b,
+        .capabilities = W95_BACKEND_EXTERNAL_WINDOWS | W95_BACKEND_SHARED_GRAPHICS | W95_BACKEND_MONITORS | W95_BACKEND_DPI | W95_BACKEND_DECORATIONS,
+        .create = w95_glfw_child_create,
+        .poll = w95_glfw_child_poll,
+        .present = w95_glfw_child_present,
+        .destroy = w95_glfw_child_destroy,
+        .focus_main = w95_glfw_focus_main
+    };
+
+    if(w95_glfw_positioned()){
+        backend.capabilities |= W95_BACKEND_POSITION;
+        backend.desktop_point = w95_glfw_desktop_point;
+    }
+
+    w95_set_presentation_backend(b->ctx, &backend);
+}
+#endif
 #endif
 
 #ifdef W95_GLFW_OPENGL
@@ -60195,6 +60835,10 @@ s_w95_glfw *w95_glfw_create(GLFWwindow *window, s_w95 *ctx){
             w95_glfw_detach(b);
             return NULL;
         }
+
+#ifdef W95_GLFW_PRESENTATIONS
+        w95_glfw_presentations(b);
+#endif
     }
 
     return b;
@@ -60219,6 +60863,36 @@ bool w95_glfw_capture(s_w95_glfw *b, s_w95_bitmap *out, const s_w95_image_option
 
     return w95_gl_capture(b ? b->renderer : NULL, width, height, out, options, error);
 }
+
+/*========================================================================*/
+
+bool w95_glfw_capture_window(s_w95_glfw *b, const char *title, s_w95_bitmap *out, const s_w95_image_options *options, const char **error){
+    if(!b || !w95_window_is_detached(b->ctx, title)){
+        return w95_glfw_capture(b, out, options, error);
+    }
+
+#ifdef W95_GLFW_PRESENTATIONS
+    const s_w95_presentation *surface = w95_window_presentation(b->ctx, title);
+
+    if(w95_glfw_window(b, title) && !surface->hidden && !surface->minimized && w95_glfw_child_draw(b, surface, w95_window_draw_data(b->ctx, title))){
+        s_w95_glfw_child *child = surface->handle;
+        bool captured = w95_gl_capture(&child->gl, surface->framebuffer_width, surface->framebuffer_height, out, options, error);
+        w95_glfw_child_finish(b, child);
+
+        return captured;
+    }
+#endif
+
+    if(out){
+        *out = (s_w95_bitmap){0};
+    }
+
+    if(error){
+        *error = "detached framebuffer unavailable";
+    }
+
+    return false;
+}
 #endif
 
 /*========================================================================*/
@@ -60234,6 +60908,13 @@ void w95_glfw_render(s_w95_glfw *b){
         return;
     }
 
+#ifndef __EMSCRIPTEN__
+    if(glfwGetCurrentContext() != b->window){
+        glfwMakeContextCurrent(b->window);
+    }
+#endif
+
+    w95_presentations_render(b->ctx);
     int fw, fh;
     glfwGetFramebufferSize(b->window, &fw, &fh);
 
@@ -60260,6 +60941,7 @@ void w95_glfw_delete_texture(s_w95_glfw *b, s_w95_texture texture){
         w95_gl_delete_texture(b->renderer, texture);
     }
 }
+#undef W95_GLFW_PRESENTATIONS
 #endif
 
 #endif

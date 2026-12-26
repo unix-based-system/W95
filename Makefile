@@ -130,13 +130,22 @@ $(BUILD)/test-glfw-focus: tests/glfw_focus.c w95.h | $(BUILD)
 test-glfw-focus: $(BUILD)/test-glfw-focus
 	$<
 
-.PHONY: test-presentations
+.PHONY: test-presentations test-glfw-presentations bench-presentations
 
 $(BUILD)/test-presentations: tests/presentations.c tests/layout_fixture.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
 
 test-presentations: $(BUILD)/test-presentations
 	$<
+
+$(BUILD)/test-glfw-presentations: tests/glfw_presentations.c demos/demo_symbols.h w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(GLFW_CFLAGS) $< $(LDFLAGS) $(GLFW_LIBS) -lm $(LDLIBS) -o $@
+
+test-glfw-presentations: $(BUILD)/test-glfw-presentations
+	$<
+
+bench-presentations: $(BUILD)/test-glfw-presentations
+	$< --bench
 
 smoke: $(BUILD)/demo
 	$(BUILD)/demo --smoke
@@ -222,7 +231,7 @@ clean:
 	$(RM) demo
 	$(RM) $(STYLE_BINS) $(FONT_TESTS) $(SCENE_BINS) $(ENGINEERING_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench $(BUILD)/zoom_bench
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
-	$(RM) $(BUILD)/test-presentations
+	$(RM) $(BUILD)/test-presentations $(BUILD)/test-glfw-presentations
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-glfw-focus $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)
 
