@@ -117,10 +117,14 @@ static void demo_studio_motion(s_w95 *ctx, s_demo_studio *d){
     static const char *const channels[] = {"Probe A", "Probe B", "Probe C"};
     w95_segments(ctx, "Channels", channels, 3, &d->channel, false);
     int h = w95_control_height(ctx);
-    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = 4 * h, .policy = W95_SIZE_FIXED}});
+    int gap = w95_style(ctx)->spacing;
+    int width = w95_client_rect(ctx).w;
+    int columns = (width + gap) / (6 * h + gap);
+    int rows = columns >= 3 ? 1 : columns == 2 ? 2 : 3;
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.y = {.preferred = rows * 3 * h + (rows - 1) * gap, .policy = W95_SIZE_FIXED}});
 
     if(w95_panel_begin(ctx, "Readings", 0)){
-        w95_responsive_grid(ctx, 10 * h, 3);
+        w95_responsive_grid(ctx, 6 * h, 3);
         const char *const voltages[] = {"2.403 V", "2.511 V", "2.398 V"};
         const char *const ranges[] = {"0.004 V", "0.092 V", "0.013 V"};
         w95_metric_card(ctx, "Average voltage", voltages[d->channel], "Last 60 seconds");
@@ -304,6 +308,7 @@ static void demo_studio_record(int index, s_w95_knot before, s_w95_knot after, v
 
 static void demo_studio_curves(s_w95 *ctx, s_demo_studio *d){
     static const char *const modes[] = {"Linear", "Step", "Bezier", "Hermite", "Spline"};
+
 #if defined(W95_DEMO_SCHEDULER) && !defined(W95_NO_APPLICATION)
     if(!d->history){
         d->history = w95_history_create(64, NULL);

@@ -499,6 +499,68 @@ static void test_showcase(s_w95 *ctx){
 
 /*========================================================================*/
 
+static void test_log_tail(s_w95 *ctx, s_w95_rect line, double timestamp, s_w95_log_entry entry, bool selected, bool focused, void *user){
+    (void)ctx;
+    (void)line;
+    (void)entry;
+    (void)selected;
+    (void)focused;
+    *(int *)user = (int)timestamp;
+}
+
+/*========================================================================*/
+
+static void test_edges(s_w95 *ctx){
+    assert(w95_theme_apply(ctx, W95_THEME_CLASSIC));
+    s_w95_console *console = w95_console_create(100, 64, 4, NULL);
+    assert(console);
+
+    for(int i = 0; i < 100; ++i){
+        assert(w95_console_append(console, i, W95_LOG_INFO, "sensor"));
+    }
+
+    for(int height = 400; height >= 100; height -= 100){
+        int last = -1;
+        w95_begin_frame(ctx, 600, 400, NULL);
+        test_layout_fixture(ctx, (s_w95_rect){0, 0, 600, height});
+        w95_console_view(ctx, "Tail", console, (s_w95_log_filter){.levels = W95_LOG_ALL, .follow = true}, test_log_tail, &last);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx) && last == 99);
+    }
+
+    w95_console_destroy(console);
+    const char *names[] = {"One", "Two"};
+    int selected = 0;
+
+    for(int i = 0; i < 6; ++i){
+        s_w95_input input = {.mx = 420, .my = 10, .pressed = {i == 2}, .down = {i == 2}, .released = {i == 3}};
+        input.key[W95_KEY_LEFT] = i == 5;
+        w95_begin_frame(ctx, 600, 400, &input);
+        w95_segments(ctx, "Choice", names, 2, &selected, false);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+        assert(selected == (i == 3 || i == 4));
+    }
+
+    s_w95_check_item items[] = {{.label = "Blue"}, {.label = "Green"}};
+    int current = 0;
+
+    for(int i = 0; i < 8; ++i){
+        s_w95_input input = {.mx = 420, .my = 10, .pressed = {i == 2}, .down = {i == 2}, .released = {i == 3}};
+        input.key[W95_KEY_DOWN] = i == 5;
+        input.key[W95_KEY_SPACE] = i == 6;
+        input.key[W95_KEY_ENTER] = i == 7;
+        w95_begin_frame(ctx, 600, 400, &input);
+        w95_multi_combo(ctx, "Options", items, 2, &current);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    assert(current == 1 && items[1].check && !items[0].check);
+}
+
+/*========================================================================*/
+
 int main(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
@@ -511,6 +573,7 @@ int main(void){
     test_console(ctx);
     test_assets(ctx);
     test_showcase(ctx);
+    test_edges(ctx);
     w95_destroy(ctx);
     puts("studio tests passed");
 

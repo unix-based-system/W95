@@ -5261,6 +5261,7 @@ typedef struct s_w95_log_cache{
     int scanned;
     int matches;
     int first;
+    int last;
     size_t row_cap;
     size_t search_cap;
     char *search;
@@ -24793,10 +24794,11 @@ static bool w95_log_rows(s_w95 *ctx, const char *label, int count, s_w95_log_fil
     int last = w95_max(0, cache->matches - page);
     int old = *selected, picked = w95_log_find_row(rows, cache->matches, old);
 
-    if(filter.follow && (!cache->follow || old_matches != cache->matches || rebuild)){
+    if(filter.follow && (!cache->follow || old_matches != cache->matches || rebuild || cache->first == cache->last)){
         cache->first = last;
     }
 
+    cache->last = last;
     cache->follow = filter.follow;
     cache->first = w95_clamp(cache->first, 0, last);
 
@@ -27848,7 +27850,7 @@ static void w95_diff_draw(s_w95 *ctx, s_w95_diff *diff, s_w95_diff_row row, int 
 
     char number[32];
     snprintf(number, sizeof(number), "%c%d", row.block < 0 ? ' ' : side ? '+' : '-', line + 1);
-    w95_widget_run(ctx, (s_w95_rect){r.x, r.y, gutter, r.h}, number, strlen(number), W95_RIGHT, ctx->style.text, action.disabled);
+    w95_widget_run(ctx, (s_w95_rect){r.x, r.y, w95_max(0, gutter - code->cell_w), r.h}, number, strlen(number), W95_RIGHT, ctx->style.text, action.disabled);
 
     if(!w95_push_clip(ctx, body)){
         return;
@@ -42241,8 +42243,16 @@ static bool w95_curve_number(s_w95 *ctx, const char *label, double *value, bool 
     }
 
     if(!view->editing || !w95_focus_matches(ctx, id)){
-        snprintf(view->text, sizeof(view->text), "%.17g", *value);
+        s_w95_sheet_value parsed;
+        snprintf(view->text, sizeof(view->text), "%.12g", *value);
+
+        if(!w95_sheet_parse(view->text, W95_SHEET_NUMBER, &parsed) || parsed.number != *value){
+            snprintf(view->text, sizeof(view->text), "%.17g", *value);
+        }
     }
+
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = w95_text_width(ctx, label), .policy = W95_SIZE_FIXED}});
+    w95_label(ctx, label);
 
     bool disabled = ctx->disabled;
     w95_set_disabled(ctx, disabled || locked);
@@ -42273,16 +42283,12 @@ bool w95_curve_fields(s_w95 *ctx, const char *label, s_w95_curve *curve){
     bool changed = false;
 
     if(w95_push_id(ctx, key)){
-        w95_label(ctx, "X");
-        changed |= w95_curve_number(ctx, "x", &next.point.x, curve->read_only || next.lock_x);
-        w95_label(ctx, "Y");
-        changed |= w95_curve_number(ctx, "y", &next.point.y, curve->read_only || next.lock_y);
+        changed |= w95_curve_number(ctx, "X", &next.point.x, curve->read_only || next.lock_x);
+        changed |= w95_curve_number(ctx, "Y", &next.point.y, curve->read_only || next.lock_y);
 
         if(curve->interpolation == W95_CURVE_BEZIER || curve->interpolation == W95_CURVE_HERMITE){
-            w95_label(ctx, "In");
-            changed |= w95_curve_number(ctx, "in", &next.incoming, curve->read_only || index == 0);
-            w95_label(ctx, "Out");
-            changed |= w95_curve_number(ctx, "out", &next.outgoing, curve->read_only || index + 1 == curve->count);
+            changed |= w95_curve_number(ctx, "In", &next.incoming, curve->read_only || index == 0);
+            changed |= w95_curve_number(ctx, "Out", &next.outgoing, curve->read_only || index + 1 == curve->count);
         }
 
         w95_pop_id(ctx);
@@ -42402,14 +42408,11 @@ static unsigned w95_time_apply(s_w95_timeline *view, s_w95_time_track *tracks, i
     double lo = track->ordered && drag.index ? w95_time_end(item - 1) : -DBL_MAX;
     double hi = track->ordered && drag.index + 1 < track->count ? item[1].start : DBL_MAX;
 
-    if(!delta){
-        start = drag.original.min;
-        end = drag.original.max;
-    }else if(drag.mode == W95_TIME_LEFT){
+    if(delta && drag.mode == W95_TIME_LEFT){
         start = fmax(lo, w95_studio_snap(start + delta, view->snap));
-    }else if(drag.mode == W95_TIME_RIGHT){
+    }else if(delta && drag.mode == W95_TIME_RIGHT){
         end = fmin(hi, w95_studio_snap(end + delta, view->snap));
-    }else{
+    }else if(delta){
         double duration = end - start;
         start = fmax(lo, fmin(hi - duration, w95_studio_snap(start + delta, view->snap)));
         end = start + duration;
@@ -42747,8 +42750,9 @@ unsigned w95_timeline(s_w95 *ctx, const char *label, s_w95_timeline *view, s_w95
     }
 
     if(view->playhead >= view->visible.min && view->playhead <= view->visible.max){
-        int x = w95_time_x(body, view->visible, view->playhead);
-        w95_fill(ctx, (s_w95_rect){x, body.y, w95_max(1, ctx->style.focus_width), body.h}, ctx->style.accent);
+        int width = w95_max(1, ctx->style.focus_width);
+        int x = w95_min(w95_time_x(body, view->visible, view->playhead), body.x + body.w - width);
+        w95_fill(ctx, (s_w95_rect){x, body.y, width, body.h}, w95_ink(ctx->style.error, ctx->style.text));
     }
 
     if(vp.action.focused){
