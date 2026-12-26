@@ -2,6 +2,10 @@
 #ifndef W95_DIAGNOSTICS
 #define W95_DIAGNOSTICS
 #endif
+#define W95_DEMO_SCHEDULER
+#define W95_SVG
+#define W95_PDF
+#define W95_REPORT
 #define W95_IMPLEMENTATION
 #define W95_GLFW_OPENGL
 #include "../w95.h"
@@ -42,6 +46,7 @@ enum{
     CMD_RESTORE,
     CMD_STYLE_EDITOR,
     CMD_SURFACES,
+    CMD_LAB,
     CMD_ATTACH_ALL,
     CMD_RECOVER,
     CMD_DROP_OUTSIDE,
@@ -112,6 +117,11 @@ static bool demo_row_begin(s_w95 *ctx, const char *label){
 #include "demo_gallery.h"
 #include "demo_widgets.h"
 #include "demo_engineering.h"
+#if !defined(W95_NO_APPLICATION) && !defined(W95_NO_STUDIO) && !defined(W95_NO_ANALYSIS)
+#define DEMO_LAB
+#include "demo_analysis.h"
+#include "demo_framework.h"
+#endif
 #include "demo_style.h"
 #define STYLE_TITLE "Theme and style editor"
 
@@ -138,6 +148,9 @@ enum{
     DEMO_DRIVE,
     DEMO_COMPUTER,
     DEMO_STYLES,
+#ifdef DEMO_LAB
+    DEMO_FRAMEWORK,
+#endif
     DEMO_VIEW_COUNT,
     CMD_ACTIVATE = CMD_THEME + W95_THEME_CUSTOM,
     CMD_POPOUT = CMD_ACTIVATE + DEMO_VIEW_COUNT,
@@ -211,6 +224,9 @@ typedef struct{
     s_demo_widgets widgets;
     s_demo_engineering engineering;
     s_demo_surfaces surfaces;
+#ifdef DEMO_LAB
+    s_demo_lab lab;
+#endif
 #ifndef W95_NO_NODES
     s_demo_nodes nodes;
     bool nodes_open;
@@ -244,6 +260,8 @@ typedef struct{
     bool themes_smoke;
     bool gallery_smoke;
     bool surfaces_smoke;
+    bool lab_smoke;
+    const char *capture;
     float requested_scale;
     int frames;
     int result;
@@ -407,6 +425,12 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
     }
 
     switch(cmd){
+#ifdef DEMO_LAB
+        case CMD_LAB:
+            app->lab.open = true;
+            w95_window_raise(ctx, DEMO_LAB_TITLE);
+            break;
+#endif
         case CMD_SURFACES:
             app->surfaces.open = true;
             w95_window_raise(ctx, DEMO_SURFACES_TITLE);
@@ -577,6 +601,9 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
     bool can_detach = attached && w95_backend_supports_external_windows(ctx);
     bool can_position = (w95_backend_capabilities(ctx) & W95_BACKEND_POSITION) != 0;
     s_w95_menu windows[] = {
+#ifdef DEMO_LAB
+        {.label = "&Framework Lab...", .command = CMD_LAB},
+#endif
         {.label = "Presentation &surfaces...", .command = CMD_SURFACES},
         {.label = "&Activate", .children = activate, .count = attached + detached, .flags = attached + detached ? 0u : W95_MENU_DISABLED},
         {.label = "Pop &out", .children = popout, .count = attached, .flags = can_detach ? 0u : W95_MENU_DISABLED},
@@ -615,6 +642,9 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
         {.action = {.flags = W95_MENU_SEPARATOR}},
 #ifdef DEMO_IMAGE_PICKER
         {.action = {.label = "Open image...", .command = CMD_IMAGE}, .image = demo_icon(app, W95_ICON_PICTURE, 16), .tooltip = "Load a local PNG or JPEG in the image gallery"},
+#endif
+#ifdef DEMO_LAB
+        {.action = {.label = "Framework Lab", .command = CMD_LAB}, .tooltip = "Application settings, scientific analysis and developer tools"},
 #endif
         {.action = {.label = "Plot Gallery", .command = CMD_GALLERY}, .image = demo_icon(app, W95_ICON_CHART, 16), .tooltip = "Open the plot gallery"},
         {.action = {.label = "Widget Gallery", .command = CMD_WIDGETS}, .image = demo_icon(app, W95_ICON_PAGE, 16), .tooltip = "Try widgets and change their properties"},
@@ -1332,6 +1362,9 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
     demo_nodes_window(ctx, app, workspace);
 #endif
     demo_engineering(ctx, &app->engineering, workspace);
+#ifdef DEMO_LAB
+    demo_lab(ctx, &app->lab, workspace, &app->gallery.diagnostics);
+#endif
 
     if(app->gallery.diagnostics){
         s_w95_rect initial = {workspace.x + workspace.w - 370, workspace.y + 154, 360, 312};
@@ -1453,20 +1486,27 @@ static bool demo_step(s_demo_loop *loop){
     bool widget_animation = app->widgets.open && (app->widgets.page == WIDGET_ORGANIZERS || app->widgets.extended.progress_open);
     bool continuous = loop->smoke || app->gallery.diagnostics || (app->engineering.open && app->engineering.page == DEMO_GIZMO) || widget_animation || app->applied.details || gallery_animating(&app->gallery) || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
-    if(continuous || loop->settle){
+    double delay = -1;
+#ifndef W95_NO_APPLICATION
+    delay = w95_frame_delay(ctx, glfwGetTime());
+#endif
+
+    if(continuous || loop->settle || delay == 0){
         glfwPollEvents();
     }else if(demo_signal_animating(app)){
-        glfwWaitEventsTimeout(1.0 / 30.0);
+        glfwWaitEventsTimeout(delay > 0 ? fmin(delay, 1.0 / 30.0) : 1.0 / 30.0);
     }else if(loop->hover_deadline > 0){
         double remaining = loop->hover_deadline - glfwGetTime();
 
         if(remaining > 0){
-            glfwWaitEventsTimeout(remaining);
+            glfwWaitEventsTimeout(delay > 0 ? fmin(delay, remaining) : remaining);
         }
 
         if(glfwGetTime() >= loop->hover_deadline){
             loop->hover_deadline = 0;
         }
+    }else if(delay > 0){
+        glfwWaitEventsTimeout(delay);
     }else{
         glfwWaitEvents();
     }
@@ -1487,6 +1527,24 @@ static bool demo_step(s_demo_loop *loop){
     if(loop->surfaces_smoke && !demo_surfaces_smoke(loop)){
         return false;
     }
+
+#ifdef DEMO_LAB
+    if(loop->lab_smoke){
+        int frame = loop->frames / 4;
+        int n = LAB_COUNT + 4;
+
+        if(frame == n * W95_THEME_CUSTOM * 2){
+            puts("Rendered Framework Lab across themes and scales.");
+
+            return false;
+        }
+
+        app->applied.theme = (frame / n) % W95_THEME_CUSTOM;
+        scale = frame >= n * W95_THEME_CUSTOM ? 1.5f : 1.0f;
+        app->lab.page = frame % n < LAB_COUNT ? frame % n : LAB_ANALYSIS;
+        GLOB_ANALYSIS.page = frame % n < LAB_COUNT ? 0 : frame % n - LAB_COUNT + 1;
+    }
+#endif
 
     if(loop->themes_smoke){
         int pass = loop->frames / (4 * W95_THEME_CUSTOM);
@@ -1585,6 +1643,9 @@ static bool demo_step(s_demo_loop *loop){
     //<----- widgets can consume input edges while drawing the frame.
     loop->settle = !loop->frames || demo_input_changed(w95_input(ctx), old_x, old_y) || desktop.w != app->last.width || desktop.h != app->last.height;
 #endif
+#ifdef DEMO_LAB
+    demo_lab_begin(ctx, &app->lab);
+#endif
     demo_frame(ctx, app, desktop.h);
     w95_end_frame(ctx);
 #ifndef __EMSCRIPTEN__
@@ -1599,6 +1660,21 @@ static bool demo_step(s_demo_loop *loop){
     double rendered_at = glfwGetTime();
     w95_glfw_render(backend);
 #ifndef W95_NO_IMAGES
+#ifndef W95_NO_IMAGE_FILES
+    if(loop->capture && loop->frames == 5){
+        s_w95_bitmap frame = {0};
+        const char *error = NULL;
+        bool ok = w95_glfw_capture(backend, &frame, NULL, &error) && w95_image_save(loop->capture, W95_IMAGE_PNG, &frame, NULL, &error);
+        w95_bitmap_free(&frame);
+
+        if(!ok){
+            fprintf(stderr, "Capture failed. %s\n", error ? error : "Unknown error");
+            loop->result = EXIT_FAILURE;
+        }
+
+        return false;
+    }
+#endif
     if(app->gallery.export_plot){
         s_w95_bitmap frame = {0};
         s_w95_image_buffer encoded = {0};
@@ -1703,7 +1779,7 @@ static bool demo_step(s_demo_loop *loop){
     }
 #endif
 
-    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && !loop->engineering_smoke && !loop->themes_smoke && !loop->surfaces_smoke && loop->frames == smoke_frames){
+    if(loop->smoke && !loop->capture && !loop->lab_smoke && !loop->widgets_smoke && !loop->gallery_smoke && !loop->engineering_smoke && !loop->themes_smoke && !loop->surfaces_smoke && loop->frames == smoke_frames){
         printf("Rendered %zu batches, %zu vertices, %zu indices.\n", app->last.command_count, app->last.vertex_count, app->last.index_count);
         return false;
     }
@@ -1719,6 +1795,11 @@ static void demo_cleanup(s_demo_loop *loop){
 
     if(app && backend){
         w95_presentation_callback(loop->ctx, NULL, NULL);
+#ifdef DEMO_LAB
+        w95_file_drop_callback(loop->ctx, NULL, NULL);
+        w95_history_destroy(app->lab.history);
+        demo_analysis_free();
+#endif
 #ifndef W95_NO_IMAGES
         demo_images_destroy(&app->widgets.images);
 #endif
@@ -1898,6 +1979,9 @@ static int demo_run(int argc, char **argv){
     bool layouts_open = false, focus_open = false;
     bool styles_open = false;
     bool surfaces_open = false;
+#ifdef DEMO_LAB
+    int lab_page = -1;
+#endif
     int theme = W95_THEME_CLASSIC;
 #ifndef W95_NO_TRUETYPE
     bool fonts_open = false;
@@ -1925,6 +2009,23 @@ static int demo_run(int argc, char **argv){
             }
 
             theme = value[0] - '0';
+#if !defined(W95_NO_IMAGES) && !defined(W95_NO_IMAGE_FILES)
+        }else if(!strcmp(argv[i], "--capture") && i + 1 < argc){
+            loop.capture = argv[++i];
+            loop.smoke = true;
+#endif
+#ifdef DEMO_LAB
+        }else if(!strcmp(argv[i], "--lab")){
+            lab_page = LAB_SETTINGS;
+        }else if(!strcmp(argv[i], "--lab-smoke")){
+            lab_page = LAB_SETTINGS;
+            loop.lab_smoke = loop.smoke = true;
+        }else if(!strcmp(argv[i], "--inspect")){
+            lab_page = LAB_INSPECT;
+        }else if(!strcmp(argv[i], "--analysis") || !strcmp(argv[i], "--volume")){
+            lab_page = LAB_ANALYSIS;
+            GLOB_ANALYSIS.page = !strcmp(argv[i], "--volume") ? 3 : 0;
+#endif
         }else if(!strcmp(argv[i], "--styles")){
             styles_open = true;
         }else if(!strcmp(argv[i], "--surfaces")){
@@ -1989,7 +2090,7 @@ static int demo_run(int argc, char **argv){
                 return EXIT_FAILURE;
             }
         }else{
-            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..%d] [--styles] [--surfaces] [--surfaces-smoke] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0], W95_THEME_CUSTOM - 1);
+            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..%d] [--lab|--analysis|--volume|--inspect|--lab-smoke] [--capture PNG] [--styles] [--surfaces] [--surfaces-smoke] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0], W95_THEME_CUSTOM - 1);
             return EXIT_FAILURE;
         }
     }
@@ -2173,6 +2274,13 @@ static int demo_run(int argc, char **argv){
         app->widgets.page = WIDGET_SHEET;
     }
 
+#ifdef DEMO_LAB
+    if(lab_page >= 0){
+        app->lab.open = true;
+        app->lab.page = lab_page;
+        glfwSetWindowSize(window, 1120, 812);
+    }
+#endif
     demo_surfaces_init(app, surfaces_open);
     loop.last_frame = glfwGetTime();
     loop.result = EXIT_SUCCESS;

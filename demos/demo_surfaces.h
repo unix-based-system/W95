@@ -44,6 +44,9 @@ static void demo_surfaces_init(s_demo *app, bool open){
     views[DEMO_DRIVE] = (s_demo_view){.title = DRIVE_TITLE, .example = "4,096 files", .open = &app->drive};
     views[DEMO_COMPUTER] = (s_demo_view){.title = COMPUTER_TITLE, .example = "Desktop icons", .open = &app->computer};
     views[DEMO_STYLES] = (s_demo_view){.title = STYLE_TITLE, .example = "Themes", .open = &app->style_open};
+#ifdef DEMO_LAB
+    views[DEMO_FRAMEWORK] = (s_demo_view){.title = DEMO_LAB_TITLE, .example = "App tools", .open = &app->lab.open};
+#endif
     s->table = (s_w95_table_state){DEMO_SIGNAL, 0, -1, false};
     s->columns[0] = (s_w95_column){"Window", W95_COL_WEIGHT, 1, 0};
     s->columns[1] = (s_w95_column){"Example", W95_COL_FIXED, 124, 0};

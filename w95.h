@@ -18711,6 +18711,11 @@ static void w95_window_drag(s_w95 *ctx, int slot, s_w95_rect r){
         hit = w95_window_grip(ctx, win, r);
     }
 
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    if(ctx->observer && !ctx->described){
+        w95_describe_next(ctx, W95_SKIN_WINDOW, win->caption, NULL, NULL);
+    }
+#endif
     s_w95_id id = w95_id(ctx, "##frame-drag");
     s_w95_action action = w95_interact(ctx, id, hit, false);
 
@@ -18952,6 +18957,11 @@ static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, 
 
         right -= size;
         s_w95_rect button = {right, r.y + 2, size, w95_max(1, r.h - 4)};
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+        if(ctx->observer && !ctx->described){
+            w95_describe_next(ctx, W95_SKIN_WINDOW_BUTTON, ids[i] + 2, NULL, title);
+        }
+#endif
         s_w95_id id = w95_id(ctx, ids[i]);
         s_w95_action action = w95_interact(ctx, id, button, false);
         bool restored = (i == 1 && win->maximized) || (i == 2 && win->minimized);
@@ -28642,6 +28652,11 @@ static int w95_command_button(s_w95 *ctx, s_w95_rect rect, const s_w95_tool *too
     ctx->disabled |= (item->flags & W95_MENU_DISABLED) != 0;
     int arrow_w = split ? w95_min(rect.w, ctx->style.scrollbar) : 0;
     s_w95_rect main = {rect.x, rect.y, rect.w - arrow_w, rect.h};
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    if(ctx->observer && !ctx->described){
+        w95_describe_next(ctx, W95_SKIN_BUTTON, caption, (item->flags & W95_MENU_CHECKED) ? "on" : NULL, tool->tooltip);
+    }
+#endif
     s_w95_action a = w95_interact(ctx, w95_id(ctx, "default"), main, true);
     w95_fill(ctx, main, ctx->style.face);
     w95_bevel(ctx, main, a.held || (item->flags & W95_MENU_CHECKED));

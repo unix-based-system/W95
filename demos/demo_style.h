@@ -265,6 +265,11 @@ static void demo_style_preview(s_w95 *ctx, s_demo_style *s){
     static const char *sources[] = {"Input A", "Input B", "Differential"};
     s_w95_style *style = &s->current.file.style;
     w95_checkbox(ctx, "Custom switch and slider skins", &s->skins);
+#ifndef W95_NO_APPLICATION
+    char contrast[112];
+    snprintf(contrast, sizeof(contrast), "Text contrast %.2f to 1     Selection %.2f to 1", w95_contrast(style->text, style->face), w95_contrast(style->selection_text, style->selection));
+    w95_label(ctx, contrast);
+#endif
 
     if(!w95_style_push(ctx, style)){
         return;

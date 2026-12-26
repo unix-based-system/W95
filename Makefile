@@ -260,3 +260,7 @@ clean: clean-application
 .PHONY: clean-application
 clean-application:
 	$(RM) $(BUILD)/test-application $(BUILD)/test-studio $(BUILD)/test-drawing $(BUILD)/test-analysis
+
+.PHONY: lab-smoke
+lab-smoke: $(BUILD)/demo
+	$< --lab-smoke
