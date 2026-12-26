@@ -52,7 +52,7 @@ The save step uses the optional PNG encoder and file API. The bitmap borrows the
 
 ## CPU benchmark
 
-The original header at `f02dbc3` had no general-purpose CPU renderer. As a local baseline, the first software implementation (`f1ebb88`) visited 3,992,659 triangle bounding-box pixels on the 1440 × 1040 fixture and shaded 529,607. The covered triangles all had constant UVs. Restricting wide scans to conservative row spans and sampling constant UVs once per triangle yielded the following measurements on an i7-7700K with GCC 15.2, C99, `-O2 -UNDEBUG`, 25 repetitions per size, no supersampling, same Modern Light fixture and benchmark source.
+The original header at `f02dbc3` had no general-purpose CPU renderer. As a local baseline, the first software implementation (`0c5030c`) visited 3,992,659 triangle bounding-box pixels on the 1440 × 1040 fixture and shaded 529,607. The covered triangles all had constant UVs. Restricting wide scans to conservative row spans and sampling constant UVs once per triangle yielded the following measurements on an i7-7700K with GCC 15.2, C99, `-O2 -UNDEBUG`, 25 repetitions per size, no supersampling, same Modern Light fixture and benchmark source.
 
 | Target | Triangles | First software version | Bounded scanlines | Net additional warm bytes |
 | --- | ---: | ---: | ---: | ---: |
@@ -117,7 +117,7 @@ while(running){
 w95_sdl3_detach(host);
 ```
 
-- The adapter enables text input, installs native clipboard callbacks, and changes system cursors where available. Detach before destroying the window or GUI. Detach restores the previous clipboard hooks and stops text input if it started it.
+- The adapter enables text input, installs native clipboard callbacks, and changes system cursors where available. Use one input host and renderer per context. Finish event callbacks before detaching, then destroy the window and GUI. Detach restores the previous clipboard hooks and stops text input if it started it.
 - `w95_sdl3_drop` receives a borrowed file path during event dispatch. Copy it for later use. `w95_sdl3_dialog` dispatches asynchronous open, save or folder dialogs using SDL's callback contract. A true return means the request was dispatched. The callback may run on another thread. Copy borrowed paths and marshal results to the UI thread, treating a null list as failure and a null first entry as cancellation.
 - Enumerate zero-based usable display rectangles and scale factors with `w95_sdl3_monitor`. It returns false for invalid or unavailable displays. `w95_sdl3_attention` returns the result of a brief window flash request. Use SDL's `SDL_OpenURL` directly for trusted URLs. Service availability depends on the active SDL video driver.
 - `make test-sdl3` exercises the SDL dummy video driver including resize, input, window focus changes, file-drop dispatch and framebuffer presentation. Real desktop dialogs and clipboard contents are outside that test.

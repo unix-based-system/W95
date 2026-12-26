@@ -6599,6 +6599,12 @@ struct s_w95{
     e_w95_mouse active_button;
     s_w95_allocator allocator;
     s_w95_platform platform;
+#ifdef W95_SOFTWARE
+    s_w95_software *software;
+#endif
+#ifdef W95_SDL3
+    s_w95_sdl3 *sdl3;
+#endif
     s_w95_style style;
     s_w95_input input;
     const char *error;
@@ -13092,7 +13098,11 @@ void w95_set_disabled(s_w95 *ctx, bool disabled){ ctx->disabled = disabled; }
 
 /*========================================================================*/
 
-void w95_set_cursor(s_w95 *ctx, e_w95_cursor cursor){ ctx->cursor = cursor; }
+void w95_set_cursor(s_w95 *ctx, e_w95_cursor cursor){
+    if(ctx){
+        ctx->cursor = (unsigned)cursor < W95_CURSOR_COUNT ? cursor : W95_CURSOR_ARROW;
+    }
+}
 
 /*========================================================================*/
 
@@ -66600,6 +66610,17 @@ bool w95_nodes_export(s_w95_nodes *editor, const char *path, e_w95_nodes_format 
 
 #endif
 
+#if defined(W95_SOFTWARE) || defined(W95_VECTOR)
+
+/*========================================================================*/
+
+static bool w95_draw_arrays_valid(s_w95_draw_data draw){
+    return draw.command_count <= SIZE_MAX / sizeof(*draw.commands) && draw.index_count <= SIZE_MAX / sizeof(*draw.indices) &&
+           draw.vertex_count <= SIZE_MAX / sizeof(*draw.vertices) && (!draw.command_count || draw.commands) &&
+           (!draw.index_count || draw.indices) && (!draw.vertex_count || draw.vertices);
+}
+#endif
+
 #ifdef W95_SOFTWARE
 
 typedef struct{
@@ -66708,7 +66729,7 @@ static bool w95_sw_surface(void *user, s_w95_texture *texture, int width, int he
 /*========================================================================*/
 
 s_w95_software *w95_software_create(s_w95 *ctx){
-    if(!ctx){
+    if(!ctx || ctx->software){
         return NULL;
     }
 
@@ -66737,6 +66758,7 @@ s_w95_software *w95_software_create(s_w95 *ctx){
         return NULL;
     }
 
+    ctx->software = sw;
     w95_surface_renderer(ctx, w95_sw_surface, sw);
     w95_bind_icon_atlas(ctx, sw->icons);
 
@@ -66754,8 +66776,12 @@ void w95_software_destroy(s_w95_software *sw){
 
     if(ctx->surface_user == sw && ctx->surface_renderer == w95_sw_surface){
         w95_surface_renderer(ctx, NULL, NULL);
+    }
 
-        if(ctx->icon_atlas == sw->icons){
+    if(ctx->software == sw){
+        ctx->software = NULL;
+
+        if(!ctx->surface_renderer && ctx->icon_atlas == sw->icons){
             w95_bind_icon_atlas(ctx, 0);
         }
     }
@@ -67137,7 +67163,7 @@ static bool w95_sw_draw(s_w95_software *sw, s_w95_draw_data draw, s_w95_framebuf
 bool w95_software_render(s_w95_software *sw, s_w95_draw_data draw, s_w95_framebuffer f, const s_w95_rect *damage, bool antialias){
     if(!sw || !f.pixels || f.width <= 0 || f.height <= 0 || f.stride / 4u < (size_t)f.width || f.stride > SIZE_MAX / f.height ||
        (f.format != W95_FRAME_RGBA && f.format != W95_FRAME_BGRA) || draw.width <= 0 || draw.height <= 0 ||
-       (draw.command_count && !draw.commands) || (draw.index_count && !draw.indices) || (draw.vertex_count && !draw.vertices)){
+       !w95_draw_arrays_valid(draw)){
         return false;
     }
 
@@ -67658,7 +67684,7 @@ static bool w95_sdl3_display(void *user, int index, s_w95_rect *bounds, float *s
 /*========================================================================*/
 
 s_w95_sdl3 *w95_sdl3_attach(SDL_Window *window, s_w95 *ctx){
-    if(!window || !ctx){
+    if(!window || !ctx || ctx->sdl3){
         return NULL;
     }
 
@@ -67687,6 +67713,7 @@ s_w95_sdl3 *w95_sdl3_attach(SDL_Window *window, s_w95 *ctx){
         b->cursors[i] = SDL_CreateSystemCursor(cursors[i]);
     }
 
+    ctx->sdl3 = b;
     b->host.input.unfocused = !(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
     b->host.x = b->host.y = -1;
     b->started = !SDL_TextInputActive(window) && SDL_StartTextInput(window);
@@ -67797,14 +67824,18 @@ void w95_sdl3_event(s_w95_sdl3 *b, const SDL_Event *e){
             host->input.text[used] = 0;
             break;
         }
-        case SDL_EVENT_DROP_FILE:
+        case SDL_EVENT_DROP_FILE:{
+            w95_sdl3_drop_fn drop = b->drop;
+            void *user = b->user;
 #ifndef W95_NO_APPLICATION
             w95_file_dropped(b->ctx, e->drop.data);
 #endif
-            if(b->drop && e->drop.data){
-                b->drop(b->user, e->drop.data);
+
+            if(drop && e->drop.data){
+                drop(user, e->drop.data);
             }
             break;
+        }
         default: break;
     }
 }
@@ -67877,6 +67908,7 @@ void w95_sdl3_detach(s_w95_sdl3 *b){
         }
     }
 
+    b->ctx->sdl3 = NULL;
     SDL_free(b->clipboard);
     w95_host_destroy(&b->host);
     w95_release(b->ctx, b, sizeof(*b));
@@ -68310,8 +68342,10 @@ static int w95_replay_clip(s_w95_vertex *points, int n, const s_w95_point *clip,
 /*========================================================================*/
 
 bool w95_draw_replay(s_w95 *ctx, s_w95_draw_data draw, s_w95_affine transform, const s_w95_point *clip, int count){
-    if(!ctx || !ctx->in_frame || !w95_affine_finite(transform) || (draw.command_count && (!draw.commands || !draw.indices || !draw.vertices || draw.vertices == ctx->draw.vertices)) ||
-       (count && (!clip || count < 3 || count > 64))){
+    if(!ctx || !ctx->in_frame || !w95_affine_finite(transform) || !w95_draw_arrays_valid(draw) || (count && (!clip || count < 3 || count > 64))){
+        return false;
+    }
+    if(draw.command_count && (!draw.indices || !draw.vertices || draw.vertices == ctx->draw.vertices || draw.indices == ctx->draw.indices || draw.commands == ctx->draw.commands)){
         return false;
     }
 
@@ -68902,7 +68936,7 @@ static bool w95_print_image(FILE *file, bool pdf, s_w95_software *paper, s_w95_t
 /*========================================================================*/
 
 static bool w95_print_draw(FILE *file, bool pdf, s_w95_software *paper, s_w95_draw_data draw, bool fallback){
-    if(!paper || !file || draw.width <= 0 || draw.height <= 0 || (draw.command_count && (!draw.commands || !draw.indices || !draw.vertices))){
+    if(!paper || !file || draw.width <= 0 || draw.height <= 0 || !w95_draw_arrays_valid(draw) || (draw.command_count && (!draw.indices || !draw.vertices))){
         return false;
     }
 

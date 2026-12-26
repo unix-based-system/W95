@@ -65,6 +65,9 @@ static void pixels(s_w95 *ctx, s_w95_software *sw){
     assert(!w95_software_render(sw, draw, frame, NULL, false));
     cmd.first = SIZE_MAX;
     assert(!w95_software_render(sw, draw, frame, NULL, false));
+    draw.index_count = SIZE_MAX;
+    cmd.first = SIZE_MAX - 6;
+    assert(!w95_software_render(sw, draw, frame, NULL, false));
 }
 
 /*========================================================================*/
@@ -211,8 +214,10 @@ int main(int argc, char **argv){
     assert(ctx);
     size_t before = w95_memory_used(ctx);
     s_w95_software *sw = w95_software_create(ctx);
-    assert(sw);
+    assert(sw && !w95_software_create(ctx));
+    w95_surface_renderer(ctx, NULL, NULL);
     w95_software_destroy(sw);
+    assert(!w95_stock_icon(ctx, W95_ICON_SAVE, 16, 1).texture);
     assert(before == w95_memory_used(ctx));
     sw = w95_software_create(ctx);
     assert(sw);

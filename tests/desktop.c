@@ -20,6 +20,7 @@ static void test_sdl3(s_w95 *ctx){
     SDL_WindowID id = SDL_GetWindowID(window);
     s_w95_sdl3 *host = w95_sdl3_attach(window, ctx);
     assert(host && w95_sdl3_renderer(host));
+    assert(!w95_sdl3_attach(window, ctx));
     int dropped = 0;
     w95_sdl3_drop(host, drop, &dropped);
 #ifndef W95_NO_APPLICATION
@@ -41,6 +42,8 @@ static void test_sdl3(s_w95 *ctx){
     assert(in->mx == 10 && in->my == 12 && in->pressed[0] && in->released[0] && !in->down[0]);
     assert(!strcmp(in->text, "naïve"));
     w95_button(ctx, "Measure");
+    w95_set_cursor(ctx, W95_CURSOR_COUNT);
+    assert(w95_cursor(ctx) == W95_CURSOR_ARROW);
     w95_end_frame(ctx);
     assert(w95_sdl3_present(host));
     assert(SDL_SetWindowSize(window, 480, 360));
