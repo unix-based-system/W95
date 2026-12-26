@@ -155,7 +155,50 @@ static void test_invalid(s_w95 *ctx){
 
 /*========================================================================*/
 
-int main(void){
+static void test_high_contrast(s_w95 *ctx, const char *path){
+    FILE *source = fopen(path, "rb");
+    char data[4096];
+    char message[128];
+    s_w95_theme_file theme;
+
+    assert(source);
+    size_t bytes = fread(data, 1, sizeof(data), source);
+    assert(bytes && feof(source) && !ferror(source));
+    assert(!fclose(source));
+    assert(w95_theme_import(ctx, data, bytes, &theme, message, sizeof(message)));
+    assert(!*message && !strcmp(theme.name, "High Contrast") && theme.base == W95_THEME_MODERN_DARK);
+
+    const s_w95_style *s = &theme.style;
+    assert(s->reduce_motion && s->disabled_opacity == 1 && s->focus_width >= 2);
+    assert(s->check_mode == W95_CHECK_FLAT && s->selection == s->accent);
+#ifndef W95_NO_APPLICATION
+    assert(w95_contrast(s->text, s->face) >= 7);
+    assert(w95_contrast(s->text, s->input) >= 7);
+    assert(w95_contrast(s->text, s->alternate) >= 7);
+    assert(w95_contrast(s->disabled, s->button_disabled) >= 7);
+    assert(w95_contrast(s->button_text, s->button) >= 7);
+    assert(w95_contrast(s->button_text, s->button_hover) >= 7);
+    assert(w95_contrast(s->button_text, s->button_active) >= 7);
+    assert(w95_contrast(s->selection_text, s->selection) >= 7);
+    assert(w95_contrast(s->title_text, s->title) >= 7);
+    assert(w95_contrast(s->inactive_text, s->inactive_title) >= 7);
+    assert(w95_contrast(s->tooltip_text, s->tip) >= 7);
+    assert(w95_contrast(s->link, s->face) >= 7);
+    assert(w95_contrast(s->code_comment, s->field) >= 7);
+    assert(w95_contrast(s->plot_label, s->plot_background) >= 7);
+    assert(w95_contrast(s->plot_legend_text, s->plot_legend) >= 7);
+    assert(w95_contrast(s->focus, s->face) >= 3);
+    assert(w95_contrast(s->focus, s->button_hover) >= 3);
+    assert(w95_contrast(s->focus, s->selection) >= 3);
+    assert(w95_contrast(s->border_color, s->check) >= 3);
+    assert(w95_contrast(s->check_mark, s->accent) >= 3);
+    assert(w95_contrast(s->scroll_thumb, s->scroll_track) >= 3);
+#endif
+}
+
+/*========================================================================*/
+
+int main(int argc, char **argv){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
     w95_style(ctx)->padding = 31;
@@ -164,6 +207,7 @@ int main(void){
         test_roundtrip(ctx, id);
     }
 
+    test_high_contrast(ctx, argc > 1 ? argv[1] : "docs/themes/high-contrast.ini");
     test_partial(ctx);
     test_invalid(ctx);
 
