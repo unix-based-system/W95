@@ -911,6 +911,34 @@ void w95_end_frame(s_w95 *ctx);
 s_w95_draw_data w95_draw_data(const s_w95 *ctx);
 size_t w95_memory_used(const s_w95 *ctx);
 
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+typedef struct{
+    s_w95_id id;
+    s_w95_id window;
+    s_w95_id parent;
+    s_w95_rect bounds;
+    s_w95_rect clip;
+    s_w95_rect container;
+    s_w95_layout_hint hint;
+    s_w95_action action;
+    int layer;
+    int depth;
+    int theme;
+    size_t overrides;
+    bool duplicate;
+    e_w95_skin_kind kind;
+    char name[96];
+    char value[96];
+    char description[128];
+} s_w95_widget_info;
+
+typedef void (*w95_widget_observer_fn)(void *user, const s_w95_widget_info *item, const s_w95_style *style);
+
+//<----- receives snapshots at interaction time. copy before returning and never reenter submission.
+void w95_observe(s_w95 *ctx, w95_widget_observer_fn observer, void *user);
+void w95_describe_next(s_w95 *ctx, e_w95_skin_kind kind, const char *name, const char *value, const char *description);
+#endif
+
 #ifdef W95_DIAGNOSTICS
 typedef struct{
     size_t interactions;
@@ -923,7 +951,44 @@ typedef struct{
     size_t scene_rejected;
     size_t scene_triangles;
     size_t scene_hits;
+    size_t peak_bytes;
+    size_t windows;
+    size_t vertices;
 } s_w95_frame_stats;
+
+typedef struct{
+    s_w95_widget_info *items;
+    size_t capacity;
+    size_t count;
+    size_t dropped;
+    size_t duplicates;
+    size_t invalid;
+    s_w95_id selected;
+    s_w95_style *style;
+} s_w95_widget_capture;
+
+//<----- attach as the observer. reset per-frame counts before each new capture.
+void w95_capture_widget(void *user, const s_w95_widget_info *item, const s_w95_style *style);
+void w95_inspection_overlay(s_w95 *ctx, const s_w95_widget_info *item);
+
+typedef struct{
+    double samples[120];
+    size_t count;
+    unsigned skipped;
+} s_w95_frame_history;
+
+typedef struct{
+    double minimum;
+    double average;
+    double maximum;
+    double p50;
+    double p95;
+    double p99;
+} s_w95_percentiles;
+
+bool w95_frame_sample(s_w95_frame_history *history, double ms, unsigned period);
+bool w95_frame_percentiles(const s_w95_frame_history *history, s_w95_percentiles *out);
+size_t w95_frame_csv(const s_w95_frame_stats *stats, double frame_ms, char *out, size_t capacity);
 
 //<----- counters and host timings refer to the last completed frame.
 s_w95_frame_stats w95_frame_stats(const s_w95 *ctx);
@@ -6169,6 +6234,13 @@ typedef struct{
 } s_w95_tree_gap;
 
 struct s_w95{
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    w95_widget_observer_fn observer;
+    void *observer_user;
+    s_w95_id named_id;
+    bool described;
+    s_w95_widget_info info;
+#endif
 #ifdef W95_DIAGNOSTICS
     s_w95_frame_stats current_stats;
     s_w95_frame_stats last_stats;
@@ -6434,6 +6506,11 @@ static void *w95_allocate(s_w95 *ctx, size_t bytes){
 
     if(ptr){
         ctx->memory += bytes;
+#ifdef W95_DIAGNOSTICS
+        if(ctx->current_stats.peak_bytes < ctx->memory){
+            ctx->current_stats.peak_bytes = ctx->memory;
+        }
+#endif
 #ifdef W95_DIAGNOSTICS
         ++ctx->current_stats.allocations;
 #endif
@@ -10288,6 +10365,11 @@ s_w95_font w95_font_load_memory(s_w95 *ctx, const void *data, size_t bytes, cons
         }
 
         ctx->memory += bytes;
+#ifdef W95_DIAGNOSTICS
+        if(ctx->current_stats.peak_bytes < ctx->memory){
+            ctx->current_stats.peak_bytes = ctx->memory;
+        }
+#endif
     }
 
     strcpy(entry->name, name);
@@ -12722,6 +12804,94 @@ static s_w95_occurrence *w95_occ_slot(s_w95_occurrence *slots, size_t cap, s_w95
     return slots + i;
 }
 
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+
+/*========================================================================*/
+
+static void w95_info_copy(char *out, size_t capacity, const char *text, size_t bytes){
+    if(!text){
+        out[0] = 0;
+
+        return;
+    }
+
+    if(bytes >= capacity){
+        bytes = capacity - 1;
+
+        while(bytes && ((unsigned char)text[bytes] & 0xc0u) == 0x80u){
+            --bytes;
+        }
+    }
+
+    memcpy(out, text, bytes);
+    out[bytes] = 0;
+}
+
+/*========================================================================*/
+
+void w95_observe(s_w95 *ctx, w95_widget_observer_fn observer, void *user){
+    if(ctx){
+        ctx->observer = observer;
+        ctx->observer_user = user;
+        ctx->described = false;
+        ctx->named_id = 0;
+    }
+}
+
+/*========================================================================*/
+
+void w95_describe_next(s_w95 *ctx, e_w95_skin_kind kind, const char *name, const char *value, const char *description){
+    if(!ctx || !ctx->observer){
+        return;
+    }
+
+    s_w95_widget_info *info = &ctx->info;
+    info->kind = kind;
+    w95_info_copy(info->name, sizeof(info->name), name, name ? strlen(name) : 0);
+    w95_info_copy(info->value, sizeof(info->value), value, value ? strlen(value) : 0);
+    w95_info_copy(info->description, sizeof(info->description), description, description ? strlen(description) : 0);
+    ctx->described = true;
+}
+
+/*========================================================================*/
+
+static void w95_info_hint(s_w95 *ctx, e_w95_skin_kind kind, const char *value){
+    if(ctx->observer && !ctx->described){
+        ctx->info.kind = kind;
+        w95_info_copy(ctx->info.value, sizeof(ctx->info.value), value, value ? strlen(value) : 0);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_info_emit(s_w95 *ctx, s_w95_id id, s_w95_rect r, s_w95_action a){
+    s_w95_widget_info *info = &ctx->info;
+    s_w95_layout *layout = &ctx->layouts[ctx->layout_depth - 1];
+    info->id = id;
+    info->window = ctx->owner;
+    info->parent = layout->key ? layout->key : ctx->path[ctx->id_depth - 1];
+    info->bounds = r;
+    info->clip = ctx->clip;
+    info->container = layout->bounds;
+    info->action = a;
+    info->layer = ctx->layer;
+    info->depth = ctx->layout_depth;
+    info->theme = ctx->theme;
+    info->overrides = ctx->style_count;
+
+    if(!ctx->described && id != ctx->named_id){
+        info->name[0] = 0;
+    }
+
+    ctx->observer(ctx->observer_user, info, &ctx->style);
+    info->kind = W95_SKIN_COUNT;
+    info->value[0] = 0;
+    info->description[0] = 0;
+    ctx->described = false;
+    ctx->named_id = 0;
+}
+#endif
+
 /*========================================================================*/
 
 s_w95_id w95_id(s_w95 *ctx, const char *label){
@@ -12768,7 +12938,16 @@ s_w95_id w95_id(s_w95 *ctx, const char *label){
         ++ctx->occurrence_count;
     }
 
-    return w95_mix(id + slot->count++);
+    s_w95_id result = w95_mix(id + slot->count++);
+
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    if(ctx->observer && !ctx->described){
+        ctx->named_id = result;
+        w95_info_copy(ctx->info.name, sizeof(ctx->info.name), label, label ? w95_visible(label) : 0);
+    }
+#endif
+
+    return result;
 }
 
 /*========================================================================*/
@@ -14290,6 +14469,11 @@ static s_w95_rect w95_submit_slot(s_w95 *ctx, s_w95_layout_hint hint, bool conta
     scope->has_selection = false;
     scope->hint = (s_w95_layout_hint){0};
     scope->last = rect;
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    if(ctx->observer){
+        ctx->info.hint = hint;
+    }
+#endif
 
     return rect;
 }
@@ -15051,6 +15235,12 @@ static s_w95_action w95_interact_masked(s_w95 *ctx, s_w95_id id, s_w95_rect r, b
             ctx->wm.discard_mouse = true;
         }
 
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+        if(ctx->observer){
+            w95_info_emit(ctx, id, r, a);
+        }
+#endif
+
         return a;
     }
 
@@ -15123,6 +15313,12 @@ static s_w95_action w95_interact_masked(s_w95 *ctx, s_w95_id id, s_w95_rect r, b
             }
         }
     }
+
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    if(ctx->observer){
+        w95_info_emit(ctx, id, r, a);
+    }
+#endif
 
     return a;
 }
@@ -15233,7 +15429,14 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
     W95_ASSERT(ctx && !ctx->in_frame);
 
 #ifdef W95_DIAGNOSTICS
-    ctx->current_stats = (s_w95_frame_stats){0};
+    ctx->current_stats = (s_w95_frame_stats){.peak_bytes = ctx->current_stats.peak_bytes};
+#endif
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    if(ctx->observer){
+        ctx->described = false;
+        ctx->named_id = 0;
+        ctx->info = (s_w95_widget_info){.kind = W95_SKIN_COUNT};
+    }
 #endif
 
     if(ctx->fonts && ctx->fonts->discard){
@@ -15451,9 +15654,15 @@ void w95_end_frame(s_w95 *ctx){
     }
 
 #ifdef W95_DIAGNOSTICS
+    for(int i = 0; i < ctx->wm.count; ++i){
+        const s_w95_window_state *w = &ctx->wm.windows[i];
+        ctx->current_stats.windows += w->initialized && !w->minimized && w->seen == ctx->wm.frame;
+    }
+
     ctx->current_stats.bytes = ctx->memory;
     ctx->current_stats.commands += ctx->draw.command_count;
     ctx->current_stats.triangles += ctx->draw.index_count / 3u;
+    ctx->current_stats.vertices += ctx->draw.vertex_count;
     ctx->last_stats = ctx->current_stats;
 #endif
 
@@ -17348,6 +17557,7 @@ static void w95_window_leave(s_w95 *ctx){
 #ifdef W95_DIAGNOSTICS
         ctx->current_stats.commands += ctx->draw.command_count;
         ctx->current_stats.triangles += ctx->draw.index_count / 3u;
+        ctx->current_stats.vertices += ctx->draw.vertex_count;
 #endif
         s_w95_draw_list main = view->draw;
         view->draw = ctx->draw;
@@ -20612,6 +20822,9 @@ static bool w95_widget_button(s_w95 *ctx, const char *label, e_w95_button_kind k
         .y = {.preferred = height, .policy = W95_SIZE_FIXED}
     };
     item.bounds = w95_submit_hint(ctx, hint, false);
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    w95_info_hint(ctx, item.kind, toggle ? (*toggle ? "on" : "off") : NULL);
+#endif
     s_w95_action a = w95_interact(ctx, item.id, item.bounds, true);
     bool appearing = ctx->wm.current >= 0 && ctx->wm.windows[ctx->wm.current].appearing;
     bool keys = !a.disabled && !appearing && !ctx->active && w95_wm_keys(ctx) && w95_focus_registered(ctx, ctx->last_widget);
@@ -20860,6 +21073,9 @@ static bool w95_widget_choice(s_w95 *ctx, const char *label, int value, const in
         return false;
     }
 
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    w95_info_hint(ctx, item.kind, value == 2 ? "mixed" : value ? "on" : "off");
+#endif
     s_w95_action a = w95_interact(ctx, id, r, true);
     s_w95_rect mark = {r.x, r.y + (r.h - d) / 2, width, d};
 
@@ -21244,6 +21460,13 @@ bool w95_slider(s_w95 *ctx, const char *label, float *value, float minimum, floa
         return false;
     }
 
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    if(ctx->observer){
+        char text[48];
+        snprintf(text, sizeof(text), "%.9g", *value);
+        w95_info_hint(ctx, W95_SKIN_SLIDER, text);
+    }
+#endif
     s_w95_action a = w95_interact(ctx, item.id, r, true);
     int span = w95_max(1, r.w - thumb);
     double range = (double)maximum - minimum;
@@ -24656,6 +24879,9 @@ static bool w95_widget_edit(s_w95 *ctx, s_w95_id id, s_w95_rect r, char *buf, si
         bar = (s_w95_rect){r.x + r.w, r.y, scrollbar, r.h};
     }
 
+#if defined(W95_DIAGNOSTICS) || !defined(W95_NO_APPLICATION)
+    w95_info_hint(ctx, W95_SKIN_INPUT, masked || !end ? NULL : buf);
+#endif
     s_w95_action a = w95_interact(ctx, id, r, true);
     w95_focus_editor(ctx, id, multiline);
     *focused = a.focused;
@@ -53030,10 +53256,132 @@ bool w95_sparkline(s_w95 *ctx, const char *label, s_w95_xy data, s_w95_color col
 }
 
 #ifdef W95_DIAGNOSTICS
-typedef struct{
-    double samples[120];
-    size_t count;
-} s_w95_frame_history;
+
+/*========================================================================*/
+
+void w95_capture_widget(void *user, const s_w95_widget_info *item, const s_w95_style *style){
+    s_w95_widget_capture *capture = user;
+
+    if(!capture || !item){
+        return;
+    }
+
+    if(item->id == capture->selected && capture->style && style){
+        *capture->style = *style;
+    }
+
+    if(capture->count >= capture->capacity || !capture->items){
+        ++capture->dropped;
+
+        return;
+    }
+
+    s_w95_widget_info *entry = capture->items + capture->count;
+    *entry = *item;
+
+    if(item->bounds.w < 0 || item->bounds.h < 0 || item->clip.w < 0 || item->clip.h < 0){
+        ++capture->invalid;
+    }
+
+    for(size_t i = 0; i < capture->count; ++i){
+        s_w95_widget_info *old = capture->items + i;
+
+        if(old->id == item->id && old->window == item->window){
+            old->duplicate = entry->duplicate = true;
+            ++capture->duplicates;
+            break;
+        }
+    }
+
+    ++capture->count;
+}
+
+/*========================================================================*/
+
+void w95_inspection_overlay(s_w95 *ctx, const s_w95_widget_info *item){
+    if(!ctx || !ctx->in_frame || !item || ctx->wm.in_popup){
+        return;
+    }
+
+    w95_overlay_begin(ctx, ctx->wm.desktop);
+    w95_outline(ctx, item->container, ctx->style.disabled);
+    w95_outline(ctx, item->clip, ctx->style.link);
+    w95_outline(ctx, w95_intersection(item->bounds, item->clip), item->duplicate ? ctx->style.error : ctx->style.accent);
+    w95_overlay_end(ctx);
+}
+
+/*========================================================================*/
+
+bool w95_frame_sample(s_w95_frame_history *history, double ms, unsigned period){
+    if(!history || !isfinite(ms) || ms <= 0 || history->count > sizeof(history->samples) / sizeof(history->samples[0])){
+        return false;
+    }
+
+    if(period > 1 && ++history->skipped < period){
+        return false;
+    }
+
+    history->skipped = 0;
+
+    if(history->count == sizeof(history->samples) / sizeof(history->samples[0])){
+        --history->count;
+        memmove(history->samples, history->samples + 1, history->count * sizeof(history->samples[0]));
+    }
+
+    history->samples[history->count++] = ms;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_frame_percentiles(const s_w95_frame_history *history, s_w95_percentiles *out){
+    if(!history || !out || !history->count || history->count > sizeof(history->samples) / sizeof(history->samples[0])){
+        return false;
+    }
+
+    double ordered[sizeof(history->samples) / sizeof(history->samples[0])];
+    double average = 0;
+    size_t n = history->count;
+
+    for(size_t i = 0; i < n; ++i){
+        size_t j = i;
+        double value = history->samples[i];
+
+        if(!isfinite(value) || value <= 0){
+            return false;
+        }
+
+        average += (value - average) / (double)(i + 1);
+
+        while(j && ordered[j - 1] > value){
+            ordered[j] = ordered[j - 1];
+            --j;
+        }
+
+        ordered[j] = value;
+    }
+
+    *out = (s_w95_percentiles){ordered[0], average, ordered[n - 1], ordered[(n - 1) / 2], ordered[(95 * n - 1) / 100], ordered[(99 * n - 1) / 100]};
+
+    return true;
+}
+
+/*========================================================================*/
+
+size_t w95_frame_csv(const s_w95_frame_stats *stats, double frame_ms, char *out, size_t capacity){
+    if(!stats || !isfinite(frame_ms) || frame_ms < 0){
+        return 0;
+    }
+
+    int n = snprintf(out, out ? capacity : 0, "\"%.6f\",%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n", frame_ms,
+                     (unsigned long long)stats->commands, (unsigned long long)stats->vertices, (unsigned long long)stats->triangles,
+                     (unsigned long long)stats->interactions, (unsigned long long)stats->windows, (unsigned long long)stats->allocations,
+                     (unsigned long long)stats->bytes, (unsigned long long)stats->peak_bytes, (unsigned long long)stats->scene_faces,
+                     (unsigned long long)stats->scene_rejected, (unsigned long long)stats->scene_hits);
+
+    return n > 0 ? (size_t)n : 0;
+}
 
 /*========================================================================*/
 
@@ -53052,27 +53400,14 @@ void w95_diagnostics_window(s_w95 *ctx, bool *open, s_w95_rect initial, double f
     s_w95_frame_history *history = w95_state(ctx, w95_id(ctx, "Frame times"), sizeof(*history));
     char text[160];
 
-    if(history && frame_ms > 0 && isfinite(frame_ms)){
-        if(history->count == sizeof(history->samples) / sizeof(history->samples[0])){
-            --history->count;
-            memmove(history->samples, history->samples + 1, history->count * sizeof(history->samples[0]));
-        }
+    s_w95_percentiles times;
 
-        history->samples[history->count++] = frame_ms;
-        double low = frame_ms;
-        double high = frame_ms;
-        double total = 0;
-
-        for(size_t i = 0; i < history->count; ++i){
-            double ms = history->samples[i];
-            low = fmin(low, ms);
-            high = fmax(high, ms);
-            total += ms;
-        }
-
-        snprintf(text, sizeof(text), "%.1f FPS    %.1f average    %.2f ms/frame", 1000 / frame_ms, 1000 * history->count / total, frame_ms);
+    if(w95_frame_sample(history, frame_ms, 1) && w95_frame_percentiles(history, &times)){
+        snprintf(text, sizeof(text), "%.1f FPS    %.1f average    %.2f ms/frame", 1000 / frame_ms, 1000 / times.average, frame_ms);
         w95_label(ctx, text);
-        snprintf(text, sizeof(text), "Min %.2f ms    Max %.2f ms    n = %u", low, high, (unsigned)history->count);
+        snprintf(text, sizeof(text), "Min %.2f ms    Max %.2f ms    n = %u", times.minimum, times.maximum, (unsigned)history->count);
+        w95_label(ctx, text);
+        snprintf(text, sizeof(text), "p50 %.2f    p95 %.2f    p99 %.2f ms", times.p50, times.p95, times.p99);
         w95_label(ctx, text);
         w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y = {.preferred = 56, .maximum = 56, .policy = W95_SIZE_FIXED}});
         w95_sparkline(ctx, "Frame history", (s_w95_xy){.y = w95_values(history->samples, history->count), .x_step = 1}, ctx->style.accent);
@@ -53082,6 +53417,8 @@ void w95_diagnostics_window(s_w95 *ctx, bool *open, s_w95_rect initial, double f
     w95_label(ctx, text);
     snprintf(text, sizeof(text), "%llu of %llu interaction regions in clip", (unsigned long long)stats.visible_interactions, (unsigned long long)stats.interactions);
     w95_label(ctx, text);
+    snprintf(text, sizeof(text), "%llu windows    %llu vertices    GPU time unavailable", (unsigned long long)stats.windows, (unsigned long long)stats.vertices);
+    w95_label(ctx, text);
     snprintf(text, sizeof(text), "%llu commands    %llu draw triangles", (unsigned long long)stats.commands, (unsigned long long)stats.triangles);
     w95_label(ctx, text);
 #ifndef W95_NO_SCENE3
@@ -53090,7 +53427,7 @@ void w95_diagnostics_window(s_w95 *ctx, bool *open, s_w95_rect initial, double f
     snprintf(text, sizeof(text), "%llu raster triangles    %llu scene cache hits", (unsigned long long)stats.scene_triangles, (unsigned long long)stats.scene_hits);
     w95_label(ctx, text);
 #endif
-    snprintf(text, sizeof(text), "%llu KiB in context    %llu allocations", (unsigned long long)(stats.bytes / 1024u), (unsigned long long)stats.allocations);
+    snprintf(text, sizeof(text), "%llu KiB    peak %llu KiB    %llu allocations", (unsigned long long)(stats.bytes / 1024u), (unsigned long long)(stats.peak_bytes / 1024u), (unsigned long long)stats.allocations);
     w95_label(ctx, text);
     w95_end_window(ctx);
 }

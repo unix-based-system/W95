@@ -364,6 +364,57 @@ static void test_host(void){
 
 /*========================================================================*/
 
+static void test_observer(void){
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_widget_info items[16];
+    s_w95_style effective;
+    s_w95_widget_capture capture = {.items = items, .capacity = 16, .style = &effective};
+    w95_observe(ctx, w95_capture_widget, &capture);
+    char secret[] = "Not visible";
+
+    for(int i = 0; i < 2; ++i){
+        capture.count = capture.duplicates = 0;
+        w95_begin_frame(ctx, 600, 400, NULL);
+        w95_focus_next(ctx);
+        assert(w95_push_color(ctx, W95_COL_TEXT, 0x445566ffu));
+        w95_button(ctx, "Execute##task");
+        assert(w95_style_pop(ctx));
+        assert(capture.count && !strcmp(items[0].name, "Execute"));
+        capture.selected = items[0].id;
+        assert(items[0].kind == W95_SKIN_BUTTON && items[0].overrides == 1 && items[0].action.focused);
+        w95_password(ctx, "Password", secret, sizeof(secret));
+        assert(items[1].kind == W95_SKIN_INPUT && !items[1].value[0]);
+        w95_set_disabled(ctx, true);
+        w95_describe_next(ctx, W95_SKIN_CANVAS, "Diagram", "3 nodes", "Signal graph");
+        s_w95_id id = w95_id(ctx, "Custom widget");
+        w95_interact(ctx, id, (s_w95_rect){0, 100, 50, 20}, true);
+        w95_interact(ctx, id, (s_w95_rect){0, 120, 50, 20}, true);
+        assert(items[2].action.disabled && !strcmp(items[2].name, "Diagram") && !strcmp(items[2].value, "3 nodes"));
+        assert(items[2].duplicate && items[3].duplicate && capture.duplicates == 1);
+        w95_inspection_overlay(ctx, items);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    assert(effective.text == 0x445566ffu);
+    s_w95_frame_stats stats = w95_frame_stats(ctx);
+    assert(stats.peak_bytes >= stats.bytes && stats.vertices == w95_draw_data(ctx).vertex_count);
+    char csv[512];
+    assert(w95_frame_csv(&stats, 1, csv, sizeof(csv)) > 0 && strchr(csv, '\n'));
+    s_w95_frame_history history = {0};
+
+    for(int i = 1; i <= 200; ++i){
+        assert(w95_frame_sample(&history, i, 2) == (i % 2 == 0));
+    }
+
+    s_w95_percentiles times;
+    assert(w95_frame_percentiles(&history, &times));
+    assert(times.average == 101 && times.p50 == 100 && times.p95 == 190 && times.p99 == 198);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 int main(void){
     test_history();
 
@@ -375,6 +426,8 @@ int main(void){
     test_presets();
 
     test_host();
+
+    test_observer();
 
     return 0;
 }
