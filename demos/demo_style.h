@@ -64,15 +64,15 @@ static void demo_style_record(s_demo_style *s, bool dragging){
 /*========================================================================*/
 
 static bool demo_style_modes(s_w95 *ctx, int key, const s_w95_style_property *property, int *value){
-    static const char *const modes[][4] = {
+    static const char *const modes[][3] = {
         [W95_STYLE_ICON_SIDE - W95_STYLE_ICON_SIDE] = {"Before", "After"},
         [W95_STYLE_BUTTON_ALIGN - W95_STYLE_ICON_SIDE] = {"Left", "Center", "Right"},
         [W95_STYLE_TITLE_ALIGN - W95_STYLE_ICON_SIDE] = {"Left", "Center", "Right"},
         [W95_STYLE_SURFACE_MODE - W95_STYLE_ICON_SIDE] = {"Raised", "Flat", "Sunken"},
         [W95_STYLE_FOCUS_MODE - W95_STYLE_ICON_SIDE] = {"Dotted", "Solid", "Accent"},
-        [W95_STYLE_CHECK_MODE - W95_STYLE_ICON_SIDE] = {"Classic", "Flat", "Switch", "Diamond"},
-        [W95_STYLE_SCROLLBAR_MODE - W95_STYLE_ICON_SIDE] = {"Classic", "Slim", "Ribbed"},
-        [W95_STYLE_TITLE_MODE - W95_STYLE_ICON_SIDE] = {"Classic", "Center", "Workstation"},
+        [W95_STYLE_CHECK_MODE - W95_STYLE_ICON_SIDE] = {"Classic", "Flat", "Switch"},
+        [W95_STYLE_SCROLLBAR_MODE - W95_STYLE_ICON_SIDE] = {"Classic", "Slim"},
+        [W95_STYLE_TITLE_MODE - W95_STYLE_ICON_SIDE] = {"Classic", "Center"},
         [W95_STYLE_TAB_MODE - W95_STYLE_ICON_SIDE] = {"Classic", "Underline"}
     };
 

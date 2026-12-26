@@ -119,7 +119,9 @@ static void test_invalid(s_w95 *ctx){
         "[theme]\nversion=1\n[Appearance]\nopacity=1.5", "[theme]\nversion=1\n[Appearance]\nopacity=NaN",
         "[theme]\nversion=1\n[Appearance]\nopacity=1e9999", "[theme]\nversion=1\n[Appearance]\nopacity=1e-999",
         "[theme]\nversion=1\n[Appearance]\nopacity=0,5", "[theme]\nversion=1\n[Appearance]\nopacity=0x1p0",
-        "[theme]\nversion=1\n[Appearance]\nopacity=0.1junk", "[theme]\nversion=1\n[Appearance]\ngradients=2"
+        "[theme]\nversion=1\n[Appearance]\nopacity=0.1junk", "[theme]\nversion=1\n[Appearance]\ngradients=2",
+        "[theme]\nversion=1\n[Appearance]\ncheck_mode=3", "[theme]\nversion=1\n[Appearance]\nscrollbar_mode=2",
+        "[theme]\nversion=1\n[Appearance]\ntitle_mode=2"
     };
 
     s_w95_theme_file file = {.base = W95_THEME_CLASSIC, .name = "Sentinel"};

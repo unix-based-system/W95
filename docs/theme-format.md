@@ -70,7 +70,7 @@ Start with a single `[theme]` section. Only `version = 1` is required. Each reco
 | `base` | Exact built-in name returned by `w95_theme_name`. Defaults to `Windows 95 Classic`. |
 | `accent` | Optional linked accent. Applies `w95_theme_accent` before individual overrides. Requires a nonzero alpha and resolves to opaque. |
 
-The supported bases are **Windows 95 Classic**, **Windows 95 Dark**, **Windows 2000 Classic**, **Modern Dark**, **Modern Light**, **NeXTSTEP** and **Motif / CDE**. The loader takes fresh defaults from `w95_theme_defaults`, so current context metrics and temporary style overrides cannot change the result.
+The supported bases are **Windows 95 Classic**, **Windows 95 Dark**, **Windows 2000 Classic**, **Modern Dark** and **Modern Light**. The loader takes fresh defaults from `w95_theme_defaults`, so current context metrics and temporary style overrides cannot change the result.
 
 Each remaining section uses the group from `w95_style_property(key)->group`. The first letter may be lowercase. Property names are case-sensitive and use the exact metadata name. Unknown section/key combinations are ignored for forward compatibility. Recognized properties still have to be valid. A different file version, duplicate recognized key, malformed assignment, missing section, embedded NUL or out-of-range value rejects the file.
 
@@ -81,6 +81,8 @@ Each remaining section uses the group from `w95_style_property(key)->group`. The
 | Pair | Two signed decimal integers separated by a comma, such as `8, 4`. A component of `-1` inherits a default where the property permits it. |
 | Boolean | `true`, `false`, `1` or `0`. |
 | Float | Finite decimal with a period and optional exponent. File syntax stays the same across numeric locales. |
+
+In `[Appearance]`, `check_mode` accepts 0 (Classic), 1 (Flat) or 2 (Switch). `scrollbar_mode` accepts 0 (Classic) or 1 (Slim). `title_mode` accepts 0 (Classic) or 1 (Center).
 
 An individual `accent` in `[Colors]` changes only that color role. A linked accent in `[theme]` supplies the related roles first, so an explicit `focus` or `selection` still wins. Export writes the resolved values and preserves these individual overrides.
 

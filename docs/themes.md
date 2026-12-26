@@ -1,6 +1,6 @@
 # Themes and scoped styles
 
-[Compare the seven presets](../README.md#runtime-themes) · [Open the editor](https://unix-based-system.github.io/W95/?styles&theme=3) · [API index](../API.md#themes-and-style-scopes)
+[Compare the five presets](../README.md#runtime-themes) · [Open the editor](https://unix-based-system.github.io/W95/?styles&theme=3) · [API index](../API.md#themes-and-style-scopes)
 
 ## Start and switch
 
@@ -13,8 +13,6 @@
 | `--theme 2` | `W95_THEME_WINDOWS_2000` | Warm gray controls, blue gradient, taller title and adjusted scroll and check sizes |
 | `--theme 3` | `W95_THEME_MODERN_DARK` | Flat panels, subtle shadow, rounded buttons, slim scrollbars, switches and underline tabs |
 | `--theme 4` | `W95_THEME_MODERN_LIGHT` | Light surfaces, filled check marks, thin borders, blue highlights and roomier rows |
-| `--theme 5` | `W95_THEME_NEXTSTEP` | Centered black title, monochrome workstation bevels and ribbed thumbs |
-| `--theme 6` | `W95_THEME_MOTIF` | Slate panels, deeper frames, diamond choices and strong rectangular focus |
 
 For a menu or preferences panel, enumerate `w95_theme_count(ctx)` entries. Resolve each index with `w95_theme_id(ctx, index)`. Store the selected ID. Apply it **before the first widget of the next frame** for a consistent switch across all windows.
 
@@ -33,13 +31,13 @@ Open **View → Theme** in Desktop Explorer. **View → Dark mode** keeps the or
 
 ```c
 s_w95_style desert;
-w95_theme_defaults(W95_THEME_MOTIF, &desert);
+w95_theme_defaults(W95_THEME_WINDOWS_2000, &desert);
 desert.face = 0xc3b69fffu;
 desert.light = 0xe7d9c2ffu;
 desert.shadow = 0x746753ffu;
-desert.title = 0x664335ffu;
+desert.title = desert.title_end = 0x664335ffu;
 w95_theme_accent(&desert, 0x744426ffu);
-int desert_id = w95_theme_add(ctx, "Desert", "Warm workstation palette", &desert);
+int desert_id = w95_theme_add(ctx, "Desert", "Warm desktop palette", &desert);
 
 if(desert_id >= 0){
     w95_theme_apply(ctx, desert_id);
@@ -195,7 +193,8 @@ For stronger keyboard cues, use `W95_FOCUS_SOLID`, increase `focus_width`, choos
 ## Migration
 
 - Rebuild every translation unit against the same header and compile options. The style and plot descriptors grew. Use named constants and designated initializers. Start a theme from a built-in to inherit visible opacity, text metrics and borders.
-- The Classic and Dark IDs remain 0 and 1. `W95_THEME_CUSTOM` moved from 2 to 7. Save a theme definition or a built-in name for future sessions. Applications retaining the return value of `w95_theme_register` continue to work.
+- The Classic and Dark IDs remain 0 and 1. Custom IDs start at `W95_THEME_CUSTOM` (5). Save a theme definition or a built-in name for future sessions. Applications retaining the return value of `w95_theme_register` continue to work.
+- If an older INI uses an unavailable base, choose a [supported base](theme-format.md#version-1-format) and remove any out-of-range `check_mode`, `scrollbar_mode` or `title_mode` entries to inherit its defaults.
 - The existing `w95_theme_apply(ctx, dark ? W95_THEME_DARK : W95_THEME_CLASSIC)` path preserves existing host sizing and window options between legacy palettes. Use `w95_theme_add` for a full preset. The other built-ins and full presets install geometry and window policy as well as color. Reapply any permanent application policy after a switch.
 - Existing direct edits of `w95_style(ctx)` remain supported. To refresh derived type and plot settings immediately, make a detached copy, edit it and call `w95_style_apply`. Apply a runtime theme before building the frame to avoid mixed styles.
 - Keep frame-local scopes balanced. An intentional multi-frame override should be pushed before the first frame and popped after the last one.

@@ -95,8 +95,8 @@ Names in this table use the `W95_SKIN_` prefix.
 
 ## Sizing and compatibility
 
-Use `W95_CHECK_SWITCH` for wide checkbox switches, `W95_CHECK_FLAT` for filled checks and `W95_CHECK_DIAMOND` for workstation-style radios and beveled checks. Table cells keep compact square marks. `radio_size` zero follows `check_size`. `slider_handle` uses positive components to override its width or height. Set `splitter_size` to zero for the classic five-pixel divider. Group and tab padding accept independent X and Y values. A negative inherited padding component selects the theme's fallback. Label `paragraph_gap` adds space after explicit newlines, leaving soft wraps unchanged.
+Use `W95_CHECK_SWITCH` for wide checkbox switches and `W95_CHECK_FLAT` for filled checks. Table cells keep compact square marks. `radio_size` zero follows `check_size`. `slider_handle` uses positive components to override its width or height. Set `splitter_size` to zero for the classic five-pixel divider. Group and tab padding accept independent X and Y values. A negative inherited padding component selects the theme's fallback. Label `paragraph_gap` adds space after explicit newlines, leaving soft wraps unchanged.
 
 Use `w95_bitmap_tree(ctx, "Parts", nodes, images, count, &selected)` to supply a parallel image array in source-node order. An empty image leaves that row text-only. Tree indentation, icon size and row spacing contribute to the rendered geometry. The original `w95_tree` API and node layout are unchanged.
 
-The [control regression tests](../tests/skin_controls.c) exercise callback sizing, stock fallback, clipped drawing, disabled and keyboard interaction, all seven presets, nested overrides, split geometry and password masking.
+The [control regression tests](../tests/skin_controls.c) exercise callback sizing, stock fallback, clipped drawing, disabled and keyboard interaction, all five presets, nested overrides, split geometry and password masking.

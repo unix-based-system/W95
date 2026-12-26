@@ -2,7 +2,7 @@
 
 A single-header, immediate-mode GUI library written in C99. Each frame, the application submits windows and widgets to an explicit context. The core handles layout, input, focus, and window ordering, then emits clipped, textured triangles. The bundled GLFW input adapter and OpenGL renderer can be enabled independently. The renderer supports desktop OpenGL 3.3 and WebGL 2 through Emscripten.
 
-> Seven runtime themes, custom widget skins, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
+> Five runtime themes, custom widget skins, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
 
 [**Try the live demo**](https://unix-based-system.github.io/W95/) · [Fonts and icons](#fonts-and-icons) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [Engineering](#engineering-and-scientific-visualization) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
@@ -25,8 +25,6 @@ These are framebuffer captures of the same editor, controls and signal at 100% s
 | ![Silver beveled controls and classic title bar](docs/themes/classic.png) | ![Dark beveled desktop and bright traces](docs/themes/dark.png) |
 | **[Modern Dark](https://unix-based-system.github.io/W95/?styles&theme=3)** | **[Modern Light](https://unix-based-system.github.io/W95/?styles&theme=4)** |
 | ![Charcoal controls, switches and slim scrollbars](docs/themes/modern-dark.png) | ![Light panels and rounded controls](docs/themes/modern-light.png) |
-| **[NeXTSTEP](https://unix-based-system.github.io/W95/?styles&theme=5)** | **[Motif / CDE](https://unix-based-system.github.io/W95/?styles&theme=6)** |
-| ![Monochrome workstation with strong bevels](docs/themes/nextstep.png) | ![Slate workstation with diamond choices](docs/themes/motif.png) |
 
 **[Windows 2000 Classic](https://unix-based-system.github.io/W95/?styles&theme=2)**
 
@@ -1429,7 +1427,7 @@ Dense float and double circular buffers are scanned in contiguous sections, incl
 
 Run `build/demo --stress` or choose **Plot Gallery → Performance → 3D zoom stress test**. Select a magnification from 1× through 100,000×. Toggle **Orbit** for camera movement, **Edges** for mesh strokes or **Cache** for reuse when the view is stationary. **Diagnostics** opens the frame history and reports GUI and backend times, clipped interaction regions, 3D face rejections, cache hits and memory. Applications can opt in with [`W95_DIAGNOSTICS`](API.md#frame-diagnostics).
 
-The [rendering review and reproducible benchmarks](docs/performance.md) cover fresh scene renders, full-resolution 2D traces, scientific images, layers, editors and all seven themes. At 32× zoom, an edged mesh with 73,728 triangles took **25.84 ms per CPU redraw**, down from 70.79 ms on the same machine. At 100,000× the shaded surface took 13.51 ms, down from 18.28 ms. In the 1,024-label grid, shared clipping reduced draw commands from 1,024 to 16 with the same vertex count. The expanded 100,000-node tree used 512 KiB less scratch memory.
+The [rendering review and reproducible benchmarks](docs/performance.md) cover fresh scene renders, full-resolution 2D traces, scientific images, layers, editors and all five themes. At 32× zoom, an edged mesh with 73,728 triangles took **25.84 ms per CPU redraw**, down from 70.79 ms on the same machine. At 100,000× the shaded surface took 13.51 ms, down from 18.28 ms. In the 1,024-label grid, shared clipping reduced draw commands from 1,024 to 16 with the same vertex count. The expanded 100,000-node tree used 512 KiB less scratch memory.
 
 In an earlier Linux x86-64 comparison, rejecting offscreen geometry before sorting reduced CPU frame construction for a mostly clipped million-point orthographic cloud from 309.804 to 23.571 ms. Retained W95 memory fell from 135,168,202 to 2,000,106 bytes. A separate scrolling table test used 26.2% less retained memory. Node graph setup made 24.6% fewer allocations but retained 41,536 additional bytes. These measurements exclude GPU rendering. The 2D line and general UI timings varied. See [plot workloads and reproduction](docs/plot-performance.md) and [UI benchmarks](docs/ui-performance.md).
 
@@ -1477,11 +1475,11 @@ The following names match the gallery's selectors.
 | --- | --- |
 | `make test` | Backend-independent image, GUI and plotting tests. Covers transforms, projection seams, 3D depth ordering, contour boundaries, spectral normalization, fitting, tick generation, clipping, histogram boundaries, strides, ring offsets, peak-preserving downsampling, subplot layout, input capture, focus, window management, popups, menus, UTF-8 editing, virtualization of a million-row table, clipping, buffer reuse, and allocation failure recovery. |
 | `make test-styles` | Presets, scoped overrides, callbacks, font roles, engineering colors, theme files and editor interactions. Included in `make test`. |
-| `make themes-smoke` | Render the desktop and style editor with all seven presets at six zoom levels. Requires a GLFW display. |
+| `make themes-smoke` | Render the desktop and style editor with all five presets at six zoom levels. Requires a GLFW display. |
 | `make bench-styles` | Time 100,000 preset switches with a live plot style. |
 | `make test-science` | Themes, colors, legends, cameras, depth, clipping, picking, cache invalidation and image, CSV and OBJ exports. Included in `make test`. |
 | `make test-optional` | All 16 combinations of the four major exclusions, with a C99 implementation and C++11 consumer. |
-| `make bench-plots`, `make bench-ui` | CPU times and allocations for dense plots, simultaneous plots, meshes, cached scenes and 17 UI workloads including all themes. |
+| `make bench-plots`, `make bench-ui` | CPU times and allocations for dense plots, simultaneous plots, meshes, cached scenes and 15 UI workloads including all themes. |
 | `make bench-zoom` | Measure fresh 3D renders, median and tail times, coverage and checksums from 1× to 100,000×. No display required. |
 | `make test-nodes` | Graph mutations, layout, cycles, nested groups, dependency traversal, input restrictions, independent canvases, export and culling in a 10,000-node chain. Included in `make test`. |
 | `make nodes-smoke` | Render both studio diagrams in a hidden GLFW window. Run `build/demo-nodes --capture editor.png trace.png` to save both views. |

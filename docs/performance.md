@@ -100,7 +100,7 @@ Nearest and aligned resampling retained **72,364 → 29,176 bytes** (59.7% less)
 
 ## Widgets and themes
 
-[UI benchmark](../tests/ui_bench.c) cases use a 1280 × 720 client except for alternating widths in the resizing grid. Times are **microseconds**. Each run takes the median of seven batches of 100 frames after 16 warm-ups. Live bytes cover allocations through the benchmark allocator, including separate document models where used. All 17 cases made zero calls to that allocator during the measured frames. Vertex and index totals matched.
+[UI benchmark](../tests/ui_bench.c) cases use a 1280 × 720 client except for alternating widths in the resizing grid. Times are **microseconds**. Each run takes the median of seven batches of 100 frames after 16 warm-ups. Live bytes cover allocations through the benchmark allocator, including separate document models where used. All 15 cases shown here made zero calls to that allocator during the measured frames. Vertex and index totals matched.
 
 | Case | Before µs | After µs | Time change | Commands | Vertices | Live bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -119,8 +119,6 @@ Nearest and aligned resampling retained **72,364 → 29,176 bytes** (59.7% less)
 | Windows 2000 Classic | 44.98 | 41.07 | -8.7% | 64 → 49 | 5492 | 292736 |
 | Modern Dark | 94.39 | 86.72 | -8.1% | 64 → 49 | 21248 | 849792 |
 | Modern Light | 81.86 | 77.30 | -5.6% | 64 → 49 | 19680 | 849792 |
-| NeXTSTEP | 50.11 | 46.62 | -7.0% | 64 → 49 | 6428 | 292736 |
-| Motif / CDE | 50.66 | 46.56 | -8.1% | 64 → 49 | 6428 | 292736 |
 
 - The million-row, 32-column callback table invoked 544 cell callbacks on the last frame. The separate sheet had 2,048 populated cells. Both retain viewport virtualization. The 1,024-label grid now batches contained text with its parent clip while partial glyphs keep the narrower scissor. The embedded font has a unit-scale path. The code editor batches up to 32 monospaced glyphs and flushes before interleaved selections or bracket highlights.
 - The raw 100,000-node tree records collapsed spans in place of a row index for every exposed node. That saved 512 KiB on the expanded tree. Many single-child collapsed branches can require more workspace than before. Directly mutable input still requires a scan. The retained hierarchy already has an expansion index. The editor used 100,000 lines. A baseline profile counted over ten million mesh calls across 7,016 editor frames. The node editor now checks horizontal link bounds before looking up pin rows in the 4,096-device graph. The MDI case submits 16 overlapping windows.
@@ -169,7 +167,7 @@ Define `W95_DIAGNOSTICS` consistently to expose `s_w95_frame_stats`, `w95_frame_
 
 - Strict GCC builds passed `make test` including `test-styles`, the OpenGL framebuffer and GLFW focus checks, 21 C99/C++11 optional builds and 33 image configurations. A diagnostics build with scenes excluded also compiled. AddressSanitizer, UndefinedBehaviorSanitizer and float-to-integer overflow checks covered core, plots, editor, nodes, scene edges, scene cache, layers, images and resampling.
 - Public-header tests compare clipping paths including perspective, near and far intersections, 100,000× zoom, wide and dashed lines, shared edges, transparency, selection and nested clips. Line and triangle fixtures span ±`DBL_MAX`. Rounding in the input coordinates still limits the smallest representable features. Collinear vertices and nonfinite projections cannot recover lost geometry.
-- Desktop smoke checks covered the plot and widget galleries at two scales, the engineering tabs in seven themes at two scales, and the style editor in seven themes at six scales. With a deterministic clock, OpenGL captures matched byte for byte across seven theme views, nodes, sheet, axes and engineering. The survey view changed only in the footer counters on a cache hit.
+- Desktop smoke checks covered the plot and widget galleries at two scales, the engineering tabs at two scales and the style editor at six scales across all built-in themes. With a deterministic clock, OpenGL captures matched byte for byte across theme views, nodes, sheet, axes and engineering. The survey view changed only in the footer counters on a cache hit.
 - Additional paired comparisons matched editor geometry and commands across 140 frames, resampling output in 720 cases, image pixels in 504 cases and layer geometry in 12 views. Peak area error was 1.72 × 10⁻¹⁴ and peak kernel error was 8.42 × 10⁻¹⁶.
 - Runtime checks used Linux and Mesa software OpenGL. The diagnostics-enabled zoom benchmark also built with MinGW for 32-bit and 64-bit Windows. The separate resampling test required MinGW ANSI stdio and `-fno-builtin-printf -fno-builtin-fprintf` for its existing long-double output. Windows binaries, other operating systems, hardware GPU drivers and WebGL were not exercised at runtime. The CPU measurements exclude GPU completion and desktop latency.
 

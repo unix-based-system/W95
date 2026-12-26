@@ -171,8 +171,6 @@ enum{
     W95_THEME_WINDOWS_2000,
     W95_THEME_MODERN_DARK,
     W95_THEME_MODERN_LIGHT,
-    W95_THEME_NEXTSTEP,
-    W95_THEME_MOTIF,
     W95_THEME_CUSTOM
 };
 
@@ -212,8 +210,7 @@ enum{
 enum{
     W95_CHECK_CLASSIC,
     W95_CHECK_FLAT,
-    W95_CHECK_SWITCH,
-    W95_CHECK_DIAMOND
+    W95_CHECK_SWITCH
 };
 
 enum{
@@ -223,14 +220,12 @@ enum{
 
 enum{
     W95_SCROLL_CLASSIC,
-    W95_SCROLL_SLIM,
-    W95_SCROLL_RIBBED
+    W95_SCROLL_SLIM
 };
 
 enum{
     W95_TITLE_CLASSIC,
-    W95_TITLE_CENTER,
-    W95_TITLE_WORKSTATION
+    W95_TITLE_CENTER
 };
 
 enum{
@@ -10505,9 +10500,9 @@ static const s_w95_property_entry w95_properties[W95_STYLE_COUNT] = {
     [W95_STYLE_TITLE_ALIGN] = {{"title_align", "Appearance", W95_STYLE_INT, 0, 2}, offsetof(s_w95_style, title_align)},
     [W95_STYLE_SURFACE_MODE] = {{"surface_mode", "Appearance", W95_STYLE_INT, 0, 2}, offsetof(s_w95_style, surface_mode)},
     [W95_STYLE_FOCUS_MODE] = {{"focus_mode", "Appearance", W95_STYLE_INT, 0, 2}, offsetof(s_w95_style, focus_mode)},
-    [W95_STYLE_CHECK_MODE] = {{"check_mode", "Appearance", W95_STYLE_INT, 0, 3}, offsetof(s_w95_style, check_mode)},
-    [W95_STYLE_SCROLLBAR_MODE] = {{"scrollbar_mode", "Appearance", W95_STYLE_INT, 0, 2}, offsetof(s_w95_style, scrollbar_mode)},
-    [W95_STYLE_TITLE_MODE] = {{"title_mode", "Appearance", W95_STYLE_INT, 0, 2}, offsetof(s_w95_style, title_mode)},
+    [W95_STYLE_CHECK_MODE] = {{"check_mode", "Appearance", W95_STYLE_INT, 0, W95_CHECK_SWITCH}, offsetof(s_w95_style, check_mode)},
+    [W95_STYLE_SCROLLBAR_MODE] = {{"scrollbar_mode", "Appearance", W95_STYLE_INT, 0, W95_SCROLL_SLIM}, offsetof(s_w95_style, scrollbar_mode)},
+    [W95_STYLE_TITLE_MODE] = {{"title_mode", "Appearance", W95_STYLE_INT, 0, W95_TITLE_CENTER}, offsetof(s_w95_style, title_mode)},
     [W95_STYLE_TAB_MODE] = {{"tab_mode", "Appearance", W95_STYLE_INT, 0, 1}, offsetof(s_w95_style, tab_mode)},
     [W95_STYLE_GRADIENTS] = {{"gradients", "Appearance", W95_STYLE_BOOL, 0, 1}, offsetof(s_w95_style, gradients)},
     [W95_STYLE_DARK_PALETTE] = {{"dark_palette", "Appearance", W95_STYLE_BOOL, 0, 1}, offsetof(s_w95_style, dark_palette)},
@@ -10642,7 +10637,7 @@ bool w95_style_write(s_w95_style *style, int key, u_w95_value value){
 
 static const char *const w95_theme_names[] = {
     "Windows 95 Classic", "Windows 95 Dark", "Windows 2000 Classic",
-    "Modern Dark", "Modern Light", "NeXTSTEP", "Motif / CDE"
+    "Modern Dark", "Modern Light"
 };
 
 static const char *const w95_theme_descriptions[] = {
@@ -10650,9 +10645,7 @@ static const char *const w95_theme_descriptions[] = {
     "Charcoal desktop with classic relief and bright data colors.",
     "Warm panels, blue gradient captions and compact controls.",
     "Rounded charcoal controls with blue accents and slim scrollbars.",
-    "Light panels, crisp edges and spacious controls for data entry.",
-    "High-contrast monochrome workstation with centered titles.",
-    "Slate and teal workstation panels with deep beveled edges."
+    "Light panels, crisp edges and spacious controls for data entry."
 };
 
 /*========================================================================*/
@@ -10821,73 +10814,6 @@ bool w95_theme_defaults(int id, s_w95_style *out){
         case W95_THEME_MODERN_DARK:
         case W95_THEME_MODERN_LIGHT:
             w95_modern_style(s, id == W95_THEME_MODERN_DARK);
-            break;
-        case W95_THEME_NEXTSTEP:
-            s->desktop = 0x555555ffu;
-            s->face = 0xaaaaaaffu;
-            s->light = 0xd5d5d5ffu;
-            s->title = s->title_end = s->text = 0x000000ffu;
-            s->inactive_title = 0x555555ffu;
-            s->inactive_text = s->title_text = 0xffffffffu;
-            s->button = 0xccccccffu;
-            s->button_hover = 0xe0e0e0ffu;
-            s->button_active = 0x949494ffu;
-            s->selection = s->accent = 0x272727ffu;
-            s->title_button = 0xc6c6c6ffu;
-            s->menu_background = 0xbebebeffu;
-            s->shadow = 0x555555ffu;
-            s->alternate = 0xeeeeeeffu;
-            s->gradients = false;
-            s->title_mode = W95_TITLE_WORKSTATION;
-            s->title_align = W95_CENTER;
-            s->title_h = 23;
-            s->window_border = 2;
-            s->control_h = 26;
-            s->scrollbar = 18;
-            s->scrollbar_mode = W95_SCROLL_RIBBED;
-            s->bevel = 3;
-            s->focus_mode = W95_FOCUS_SOLID;
-            s->window_shadows = true;
-            s->shadow_offset = (s_w95_pair){5, 5};
-            s->type[W95_TYPE_TITLE].spacing = 1;
-            break;
-        case W95_THEME_MOTIF:
-            s->face = 0x99aebaffu;
-            s->light = 0xc2d6dfffu;
-            s->highlight = 0xe4f6ffffu;
-            s->dark = 0x283c4affu;
-            s->shadow = 0x556b78ffu;
-            s->text = 0x0c1a21ffu;
-            s->field = 0xd7e3e5ffu;
-            s->alternate = 0xcad9ddffu;
-            s->desktop = 0x2d4556ffu;
-            s->workspace = 0x455e6fffu;
-            s->title = s->title_end = 0x245d70ffu;
-            s->title_text = 0xffffffffu;
-            s->inactive_title = 0x667f8bffu;
-            s->inactive_text = 0xf2f9fbffu;
-            s->selection = s->accent = 0x26546affu;
-            s->button_hover = 0xaabfc8ffu;
-            s->button_active = 0x829eabffu;
-            s->title_mode = W95_TITLE_CENTER;
-            s->check_mode = W95_CHECK_DIAMOND;
-            s->title_align = W95_CENTER;
-            s->gradients = false;
-            s->border = s->bevel = 3;
-            s->window_border = 5;
-            s->title_h = 24;
-            s->control_h = 26;
-            s->check_size = 15;
-            s->scrollbar = 19;
-            s->scrollbar_mode = W95_SCROLL_RIBBED;
-            s->focus_mode = W95_FOCUS_SOLID;
-            s->focus_width = 2;
-            s->padding = 7;
-            s->tree_indent = 17;
-            s->plot_grid = 0xacc2caffu;
-            s->node_background = s->field;
-            s->node_major = s->shadow;
-            s->node_minor = s->plot_grid;
             break;
         default:
             break;
@@ -16350,25 +16276,6 @@ static s_w95_color w95_control_face(const s_w95_style *style, s_w95_action a, bo
 
 /*========================================================================*/
 
-static void w95_scroll_ribs(s_w95 *ctx, s_w95_rect handle, bool vertical){
-    int length = vertical ? handle.h : handle.w;
-
-    if(length < 13 || (vertical ? handle.w : handle.h) < 9){
-        return;
-    }
-
-    for(int i = -1; i <= 1; ++i){
-        s_w95_rect line = w95_scroll_segment(handle, vertical, length / 2 + i * 3, 1);
-        line = w95_inset_xy(line, vertical ? 4 : 0, vertical ? 0 : 4);
-        w95_fill(ctx, line, ctx->style.shadow);
-        line.x += !vertical;
-        line.y += vertical;
-        w95_fill(ctx, line, ctx->style.highlight);
-    }
-}
-
-/*========================================================================*/
-
 static void w95_scroll_paint(s_w95 *ctx, s_w95_rect r, s_w95_rect handle, s_w95_action action, int part, int arrow, bool vertical, bool enabled){
     const s_w95_style *style = &ctx->style;
     bool slim = style->scrollbar_mode == W95_SCROLL_SLIM;
@@ -16400,10 +16307,6 @@ static void w95_scroll_paint(s_w95 *ctx, s_w95_rect r, s_w95_rect handle, s_w95_
             w95_box(ctx, handle, thumb, 0, 0, 0, radius, W95_CORNER_ALL);
         }else{
             w95_frame(ctx, handle, thumb, radius, false);
-
-            if(style->scrollbar_mode == W95_SCROLL_RIBBED){
-                w95_scroll_ribs(ctx, handle, vertical);
-            }
         }
 
         if(action.focused){
@@ -16849,10 +16752,6 @@ static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, 
         win->alternate_end = active ? 0u : end;
         win->alternate_text = w95_style_alpha(ctx, active ? ctx->style.inactive_text : ctx->style.title_text);
         win->title_text_start = win->title_text_end = ctx->vertex_count;
-
-        if(ctx->style.title_mode == W95_TITLE_WORKSTATION){
-            w95_bevel(ctx, r, false);
-        }
     }
 
     for(int i = 0; i < 3; ++i){
@@ -18881,32 +18780,10 @@ static void w95_widget_round_well(s_w95 *ctx, s_w95_rect r, s_w95_color lens){
 
 /*========================================================================*/
 
-static void w95_radio_diamond(s_w95 *ctx, s_w95_rect r, bool selected, s_w95_color ink){
-    int x = r.x + r.w / 2;
-    int y = r.y + r.h / 2;
-    int d = r.w / 2;
-    int inner = w95_max(0, d - w95_max(1, ctx->style.bevel));
-    s_w95_color top = selected ? ctx->style.dark : ctx->style.highlight;
-    s_w95_color bottom = selected ? ctx->style.highlight : ctx->style.shadow;
-    s_w95_color fill = selected ? ink : ctx->style.face;
-    w95_triangle(ctx, x - d, y, x, y - d, x + d, y, top);
-    w95_triangle(ctx, x - d, y, x + d, y, x, y + d, bottom);
-    w95_triangle(ctx, x - inner, y, x, y - inner, x + inner, y, fill);
-    w95_triangle(ctx, x - inner, y, x + inner, y, x, y + inner, fill);
-}
-
-/*========================================================================*/
-
 static void w95_widget_radio_mark(s_w95 *ctx, s_w95_rect r, bool selected, bool disabled){
     int half = r.w / 2;
     s_w95_color ink = disabled ? ctx->style.disabled : w95_ink(ctx->style.radio, ctx->style.accent);
     s_w95_color fill = disabled ? ctx->style.face : ctx->style.field;
-
-    if(ctx->style.check_mode == W95_CHECK_DIAMOND){
-        w95_radio_diamond(ctx, r, selected, ink);
-
-        return;
-    }
 
     if(ctx->style.check_mode != W95_CHECK_CLASSIC){
         int edge = w95_max(1, ctx->style.border);
@@ -18963,8 +18840,6 @@ static void w95_item_check_mark(s_w95 *ctx, s_w95_rect mark, int value, bool dis
         if(disabled){
             ink = style->face;
         }
-    }else if(style->check_mode == W95_CHECK_DIAMOND){
-        w95_frame(ctx, mark, value ? fill : style->face, 0, held || value);
     }else if(style->dark_palette && !style->check_radius){
         w95_fill(ctx, mark, fill);
         //<----- keep all four edges visible when the panel and checkbox share the field color.

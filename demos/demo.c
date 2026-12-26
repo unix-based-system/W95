@@ -1342,7 +1342,7 @@ static bool demo_step(s_demo_loop *loop){
         int pass = loop->frames / (4 * W95_THEME_CUSTOM);
 
         if(pass == 6){
-            puts("Rendered seven themes at six scales.");
+            printf("Rendered %d themes at six scales.\n", W95_THEME_CUSTOM);
 
             return false;
         }
@@ -1395,7 +1395,7 @@ static bool demo_step(s_demo_loop *loop){
         int pass = loop->frames / (3 * DEMO_ENGINEERING_COUNT);
 
         if(pass == 2 * W95_THEME_CUSTOM){
-            puts("Rendered all engineering tabs in seven themes at both test scales.");
+            printf("Rendered all engineering tabs in %d themes at both test scales.\n", W95_THEME_CUSTOM);
 
             return false;
         }
@@ -1817,7 +1817,7 @@ static int demo_run(int argc, char **argv){
                 return EXIT_FAILURE;
             }
         }else{
-            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..6] [--styles] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..%d] [--styles] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0], W95_THEME_CUSTOM - 1);
             return EXIT_FAILURE;
         }
     }

@@ -11,13 +11,14 @@
 
 static void test_registry(void){
     s_w95 *ctx = w95_create(NULL);
-    s_w95 *other = w95_create_themed(NULL, W95_THEME_NEXTSTEP);
+    s_w95 *other = w95_create_themed(NULL, W95_THEME_WINDOWS_2000);
     s_w95_style custom;
     assert(ctx && other && !w95_create_themed(NULL, W95_THEME_CUSTOM));
-    assert(w95_theme_current(ctx) == W95_THEME_CLASSIC && w95_theme_count(ctx) == 7);
-    assert(w95_theme_current(other) == W95_THEME_NEXTSTEP);
+    assert(w95_theme_current(ctx) == W95_THEME_CLASSIC && w95_theme_count(ctx) == 5);
+    assert(w95_theme_current(other) == W95_THEME_WINDOWS_2000);
     assert(!w95_theme_description(ctx, -1) && !w95_theme_name(ctx, W95_THEME_CUSTOM));
     assert(!w95_theme_defaults(-1, &custom) && !w95_theme_defaults(0, NULL));
+    assert(!w95_theme_defaults(W95_THEME_CUSTOM, &custom));
 
     for(int id = 0; id < W95_THEME_CUSTOM; ++id){
         assert(w95_theme_id(ctx, id) == id);
@@ -199,10 +200,12 @@ static void test_plot(void){
     plot->thickness = 3.25f;
     plot->axis = colors[0];
     static const float scales[] = {0.75f, 1, 1.25f, 1.5f, 1.75f, 2, 1.37f};
+    const int scale_count = (int)(sizeof(scales) / sizeof(*scales));
+    const int frame_count = 2 * W95_THEME_CUSTOM * scale_count;
 
-    for(int i = 0; i < 70; ++i){
+    for(int i = 0; i < frame_count; ++i){
         int theme = i % W95_THEME_CUSTOM;
-        float scale = scales[(i / 7) % 7];
+        float scale = scales[(i / W95_THEME_CUSTOM) % scale_count];
         assert(w95_theme_apply(ctx, theme));
         int height = w95_style(ctx)->control_h;
         assert(w95_set_pixel_scale(ctx, scale) && w95_pixel_scale(ctx) == scale);
@@ -231,7 +234,7 @@ static void test_plot(void){
         assert(!w95_error(ctx));
     }
 
-    assert(frames == 70 && !w95_set_pixel_scale(ctx, NAN));
+    assert(frames == frame_count && !w95_set_pixel_scale(ctx, NAN));
     w95_destroy(ctx);
 }
 
