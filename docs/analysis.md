@@ -46,3 +46,33 @@ See the NIST engineering handbook on [subgroup charts](https://www.itl.nist.gov/
 ## Rolling plots
 
 Initialize an `s_w95_history_buffer` with `data` pointing to rows × channels doubles, and set `rows` and `channels` to their capacities. Each successful `w95_history_append` copies one complete row, overwriting the oldest when full. A paused buffer rejects appends. A channel from `w95_history_view` is an ordinary chronological numeric view, usable with time-series reduction and statistics. `w95_plot_waterfall` uses the ring directly as a heatmap with oldest samples at the top. Pass time and frequency bounds as the low and high corners and format axes with the usual plot API. Supply an explicit color range for predictable scale or zero for a fresh scan. Presentation still draws visible cells each frame. Keep the ring unchanged through plot end. The application handles synchronization and acquisition timing. Run `make bench-history` to time append operations independently of rendering.
+
+## Scalar volumes
+
+Requires scene support. A volume borrows a normal `s_w95_values` view including typed arrays, strides, circular offsets and callbacks. Store at least nx × ny × nz nodes, X fastest, with each dimension in 2…UINT32_MAX. Set the origin of the first **node** and positive spacing in all three world coordinates. Use `w95_volume_sample` for direct measurements. It accepts a world coordinate and returns a nearest-node or trilinear value. Missing support produces NaN for nonfinite and out-of-volume samples. Ray sampling tolerates rounding at the boundary up to 1e-8 lattice steps.
+
+```c
+s_w95_volume_layer layer = {
+    .volume = {.samples = {.data = voxels, .type = W95_F32, .count = 64 * 64 * 32},
+               .nx = 64, .ny = 64, .nz = 32, .spacing = {1, 1, 2}, .revision = source_revision},
+    .scale = {.map = w95_colormap(W95_MAP_INFERNO), .range = {0, 100}},
+    .mode = W95_VOLUME_MAXIMUM
+};
+w95_volume_viewer(ctx, "Density", &model, &layer);
+```
+
+Initialize a persistent `s_w95_model3` with `scene.view` pointing at a persistent `w95_view3_default()` camera, `scene.fit = true` on first use and `axes = true`. The usual camera gestures, perspective switch, clip box and clipping planes, bounding dimensions, gizmo, tooltip, selection and surface uploads work here. The virtual volume object has ID 1. Its hit returns the continuous sample position and scalar, with element index zero. Mesh modes do not change the transfer function. `W95_MODEL_DEPTH` displays the picked depth. The layer and its palette are borrowed during the call. For raster reuse give the scene and volume nonzero revisions, advancing them when their borrowed inputs change. The camera, clip planes, shape, spacing, transfer scale and sampling settings also participate in the cache key. With either revision zero the next frame is rendered afresh.
+
+`w95_volume_render` writes into caller-sized `s_w95_raster3` arrays without UI or GPU dependencies. Both paths use CPU ray casting. Only linear axes are supported. Rays clip against the node bounds and scene planes before sampling. The default step is half the smallest spacing. Set `step` in physical units or use `nearest` for categorical data. Each ray has at most 4096 intervals, so very narrow structures can be missed. Never estimate an exact maximum from a display projection. Render cost grows with pixels intersecting the volume and samples per ray.
+
+| Mode | Transfer and inspection |
+| --- | --- |
+| `W95_VOLUME_MAXIMUM` | Take the maximum finite sample, including ray endpoints, before mapping. Depth records the nearest maximum. |
+| `W95_VOLUME_COMPOSITE` | Map each finite interval midpoint to RGBA. Alpha is opacity across one smallest lattice spacing. Correct opacity for the actual step and accumulate RGB front to back until opacity reaches 0.999. Pick the first contributing sample. Supply a custom color scale with translucent entries to see the interior. |
+| `W95_VOLUME_SLICE` | Intersect the ray with `slice.normal · world + slice.offset = 0` and map that sample. Parallel rays are empty. Use e.g. a Z unit normal and offset −5 for the XY section at Z = 5. |
+
+### Isosurfaces
+
+Initialize an `s_w95_isosurface` to zero, optionally supplying its allocator. After `w95_isosurface(&surface, &layer.volume, threshold)` succeeds, copy `surface.data` and `surface.normals` into an `s_w95_object3` and set series styling. Use one surface per threshold. The ordinary scene, model viewer and geometry writers handle clipping, lighting, scalar mapping, stippled transparency, picking and OBJ/STL export. An empty extraction is valid. The generated triangle triples and normals are borrowed until the next extraction or `w95_isosurface_free`. Call free on all exit paths, including after allocation failure. Avoid copying a live surface handle.
+
+Marching tetrahedra splits each lattice cell into six tetrahedra sharing its low-to-high diagonal. Linear edge interpolation and consistent face diagonals avoid different partitions on neighboring cells. Nodes equal to the threshold belong to the high side. Tetrahedra containing nonfinite samples and degenerate triangles are skipped. Flat normals point toward lower values. Expect more vertices than an indexed mesh and possible artifacts at exact plateaus. This piecewise linear interpolation differs from trilinear ray sampling inside a cell. Cached geometry is reused when the threshold, source view, bounds, spacing and nonzero revision match. Revision zero requests fresh computation while retaining allocated capacity. Advance the source revision on edits. Keep source storage valid while referring to the cache.

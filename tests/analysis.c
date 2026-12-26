@@ -152,10 +152,128 @@ static void bench_history(void){
 
 /*========================================================================*/
 
+static bool write_mesh(void *user, const char *text, size_t bytes){
+    size_t *written = user;
+
+    assert(text && bytes);
+    *written += bytes;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void test_volume(void){
+    uint16_t data[] = {0, 0, 0, 0, 65535, 65535, 65535, 65535};
+    s_w95_volume v = {.samples = {.data = data, .count = 8, .type = W95_U16}, .nx = 2, .ny = 2, .nz = 2, .spacing = {2, 2, 2}, .origin = {-1, -1, -1}, .revision = 1};
+    s_w95_isosurface iso = {0};
+
+    assert(w95_volume_sample(&v, (s_w95_point3){0}, false) == 32767.5);
+    assert(w95_volume_sample(&v, (s_w95_point3){0, .8, .1}, true) == 65535);
+    assert(isnan(w95_volume_sample(&v, (s_w95_point3){-1.1, 0, 0}, true)));
+    assert(w95_isosurface(&iso, &v, 32767.5) && !iso.reused && iso.data.count == 24);
+    assert(w95_isosurface(&iso, &v, 32767.5) && iso.reused);
+
+    for(size_t i = 0; i < iso.data.count; ++i){
+        assert(fabs(iso.data.points[i].z) < 1e-12 && fabs(iso.normals[i].z + 1) < 1e-12);
+    }
+
+    size_t bytes = 0;
+    s_w95_object3 object = {.data = iso.data, .normals = iso.normals};
+
+    assert(w95_geometry_export(&object, W95_GEOMETRY_OBJ, write_mesh, &bytes) && bytes);
+    assert(w95_isosurface(&iso, &v, 49151.25) && !iso.reused);
+    assert(fabs(iso.data.points[0].z - .5) < 1e-12);
+    v.spacing.z = 4;
+    assert(w95_isosurface(&iso, &v, 49151.25) && !iso.reused);
+    assert(fabs(iso.data.points[0].z - 2) < 1e-12);
+    v.spacing.z = 2;
+    v.revision = 0;
+    assert(w95_isosurface(&iso, &v, 49151.25) && !iso.reused);
+    assert(w95_isosurface(&iso, &v, 49151.25) && !iso.reused);
+    assert(w95_isosurface(&iso, &v, 65536) && !iso.data.count);
+    w95_isosurface_free(&iso);
+    w95_isosurface_free(&iso);
+
+    s_w95_view3 camera = w95_view3_default();
+    s_w95_scene3 scene = {.view = &camera, .revision = 1};
+    s_w95_color palette[] = {0x000000ff, 0xffffffff};
+    s_w95_volume_layer layer = {.volume = v, .scale = {.range = {0, 65535}, .map = {.colors = palette, .count = 2}}};
+    uint8_t rgba[4 * 121];
+    double depth[121];
+    uint32_t ids[121];
+    s_w95_raster3 raster = {11, 11, rgba, depth, ids};
+
+    w95_view3_preset(&camera, W95_VIEW3_TOP);
+    assert(w95_volume_render(&scene, &layer, &raster));
+    assert(ids[60] == 1 && rgba[240] == 255 && !ids[0]);
+    layer.mode = W95_VOLUME_SLICE;
+    layer.slice.normal.z = 1;
+    assert(w95_volume_render(&scene, &layer, &raster));
+    assert(rgba[240] >= 127 && rgba[240] <= 128);
+    camera.perspective = true;
+    layer.slice.normal.x = .5;
+    assert(w95_volume_render(&scene, &layer, &raster));
+    assert(rgba[240] >= 127 && rgba[240] <= 128);
+
+    s_w95_plane3 plane = {{0, 0, 1}, -.5};
+    scene.planes = &plane;
+    scene.plane_count = 1;
+    assert(w95_volume_render(&scene, &layer, &raster) && !ids[60]);
+    scene.plane_count = 0;
+    layer.mode = W95_VOLUME_COMPOSITE;
+    palette[0] = palette[1] = 0x12345680;
+    assert(w95_volume_render(&scene, &layer, &raster));
+    assert(ids[60] && rgba[240] == 0x12 && rgba[243] == 128);
+    layer.step = .1;
+    assert(w95_volume_render(&scene, &layer, &raster) && rgba[243] == 128);
+    layer.volume.nx = SIZE_MAX;
+    assert(!w95_volume_render(&scene, &layer, &raster));
+    layer.volume.nx = 2;
+    layer.volume.revision = 1;
+    layer.mode = W95_VOLUME_SLICE;
+    layer.slice.normal.x = 0;
+
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_model3 model = {.scene = scene, .axes = true};
+    s_w95_input input = {0};
+
+    assert(ctx);
+
+    for(int i = 0; i < 7; ++i){
+        if(i == 2){
+            palette[0] = 0x010101ff;
+        }else if(i == 3){
+            layer.slice.offset = .25;
+        }else if(i == 5){
+            layer.volume.revision = 0;
+        }
+
+        w95_begin_frame(ctx, 200, 200, &input);
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 111, .policy = W95_SIZE_FIXED}, .y = {.preferred = 111, .policy = W95_SIZE_FIXED}});
+        assert(w95_volume_viewer(ctx, "Volume", &model, &layer));
+        assert(model.scene.cache_hit == (i == 1 || i == 4));
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+
+        if(i == 1){
+            assert(model.scene.hovered.valid && fabs(model.scene.hovered.scalar - 32767.5) < 1e-6);
+        }
+
+        input.mx = model.scene.area.x + model.scene.area.w / 2;
+        input.my = model.scene.area.y + model.scene.area.h / 2;
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 int main(int argc, char **argv){
     test_control_limits();
     test_statistics();
     test_history();
+    test_volume();
 
     if(argc == 2 && !strcmp(argv[1], "--bench")){
         bench_history();

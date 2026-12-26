@@ -3581,6 +3581,51 @@ typedef struct{
     size_t max_pixels;
 } s_w95_model3;
 
+#ifndef W95_NO_ANALYSIS
+
+//<----- node-centered scalar lattice, x fastest. spacing is in world units.
+typedef struct{
+    s_w95_values samples;
+    size_t nx;
+    size_t ny;
+    size_t nz;
+    s_w95_point3 origin;
+    s_w95_point3 spacing;
+    uint64_t revision;
+} s_w95_volume;
+
+typedef enum{
+    W95_VOLUME_MAXIMUM,
+    W95_VOLUME_COMPOSITE,
+    W95_VOLUME_SLICE
+} e_w95_volume_mode;
+
+typedef struct{
+    s_w95_volume volume;
+    s_w95_color_scale scale;
+    e_w95_volume_mode mode;
+    s_w95_plane3 slice;
+    double step;
+    bool nearest;
+} s_w95_volume_layer;
+
+double w95_volume_sample(const s_w95_volume *volume, s_w95_point3 point, bool nearest);
+bool w95_volume_render(const s_w95_scene3 *scene, const s_w95_volume_layer *layer, s_w95_raster3 *raster);
+bool w95_volume_viewer(s_w95 *ctx, const char *label, s_w95_model3 *model, const s_w95_volume_layer *layer);
+
+//<----- generated triangles and normals live until the next extraction or free.
+typedef struct{
+    s_w95_allocator allocator;
+    s_w95_spatial_layer data;
+    const s_w95_point3 *normals;
+    bool reused;
+    struct s_w95_iso_storage *storage;
+} s_w95_isosurface;
+
+bool w95_isosurface(s_w95_isosurface *surface, const s_w95_volume *volume, double level);
+void w95_isosurface_free(s_w95_isosurface *surface);
+#endif
+
 //<----- borrowed geometry, camera and optional selection. one slot and one distinct label per viewer.
 bool w95_model_viewer(s_w95 *ctx, const char *label, s_w95_model3 *model, const s_w95_object3 *objects, size_t count);
 bool w95_model3_fit(s_w95_model3 *model, const s_w95_object3 *objects, size_t count, bool selected_only);
@@ -46231,6 +46276,502 @@ static bool w95_scene3_prepare(s_w95_scene_draw3 *draw, const s_w95_scene3 *scen
     return true;
 }
 
+#ifndef W95_NO_ANALYSIS
+
+/*========================================================================*/
+
+static bool w95_volume_bounds(const s_w95_volume *v, s_w95_point3 *high){
+    if(!v || v->nx < 2 || v->ny < 2 || v->nz < 2 || v->nx > UINT32_MAX || v->ny > UINT32_MAX || v->nz > UINT32_MAX ||
+       v->nx > v->samples.count / v->ny / v->nz || !w95_scene3_values(v->samples, v->nx * v->ny * v->nz)){
+        return false;
+    }
+
+    s_w95_point3 d = v->spacing;
+    s_w95_point3 o = v->origin;
+    *high = (s_w95_point3){o.x + (v->nx - 1) * d.x, o.y + (v->ny - 1) * d.y, o.z + (v->nz - 1) * d.z};
+
+    return w95_spatial_finite(o) && w95_spatial_finite(*high) && high->x > o.x && high->y > o.y && high->z > o.z;
+}
+
+/*========================================================================*/
+
+static double w95_volume_value(const s_w95_volume *v, size_t i){
+    const s_w95_values *s = &v->samples;
+
+    if(!s->stride && !s->offset && !s->get){
+        if(s->type == W95_F32 && i < SIZE_MAX / sizeof(float)){
+            float value;
+            memcpy(&value, (const uint8_t *)s->data + sizeof(float) * i, sizeof(value));
+
+            return value;
+        }
+
+        if(s->type == W95_F64 && i < SIZE_MAX / sizeof(double)){
+            double value;
+            memcpy(&value, (const uint8_t *)s->data + sizeof(double) * i, sizeof(value));
+
+            return value;
+        }
+    }
+
+    return w95_value_at(*s, i);
+}
+
+/*========================================================================*/
+
+static double w95_volume_lookup(const s_w95_volume *v, s_w95_point3 p, bool nearest){
+    double x = (p.x - v->origin.x) / v->spacing.x;
+    double y = (p.y - v->origin.y) / v->spacing.y;
+    double z = (p.z - v->origin.z) / v->spacing.z;
+
+    if(!(x >= -1e-8 && y >= -1e-8 && z >= -1e-8 && x <= v->nx - 1 + 1e-8 && y <= v->ny - 1 + 1e-8 && z <= v->nz - 1 + 1e-8)){
+        return NAN;
+    }
+
+    if(nearest){
+        return w95_volume_value(v, (size_t)(x + .5) + v->nx * ((size_t)(y + .5) + v->ny * (size_t)(z + .5)));
+    }
+
+    size_t i = (size_t)fmin(v->nx - 1, fmax(0, x));
+    size_t j = (size_t)fmin(v->ny - 1, fmax(0, y));
+    size_t k = (size_t)fmin(v->nz - 1, fmax(0, z));
+    size_t base = i + v->nx * (j + v->ny * k);
+    double u = i + 1 < v->nx ? fmax(0, x - i) : 0;
+    double t = j + 1 < v->ny ? fmax(0, y - j) : 0;
+    double w = k + 1 < v->nz ? fmax(0, z - k) : 0;
+    double value = 0;
+
+    for(int q = 0; q <= (w > 0); ++q){
+        for(int r = 0; r <= (t > 0); ++r){
+            size_t index = base + v->nx * (r + v->ny * q);
+            double a = w95_volume_value(v, index);
+            double b = u > 0 ? w95_volume_value(v, index + 1) : a;
+            value += (q ? w : 1 - w) * (r ? t : 1 - t) * ((1 - u) * a + u * b);
+        }
+    }
+
+    return value;
+}
+
+/*========================================================================*/
+
+double w95_volume_sample(const s_w95_volume *volume, s_w95_point3 point, bool nearest){
+    s_w95_point3 high;
+
+    return w95_volume_bounds(volume, &high) ? w95_volume_lookup(volume, point, nearest) : NAN;
+}
+
+/*========================================================================*/
+
+static bool w95_volume_valid(const s_w95_scene3 *scene, const s_w95_volume_layer *layer, s_w95_point3 *high){
+    if(!layer || !w95_scene3_valid(scene, NULL, 0) || !w95_volume_bounds(&layer->volume, high) ||
+       (unsigned)layer->mode > W95_VOLUME_SLICE || !isfinite(layer->step) || layer->step < 0 ||
+       !w95_color_domain(&layer->scale) || !layer->scale.map.colors || !layer->scale.map.count || layer->scale.map.count > SIZE_MAX / sizeof(s_w95_color)){
+        return false;
+    }
+
+    for(int i = 0; i < 3; ++i){
+        if(scene->view->axes[i].scale != W95_SCALE_LINEAR){
+            return false;
+        }
+    }
+
+    s_w95_point3 normal = layer->slice.normal;
+
+    return layer->mode != W95_VOLUME_SLICE || (w95_view3_unit(&normal) && isfinite(layer->slice.offset));
+}
+
+/*========================================================================*/
+
+static bool w95_volume_clip(double distance, double slope, double *lo, double *hi){
+    if(!isfinite(distance) || !isfinite(slope)){
+        return false;
+    }
+    if(!slope){
+        return distance >= 0;
+    }
+
+    if(slope > 0){
+        *lo = fmax(*lo, -distance / slope);
+    }else{
+        *hi = fmin(*hi, -distance / slope);
+    }
+
+    return *lo <= *hi;
+}
+
+/*========================================================================*/
+
+//<----- near and far unproject to a world-space segment. clip before sampling.
+static bool w95_volume_ray(const s_w95_scene_draw3 *draw, const s_w95_volume_layer *layer, s_w95_point3 high, int x, int y, s_w95_point3 *a, s_w95_point3 *b){
+    const s_w95_view3 *view = draw->projection.view;
+    double front = view->perspective ? 1 / view->near_clip : -view->near_clip;
+    double back = view->perspective ? 1 / view->far_clip : -view->far_clip;
+    s_w95_point3 p, q;
+
+    if(!w95_view3_unproject(&draw->projection, (s_w95_point3){x + .5, y + .5, front}, &p) ||
+       !w95_view3_unproject(&draw->projection, (s_w95_point3){x + .5, y + .5, back}, &q)){
+        return false;
+    }
+
+    s_w95_point3 d = w95_scene3_difference(q, p);
+    s_w95_point3 o = layer->volume.origin;
+    double lo = 0, hi = 1;
+
+    if(!w95_volume_clip(p.x - o.x, d.x, &lo, &hi) || !w95_volume_clip(high.x - p.x, -d.x, &lo, &hi) ||
+       !w95_volume_clip(p.y - o.y, d.y, &lo, &hi) || !w95_volume_clip(high.y - p.y, -d.y, &lo, &hi) ||
+       !w95_volume_clip(p.z - o.z, d.z, &lo, &hi) || !w95_volume_clip(high.z - p.z, -d.z, &lo, &hi)){
+        return false;
+    }
+
+    for(size_t i = 0; i < draw->count; ++i){
+        const s_w95_plane3 *plane = draw->planes + i;
+
+        if(!w95_volume_clip(w95_scene3_dot(plane->normal, p) + plane->offset, w95_scene3_dot(plane->normal, d), &lo, &hi)){
+            return false;
+        }
+    }
+
+    if(layer->mode == W95_VOLUME_SLICE){
+        double slope = w95_scene3_dot(layer->slice.normal, d);
+
+        if(!slope){
+            return false;
+        }
+
+        double t = -(w95_scene3_dot(layer->slice.normal, p) + layer->slice.offset) / slope;
+
+        if(!(t >= lo && t <= hi)){
+            return false;
+        }
+
+        lo = hi = t;
+    }
+
+    *a = w95_view3_add_scaled(p, lo, d);
+    *b = w95_view3_add_scaled(p, hi, d);
+
+    return w95_spatial_finite(*a) && w95_spatial_finite(*b);
+}
+
+/*========================================================================*/
+
+static void w95_volume_draw(s_w95_scene_draw3 *draw, const s_w95_volume_layer *layer, s_w95_point3 high){
+    const s_w95_volume *v = &layer->volume;
+    s_w95_raster3 *raster = draw->raster;
+    double unit = fmin(v->spacing.x, fmin(v->spacing.y, v->spacing.z));
+    double step = layer->step > 0 ? layer->step : fmax(DBL_MIN, .5 * unit);
+    bool blend = layer->mode == W95_VOLUME_COMPOSITE;
+
+    for(int y = 0; y < raster->height; ++y){
+        for(int x = 0; x < raster->width; ++x){
+            s_w95_point3 a, b, delta;
+
+            if(!w95_volume_ray(draw, layer, high, x, y, &a, &b)){
+                continue;
+            }
+
+            double length = w95_distance3(a, b, &delta);
+
+            if(!isfinite(length) || (blend && !length)){
+                continue;
+            }
+
+            int n = length ? (int)fmin(4096, fmax(1, ceil(length / step))) : 0;
+            double power = blend ? (length / n) / unit : 0;
+            double maximum = -INFINITY, alpha = 0, red = 0, green = 0, blue = 0;
+            s_w95_point3 hit = a;
+
+            for(int j = 0; j < n + !blend; ++j){
+                double t = n ? (j + (blend ? .5 : 0)) / n : 0;
+                s_w95_point3 p = w95_view3_add_scaled(a, t, delta);
+                double value = w95_volume_lookup(v, p, layer->nearest);
+
+                if(!isfinite(value)){
+                    continue;
+                }
+
+                if(!blend){
+                    if(value > maximum){
+                        maximum = value;
+                        hit = p;
+                    }
+
+                    continue;
+                }
+
+                s_w95_color color = w95_color_value(&layer->scale, value);
+                double weight = (1 - alpha) * (1 - pow(1 - (color & 255u) / 255.0, power));
+
+                if(!alpha && weight > 0){
+                    hit = p;
+                }
+
+                alpha += weight;
+                red += weight * (color >> 24);
+                green += weight * ((color >> 16) & 255u);
+                blue += weight * ((color >> 8) & 255u);
+
+                if(alpha >= .999){
+                    break;
+                }
+            }
+
+            s_w95_color ink = 0;
+
+            if(blend && alpha > 0){
+                ink = W95_RGBA((unsigned)(red / alpha + .5), (unsigned)(green / alpha + .5), (unsigned)(blue / alpha + .5), (unsigned)(alpha * 255 + .5));
+            }else if(isfinite(maximum)){
+                ink = w95_color_value(&layer->scale, maximum);
+            }
+
+            s_w95_point3 pixel;
+
+            if((ink & 255u) && w95_view3_project(&draw->projection, hit, &pixel)){
+                w95_raster3_store(raster, (size_t)y * raster->width + x, pixel.z, ink, 1u);
+                ++draw->visible;
+            }
+        }
+    }
+}
+
+/*========================================================================*/
+
+bool w95_volume_render(const s_w95_scene3 *scene, const s_w95_volume_layer *layer, s_w95_raster3 *raster){
+    s_w95_point3 high;
+    s_w95_scene_draw3 draw = {.raster = raster};
+
+    if(!w95_volume_valid(scene, layer, &high) || !w95_scene3_prepare(&draw, scene, raster)){
+        return false;
+    }
+
+    w95_raster3_clear(raster, 0);
+    w95_volume_draw(&draw, layer, high);
+
+    return true;
+}
+
+typedef struct s_w95_iso_storage{
+    s_w95_allocator allocator;
+    s_w95_volume source;
+    double level;
+    s_w95_point3 *vertices;
+    size_t count;
+    size_t capacity;
+} s_w95_iso_storage;
+
+/*========================================================================*/
+
+void w95_isosurface_free(s_w95_isosurface *surface){
+    if(!surface || !surface->storage){
+        return;
+    }
+
+    s_w95_iso_storage *mesh = surface->storage;
+    s_w95_allocator a = mesh->allocator;
+
+    if(mesh->vertices){
+        a.free(a.user, mesh->vertices);
+    }
+
+    a.free(a.user, mesh);
+    *surface = (s_w95_isosurface){.allocator = surface->allocator};
+}
+
+/*========================================================================*/
+
+static bool w95_iso_matches(const s_w95_iso_storage *mesh, const s_w95_volume *v, double level){
+    const s_w95_volume *old = &mesh->source;
+    const s_w95_values *a = &old->samples;
+    const s_w95_values *b = &v->samples;
+
+    return v->revision && old->revision == v->revision && mesh->level == level &&
+           old->nx == v->nx && old->ny == v->ny && old->nz == v->nz &&
+           old->origin.x == v->origin.x && old->origin.y == v->origin.y && old->origin.z == v->origin.z &&
+           old->spacing.x == v->spacing.x && old->spacing.y == v->spacing.y && old->spacing.z == v->spacing.z &&
+           a->data == b->data && a->type == b->type && a->get == b->get && a->count == b->count &&
+           a->offset == b->offset && a->stride == b->stride && a->capacity == b->capacity;
+}
+
+/*========================================================================*/
+
+//<----- store unindexed triangle triples with outward flat normals toward lower values.
+static bool w95_iso_triangle(s_w95_iso_storage *mesh, s_w95_point3 a, s_w95_point3 b, s_w95_point3 c, s_w95_point3 outward){
+    s_w95_point3 u = w95_scene3_difference(b, a);
+    s_w95_point3 v = w95_scene3_difference(c, a);
+
+    if(!w95_view3_unit(&u) || !w95_view3_unit(&v)){
+        return true;
+    }
+
+    s_w95_point3 normal = w95_scene3_cross(u, v);
+
+    if(!w95_view3_unit(&normal)){
+        return true;
+    }
+
+    if(w95_scene3_dot(normal, outward) < 0){
+        s_w95_point3 temp = b;
+        b = c;
+        c = temp;
+        normal = (s_w95_point3){-normal.x, -normal.y, -normal.z};
+    }
+
+    if(mesh->count + 3 > mesh->capacity){
+        size_t limit = SIZE_MAX / (2 * sizeof(s_w95_point3));
+        size_t capacity = mesh->capacity ? mesh->capacity + mesh->capacity / 2 : 192;
+        s_w95_allocator allocator = mesh->allocator;
+
+        if(capacity > limit || capacity / 3 > UINT32_MAX){
+            return false;
+        }
+
+        s_w95_point3 *vertices = allocator.alloc(allocator.user, 2 * capacity * sizeof(*vertices));
+
+        if(!vertices){
+            return false;
+        }
+
+        if(mesh->vertices){
+            memcpy(vertices, mesh->vertices, mesh->count * sizeof(*vertices));
+            memcpy(vertices + capacity, mesh->vertices + mesh->capacity, mesh->count * sizeof(*vertices));
+            allocator.free(allocator.user, mesh->vertices);
+        }
+
+        mesh->vertices = vertices;
+        mesh->capacity = capacity;
+    }
+
+    s_w95_point3 *p = mesh->vertices + mesh->count;
+    p[0] = a;
+    p[1] = b;
+    p[2] = c;
+    p[mesh->capacity] = p[mesh->capacity + 1] = p[mesh->capacity + 2] = normal;
+    mesh->count += 3;
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- intersect crossing edges in cyclic order for both triangular and quadrilateral cuts.
+static bool w95_iso_cell(s_w95_iso_storage *mesh, const s_w95_point3 p[8], const double values[8], const uint8_t corners[4]){
+    int high[4], low[4];
+    int nh = 0, nl = 0;
+
+    for(int i = 0; i < 4; ++i){
+        int k = corners[i];
+
+        if(!isfinite(values[k])){
+            return true;
+        }
+
+        if(values[k] >= mesh->level){
+            high[nh++] = k;
+        }else{
+            low[nl++] = k;
+        }
+    }
+
+    if(!nh || !nl){
+        return true;
+    }
+
+    s_w95_point3 outward = w95_scene3_difference(p[low[0]], p[high[0]]);
+    s_w95_point3 cuts[4];
+    int n = 0;
+
+    for(int i = 0; i < nh; ++i){
+        for(int j = 0; j < nl; ++j){
+            int a = high[i];
+            int b = low[i == 1 ? nl - 1 - j : j];
+            double t = w95_axis_fraction((s_w95_range){values[b], values[a]}, mesh->level);
+            cuts[n++] = (s_w95_point3){w95_data_lerp(p[b].x, p[a].x, t), w95_data_lerp(p[b].y, p[a].y, t), w95_data_lerp(p[b].z, p[a].z, t)};
+        }
+    }
+
+    return w95_iso_triangle(mesh, cuts[0], cuts[1], cuts[2], outward) &&
+           (n == 3 || w95_iso_triangle(mesh, cuts[0], cuts[2], cuts[3], outward));
+}
+
+/*========================================================================*/
+
+bool w95_isosurface(s_w95_isosurface *surface, const s_w95_volume *v, double level){
+    s_w95_point3 high;
+
+    if(!surface || !isfinite(level) || !w95_volume_bounds(v, &high)){
+        return false;
+    }
+
+    s_w95_iso_storage *mesh = surface->storage;
+
+    if(!mesh){
+        s_w95_allocator a = surface->allocator;
+
+        if(!a.alloc && !a.free){
+            a = (s_w95_allocator){NULL, w95_default_alloc, w95_default_free};
+        }
+
+        if(!a.alloc || !a.free || !(mesh = a.alloc(a.user, sizeof(*mesh)))){
+            return false;
+        }
+
+        *mesh = (s_w95_iso_storage){.allocator = a};
+        surface->storage = mesh;
+    }
+
+    surface->reused = w95_iso_matches(mesh, v, level);
+
+    if(surface->reused){
+        return true;
+    }
+
+    surface->data = (s_w95_spatial_layer){.kind = W95_3D_TRIANGLES};
+    surface->normals = NULL;
+    mesh->source.revision = 0;
+    mesh->count = 0;
+    mesh->level = level;
+
+    //<----- split each cube along diagonal 0..7, keeping face diagonals identical in adjacent cubes.
+    static const uint8_t cells[6][4] = {{0, 1, 3, 7}, {0, 3, 2, 7}, {0, 2, 6, 7}, {0, 6, 4, 7}, {0, 4, 5, 7}, {0, 5, 1, 7}};
+
+    for(size_t z = 0; z < v->nz - 1; ++z){
+        for(size_t y = 0; y < v->ny - 1; ++y){
+            for(size_t x = 0; x < v->nx - 1; ++x){
+                double values[8];
+                s_w95_point3 p[8];
+                unsigned mask = 0;
+
+                for(int i = 0; i < 8; ++i){
+                    size_t u = x + (i & 1);
+                    size_t t = y + ((i >> 1) & 1);
+                    size_t w = z + (i >> 2);
+                    values[i] = w95_volume_value(v, u + v->nx * (t + v->ny * w));
+                    mask |= (unsigned)(values[i] >= level) << i;
+                    p[i] = (s_w95_point3){v->origin.x + u * v->spacing.x, v->origin.y + t * v->spacing.y, v->origin.z + w * v->spacing.z};
+                }
+
+                if(mask && mask != 255u){
+                    for(int i = 0; i < 6; ++i){
+                        if(!w95_iso_cell(mesh, p, values, cells[i])){
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    mesh->source = *v;
+    surface->data.points = mesh->vertices;
+    surface->data.count = mesh->count;
+    surface->normals = mesh->count ? mesh->vertices + mesh->capacity : NULL;
+
+    return true;
+}
+
+#endif
+
 /*========================================================================*/
 
 static s_w95_corner3 w95_scene3_cut(const s_w95_corner3 *a, const s_w95_corner3 *b, double t){
@@ -48095,6 +48636,9 @@ typedef struct{
     size_t count;
     s_w95_model3 *model;
     s_w95_id id;
+#ifndef W95_NO_ANALYSIS
+    const s_w95_volume_layer *volume;
+#endif
 } s_w95_scene_item3;
 
 typedef struct{
@@ -48136,6 +48680,21 @@ static void w95_scene3_key(s_w95_scene_key3 *key, const s_w95_plot_engine *plot,
         v->target.x, v->target.y, v->target.z, v->pan.x, v->pan.y, v->zoom, v->distance, v->fov, v->near_clip, v->far_clip};
     w95_scene3_record(key, header, sizeof(header));
     w95_scene3_record(key, camera, sizeof(camera));
+
+#ifndef W95_NO_ANALYSIS
+    if(submission->volume){
+        const s_w95_volume_layer *layer = submission->volume;
+        const s_w95_volume *v = &layer->volume;
+        const uint64_t shape[] = {v->nx, v->ny, v->nz, v->revision, v->samples.type, v->samples.count, v->samples.capacity,
+            v->samples.offset, v->samples.stride, layer->mode, layer->nearest};
+        const double geometry[] = {v->origin.x, v->origin.y, v->origin.z, v->spacing.x, v->spacing.y, v->spacing.z,
+            layer->slice.normal.x, layer->slice.normal.y, layer->slice.normal.z, layer->slice.offset, layer->step};
+        w95_scene3_record(key, shape, sizeof(shape));
+        w95_scene3_record(key, geometry, sizeof(geometry));
+        w95_scene3_record(key, &v->samples.data, sizeof(v->samples.data));
+        w95_scene3_record(key, &v->samples.get, sizeof(v->samples.get));
+    }
+#endif
 
     for(int k = 0; k < 3; ++k){
         const s_w95_axis *a = &v->axes[k];
@@ -48217,6 +48776,12 @@ static s_w95_scene_cache3 *w95_scene3_cache(s_w95 *ctx, const s_w95_scene_item3 
     s_w95_scene_cache3 **slot = w95_scene3_slot(ctx, submission->id);
     s_w95_scene_cache3 *cache = *slot;
     bool enabled = scene->revision != 0;
+
+#ifndef W95_NO_ANALYSIS
+    if(submission->volume && !submission->volume->volume.revision){
+        enabled = false;
+    }
+#endif
 
     for(int i = 0; i < 3; ++i){
         enabled &= scene->view->axes[i].scale != W95_SCALE_CUSTOM;
@@ -48630,7 +49195,15 @@ static bool w95_scene3_display(s_w95 *ctx, const s_w95_scene_item3 *submission, 
 #endif
     }else{
         w95_raster3_clear(&raster, 0);
-        w95_scene3_paint(ctx, &draw, objects, count, items);
+#ifndef W95_NO_ANALYSIS
+        if(submission->volume){
+            w95_volume_draw(&draw, submission->volume, objects->data.points[1]);
+        }else{
+#endif
+            w95_scene3_paint(ctx, &draw, objects, count, items);
+#ifndef W95_NO_ANALYSIS
+        }
+#endif
 
         if(model && model->mode == W95_MODEL_DEPTH){
             w95_model3_depth(&raster);
@@ -48675,7 +49248,21 @@ static bool w95_scene3_display(s_w95 *ctx, const s_w95_scene_item3 *submission, 
     }
 
     if(viewport.action.hovered){
-        w95_scene3_pick(scene, objects, count, &raster, mx - area.x, my - area.y, &scene->hovered);
+#ifndef W95_NO_ANALYSIS
+        if(submission->volume){
+            const s_w95_volume_layer *layer = submission->volume;
+            s_w95_point3 point;
+
+            if(w95_raster3_pick(&raster, mx - area.x, my - area.y) && w95_scene3_fragment(&draw.projection, &raster, mx - area.x, my - area.y, &point)){
+                double value = w95_volume_lookup(&layer->volume, point, layer->nearest);
+                scene->hovered = (s_w95_hit3){.valid = isfinite(value), .point = point, .scalar = value};
+            }
+        }else{
+#endif
+            w95_scene3_pick(scene, objects, count, &raster, mx - area.x, my - area.y, &scene->hovered);
+#ifndef W95_NO_ANALYSIS
+        }
+#endif
     }
 
     if(model && scene->hovered.valid){
@@ -48784,7 +49371,11 @@ static void w95_scene3_item(s_w95 *ctx, const s_w95_series *series, const void *
 
 /*========================================================================*/
 
-bool w95_model_viewer(s_w95 *ctx, const char *label, s_w95_model3 *model, const s_w95_object3 *objects, size_t count){
+static bool w95_model3_submit(s_w95 *ctx, const char *label, s_w95_scene_item3 submission){
+    s_w95_model3 *model = submission.model;
+    const s_w95_object3 *objects = submission.objects;
+    size_t count = submission.count;
+
     if(!ctx || !ctx->in_frame || ctx->plot.active || !label || !model){
         return false;
     }
@@ -48823,7 +49414,9 @@ bool w95_model_viewer(s_w95 *ctx, const char *label, s_w95_model3 *model, const 
         return false;
     }
 
-    s_w95_scene_item3 submission = {&model->scene, plot->models, count, model, w95_id(ctx, label)};
+    submission.scene = &model->scene;
+    submission.objects = plot->models;
+    submission.id = w95_id(ctx, label);
     e_w95_type_role saved = w95_type_set(ctx, W95_TYPE_ANNOTATION);
     w95_fill(ctx, area, model->background ? model->background : w95_ink(ctx->style.scene_background, w95_plot_style(ctx)->background));
     bool drawn = w95_scene3_display(ctx, &submission, area);
@@ -48832,6 +49425,33 @@ bool w95_model_viewer(s_w95 *ctx, const char *label, s_w95_model3 *model, const 
 
     return drawn;
 }
+
+/*========================================================================*/
+
+bool w95_model_viewer(s_w95 *ctx, const char *label, s_w95_model3 *model, const s_w95_object3 *objects, size_t count){
+    return w95_model3_submit(ctx, label, (s_w95_scene_item3){.objects = objects, .count = count, .model = model});
+}
+
+#ifndef W95_NO_ANALYSIS
+
+/*========================================================================*/
+
+bool w95_volume_viewer(s_w95 *ctx, const char *label, s_w95_model3 *model, const s_w95_volume_layer *layer){
+    s_w95_point3 corners[2];
+
+    if(!model || !w95_volume_valid(&model->scene, layer, corners + 1)){
+        return false;
+    }
+
+    //<----- two corners supply physical bounds to existing fit, axes, dimensions and selection.
+    corners[0] = layer->volume.origin;
+    s_w95_object3 object = {.id = 1, .series = {.label = label, .scale = &layer->scale},
+        .data = {.kind = W95_3D_SCATTER, .points = corners, .count = 2}};
+
+    return w95_model3_submit(ctx, label, (s_w95_scene_item3){.objects = &object, .count = 1, .model = model, .volume = layer});
+}
+
+#endif
 
 /*========================================================================*/
 
@@ -48845,7 +49465,7 @@ bool w95_plot_scene3(s_w95 *ctx, s_w95_scene3 *scene, const s_w95_object3 *objec
     }
 
     size_t used = ctx->plot.used;
-    s_w95_scene_item3 item = {scene, objects, count, NULL, ctx->plot.id};
+    s_w95_scene_item3 item = {.scene = scene, .objects = objects, .count = count, .id = ctx->plot.id};
 
     for(size_t i = 0; i < count; ++i){
         s_w95_series series = objects[i].series;
