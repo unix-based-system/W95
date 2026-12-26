@@ -1164,6 +1164,7 @@ enum{
     W95_WINDOW_SCROLL_Y = 1u << 8,
     W95_WINDOW_MODAL = 1u << 9,
     W95_WINDOW_LAYOUT_MINIMUM = 1u << 10,
+    W95_WINDOW_DETACHABLE = 1u << 11,
     W95_WINDOW_DEFAULT = (1u << 9) - 1u
 };
 
@@ -1195,6 +1196,137 @@ typedef enum{
     W95_RESTORE_ALL,
     W95_MAXIMIZE_ACTIVE
 } e_w95_arrangement;
+
+typedef struct{
+    e_w95_key key;
+    bool assigned;
+    bool ctrl;
+    bool alt;
+    bool shift;
+} s_w95_shortcut;
+
+//<----- detachable mdi windows and independent presentation surfaces
+enum{
+    W95_BACKEND_EXTERNAL_WINDOWS = 1u << 0,
+    W95_BACKEND_SHARED_GRAPHICS = 1u << 1,
+    W95_BACKEND_POSITION = 1u << 2,
+    W95_BACKEND_MONITORS = 1u << 3,
+    W95_BACKEND_DPI = 1u << 4,
+    W95_BACKEND_BROWSER = 1u << 5,
+    W95_BACKEND_DECORATIONS = 1u << 6
+};
+
+typedef struct{
+    //<----- normal bounds in native window coordinates. scale is native units per logical pixel.
+    s_w95_rect bounds;
+    uint64_t monitor;
+    float scale;
+    float pixel_scale;
+    bool positioned;
+    bool maximized;
+} s_w95_external_placement;
+
+typedef struct{
+    s_w95_id id;
+    const char *title;
+    s_w95_external_placement placement;
+    int min_w;
+    int min_h;
+    int max_w;
+    int max_h;
+    //<----- logical client size, physical pixel size and pixels per logical unit.
+    int width;
+    int height;
+    int framebuffer_width;
+    int framebuffer_height;
+    float scale;
+    bool focused;
+    bool minimized;
+    bool hidden;
+    bool close_requested;
+    bool redraw;
+    e_w95_cursor cursor;
+    void *handle;
+} s_w95_presentation;
+
+enum{
+    W95_PRESENT_RAISE = 1u << 0,
+    W95_PRESENT_PLACE = 1u << 1,
+    W95_PRESENT_RECOVER = 1u << 2
+};
+
+typedef struct{
+    void *user;
+    unsigned capabilities;
+    bool (*create)(void *user, s_w95_presentation *surface);
+    bool (*poll)(void *user, s_w95_presentation *surface, s_w95_input *input, unsigned requests);
+    void (*present)(void *user, const s_w95_presentation *surface, s_w95_draw_data draw);
+    void (*destroy)(void *user, s_w95_presentation *surface, bool focus_main);
+    void (*focus_main)(void *user);
+    bool (*desktop_point)(void *user, int x, int y, s_w95_pair *point);
+} s_w95_presentation_backend;
+
+//<----- install between frames. create owns handle until destroy, poll supplies fresh logical input.
+//<----- return false from poll on permanent loss. present may skip drawing when redraw is false.
+bool w95_set_presentation_backend(s_w95 *ctx, const s_w95_presentation_backend *backend);
+unsigned w95_backend_capabilities(const s_w95 *ctx);
+bool w95_backend_supports_external_windows(const s_w95 *ctx);
+void w95_presentations_render(s_w95 *ctx);
+void w95_presentations_invalidate(s_w95 *ctx);
+
+typedef enum{
+    W95_EXTERNAL_REATTACH,
+    W95_EXTERNAL_CLOSE,
+    W95_EXTERNAL_CANCEL
+} e_w95_external_close;
+
+typedef enum{
+    W95_WINDOW_DETACHED,
+    W95_WINDOW_ATTACHED,
+    W95_WINDOW_DETACH_FAILED,
+    W95_WINDOW_EXTERNAL_CLOSED,
+    W95_WINDOW_EXTERNAL_LOST
+} e_w95_presentation_event;
+
+typedef e_w95_external_close (*w95_external_close_fn)(void *user, s_w95_id id);
+
+typedef void (*w95_presentation_fn)(void *user, s_w95_id id, e_w95_presentation_event event);
+
+//<----- opt in globally and by flag or title. tooltips are borrowed, NULL selects defaults.
+//<----- changes are queued for a frame boundary. callbacks must not reenter frame or backend management.
+void w95_enable_detaching(s_w95 *ctx, bool enabled);
+bool w95_detach_on_drop(s_w95 *ctx, bool enabled);
+void w95_detach_tooltips(s_w95 *ctx, const char *detach, const char *attach);
+void w95_detach_shortcut(s_w95 *ctx, s_w95_shortcut shortcut);
+void w95_presentation_callback(s_w95 *ctx, w95_presentation_fn callback, void *user);
+bool w95_window_set_detachable(s_w95 *ctx, const char *title, bool enabled);
+bool w95_window_is_detachable(const s_w95 *ctx, const char *title);
+bool w95_window_detach(s_w95 *ctx, const char *title);
+bool w95_window_attach(s_w95 *ctx, const char *title);
+void w95_window_attach_all(s_w95 *ctx);
+bool w95_window_is_detached(const s_w95 *ctx, const char *title);
+const s_w95_presentation *w95_window_presentation(const s_w95 *ctx, const char *title);
+s_w95_draw_data w95_window_draw_data(const s_w95 *ctx, const char *title);
+bool w95_window_set_external_position(s_w95 *ctx, const char *title, int x, int y);
+bool w95_window_set_external_size(s_w95 *ctx, const char *title, int width, int height);
+bool w95_window_set_external_close(s_w95 *ctx, const char *title, e_w95_external_close behavior, w95_external_close_fn callback, void *user);
+void w95_window_recover(s_w95 *ctx, const char *title);
+
+typedef struct{
+    s_w95_id id;
+    s_w95_window_placement mdi;
+    s_w95_external_placement external;
+    bool detached;
+} s_w95_window_workspace;
+
+//<----- save alongside the application's docking layout. no backend handles or callbacks are persisted.
+bool w95_window_save(s_w95 *ctx, const char *title, s_w95_window_workspace *out);
+bool w95_window_restore(s_w95 *ctx, const char *title, const s_w95_window_workspace *saved);
+
+//<----- fixed-size versioned workspace record. import validates the full title before changing state.
+#define W95_WINDOW_RECORD_SIZE 64u
+bool w95_window_export(s_w95 *ctx, const char *title, uint8_t *record, size_t capacity);
+bool w95_window_import(s_w95 *ctx, const char *title, const uint8_t *record, size_t bytes);
 
 //<----- set the workspace before submitting its child windows each frame.
 void w95_workspace(s_w95 *ctx, s_w95_rect rect);
@@ -1671,14 +1803,6 @@ typedef struct{
 
 bool w95_dial_int(s_w95 *ctx, const char *label, int *value, int minimum, int maximum, int step, s_w95_dial_options options);
 bool w95_dial_float(s_w95 *ctx, const char *label, float *value, float minimum, float maximum, float step, s_w95_dial_options options);
-
-typedef struct{
-    e_w95_key key;
-    bool assigned;
-    bool ctrl;
-    bool alt;
-    bool shift;
-} s_w95_shortcut;
 
 typedef bool (*w95_shortcut_conflict_fn)(s_w95_shortcut proposed, void *user);
 
@@ -4200,8 +4324,51 @@ enum{
 };
 
 typedef struct{
+    s_w95_vertex *vertices;
+    uint32_t *indices;
+    s_w95_command *commands;
+    size_t vertex_count;
+    size_t index_count;
+    size_t command_count;
+    size_t vertex_cap;
+    size_t index_cap;
+    size_t command_cap;
+    bool unordered;
+} s_w95_draw_list;
+
+typedef struct{
+    s_w95_presentation surface;
+    s_w95_draw_list draw;
+    s_w95_input input;
+    uint64_t signature;
+    bool submitted;
+} s_w95_presentation_view;
+
+typedef struct{
+    s_w95_input input;
+    s_w95_rect desktop;
+    s_w95_rect workspace;
+    float scale;
+    e_w95_cursor cursor;
+    bool double_click;
+} s_w95_main_surface;
+
+typedef struct{
     s_w95_id id;
     s_w95_id last_focus;
+    s_w95_presentation_view *viewport;
+    s_w95_external_placement external;
+    w95_external_close_fn close_callback;
+    void *close_user;
+    e_w95_external_close close_behavior;
+    unsigned requests;
+    bool detachable_set;
+    bool detachable;
+    bool detach_requested;
+    bool attach_requested;
+    bool closable;
+    bool close_pending;
+    bool recover;
     s_w95_id return_focus;
     s_w95_id return_owner;
     uint64_t seen;
@@ -5461,7 +5628,6 @@ struct s_w95{
     bool pointer_pending;
     bool navigation_disabled;
     bool active_seen;
-    bool unordered;
     s_w95_rect clip;
     s_w95_rect reachable;
     s_w95_clip *clips;
@@ -5531,16 +5697,24 @@ struct s_w95{
     size_t combo_draft_cap;
     char *combo_draft;
     s_w95_id combo_editor;
-    s_w95_vertex *vertices;
-    uint32_t *indices;
-    s_w95_command *commands;
+    s_w95_presentation_backend presentation_backend;
+    w95_presentation_fn presentation_callback;
+    void *presentation_user;
+    const char *detach_tooltip;
+    const char *attach_tooltip;
+    s_w95_shortcut detach_shortcut;
+    s_w95_presentation_view *focused_viewport;
+    s_w95_presentation_view *current_viewport;
+    s_w95_main_surface main_surface;
+    bool detaching;
+    bool detach_on_drop;
+    bool presenting;
+    bool external_double_click;
+    bool external_commands;
+    s_w95_id main_raise;
+    bool raise_desktop;
+    s_w95_draw_list draw;
     s_w95_command *scratch;
-    size_t vertex_count;
-    size_t index_count;
-    size_t command_count;
-    size_t vertex_cap;
-    size_t index_cap;
-    size_t command_cap;
     size_t scratch_cap;
     s_w95_wm wm;
     s_w95_log_cache *logs;
@@ -5555,6 +5729,9 @@ static bool w95_wm_hit(s_w95 *ctx);
 static bool w95_wm_keys(s_w95 *ctx);
 static int w95_window_slot(s_w95 *ctx, s_w95_id id, bool create);
 static void w95_window_raise_slot(s_w95 *ctx, int slot);
+static void w95_presentations_begin(s_w95 *ctx);
+static void w95_presentations_end(s_w95 *ctx);
+static void w95_free_presentations(s_w95 *ctx);
 static void w95_radio_navigate(s_w95 *ctx);
 
 /*========================================================================*/
@@ -9745,6 +9922,7 @@ bool w95_font_sync(s_w95 *ctx){
 static void w95_font_reset(s_w95 *ctx){
     s_w95_fonts *f = ctx->fonts;
     w95_font_detach(ctx);
+    w95_presentations_invalidate(ctx);
 
     for(int i = 0; i < f->stats.pages; ++i){
         s_w95_font_page page = f->pages[i].page;
@@ -9764,7 +9942,7 @@ static void w95_font_reset(s_w95 *ctx){
 
 void w95_font_clear_cache(s_w95 *ctx){
     if(ctx && ctx->fonts){
-        if(ctx->command_count || ctx->in_frame){
+        if(ctx->draw.command_count || ctx->external_commands || ctx->in_frame){
             ctx->fonts->discard = true;
         }else{
             w95_font_reset(ctx);
@@ -9835,7 +10013,7 @@ bool w95_font_configure(s_w95 *ctx, s_w95_font_config config){
         return false;
     }
 
-    if(f->slots && ctx->command_count){
+    if(f->slots && (ctx->draw.command_count || ctx->external_commands)){
         ctx->error = "configure fonts before submitting draw commands";
         return false;
     }
@@ -10203,6 +10381,10 @@ bool w95_surface_update(s_w95 *ctx, s_w95_id id, s_w95_rect area, const uint8_t 
         dirty = !cache->texture || cache->stale ? full : w95_intersection(full, dirty);
 
         if(dirty.w > 0 && dirty.h > 0){
+            if(ctx->current_viewport){
+                ctx->current_viewport->surface.redraw = true;
+            }
+
             cache->stale = !ctx->surface_renderer(ctx->surface_user, &cache->texture, area.w, area.h, rgba, dirty) || cache->texture <= W95_FONT_TEXTURE;
 
             if(cache->texture <= W95_FONT_TEXTURE){
@@ -10260,6 +10442,7 @@ void w95_destroy(s_w95 *ctx){
         return;
     }
 
+    w95_free_presentations(ctx);
     w95_surface_renderer(ctx, NULL, NULL);
     w95_font_cleanup(ctx);
 
@@ -10308,9 +10491,9 @@ void w95_destroy(s_w95 *ctx){
     w95_release(ctx, ctx->toolbar_menu, ctx->toolbar_menu_cap * sizeof(*ctx->toolbar_menu));
     w95_release(ctx, ctx->path_names, ctx->path_names_cap * sizeof(*ctx->path_names));
     w95_release(ctx, ctx->combo_draft, ctx->combo_draft_cap);
-    w95_release(ctx, ctx->vertices, ctx->vertex_cap * sizeof(*ctx->vertices));
-    w95_release(ctx, ctx->indices, ctx->index_cap * sizeof(*ctx->indices));
-    w95_release(ctx, ctx->commands, ctx->command_cap * sizeof(*ctx->commands));
+    w95_release(ctx, ctx->draw.vertices, ctx->draw.vertex_cap * sizeof(*ctx->draw.vertices));
+    w95_release(ctx, ctx->draw.indices, ctx->draw.index_cap * sizeof(*ctx->draw.indices));
+    w95_release(ctx, ctx->draw.commands, ctx->draw.command_cap * sizeof(*ctx->draw.commands));
     w95_release(ctx, ctx->scratch, ctx->scratch_cap * sizeof(*ctx->scratch));
     ctx->allocator.free(ctx->allocator.user, ctx);
 }
@@ -13711,7 +13894,7 @@ static void w95_focus_inline(s_w95 *ctx, s_w95_id id){
 /*========================================================================*/
 
 s_w95_id w95_focused_widget(const s_w95 *ctx){
-    return ctx && !ctx->input.unfocused ? ctx->focus : 0;
+    return ctx && (!ctx->input.unfocused || ctx->focused_viewport) ? ctx->focus : 0;
 }
 
 /*========================================================================*/
@@ -13747,7 +13930,7 @@ bool w95_focus_lost(const s_w95 *ctx, s_w95_id id){
 /*========================================================================*/
 
 s_w95_id w95_focused_window(const s_w95 *ctx){
-    return ctx && !ctx->input.unfocused ? ctx->wm.front : 0;
+    return ctx && (!ctx->input.unfocused || ctx->focused_viewport) ? ctx->wm.front : 0;
 }
 
 /*========================================================================*/
@@ -13765,7 +13948,7 @@ bool w95_window_focus_lost(const s_w95 *ctx, const char *title){
 /*========================================================================*/
 
 static bool w95_focus_allowed(const s_w95 *ctx, s_w95_id owner){
-    if(ctx->input.unfocused || (ctx->active && ctx->active_owner != owner)){
+    if((ctx->input.unfocused && (ctx->in_frame || !ctx->focused_viewport)) || (ctx->active && ctx->active_owner != owner)){
         return false;
     }
     if(ctx->wm.popup){
@@ -13802,13 +13985,34 @@ static bool w95_focus_window(s_w95 *ctx, s_w95_id owner){
 /*========================================================================*/
 
 bool w95_set_window_focus(s_w95 *ctx, const char *title){
+    if(ctx && ctx->focused_viewport && !ctx->active && !ctx->wm.modal && !ctx->wm.popup){
+        if(!title){
+            ctx->main_raise = 0;
+            ctx->raise_desktop = true;
+            ctx->wm.desktop_focus = 0;
+            ctx->layout_pending = true;
+
+            return true;
+        }
+
+        int slot = w95_window_slot(ctx, w95_window_id(title), false);
+
+        if(slot < 0 || !ctx->wm.windows[slot].seen){
+            return false;
+        }
+
+        w95_window_raise(ctx, title);
+
+        return true;
+    }
+
     return ctx && w95_focus_window(ctx, w95_window_id(title));
 }
 
 /*========================================================================*/
 
 bool w95_set_widget_focus(s_w95 *ctx, s_w95_id id){
-    if(!ctx || ctx->input.unfocused){
+    if(!ctx || (ctx->input.unfocused && (ctx->in_frame || !ctx->focused_viewport))){
         return false;
     }
     if(!id){
@@ -13823,8 +14027,40 @@ bool w95_set_widget_focus(s_w95 *ctx, s_w95_id id){
     if(!entry || !w95_focus_allowed(ctx, entry->owner)){
         return false;
     }
-    if(!ctx->wm.popup && entry->owner != ctx->wm.front && !w95_focus_window(ctx, entry->owner)){
-        return false;
+    if(!ctx->wm.popup && entry->owner != ctx->wm.front){
+        int slot = w95_window_slot(ctx, entry->owner, false);
+
+        if(ctx->focused_viewport || (slot >= 0 && ctx->wm.windows[slot].viewport)){
+            //<----- the next native focus event will restore the requested child.
+            if(!entry->owner){
+                ctx->main_raise = 0;
+                ctx->raise_desktop = true;
+                ctx->wm.desktop_focus = id;
+                ctx->layout_pending = true;
+
+                return true;
+            }
+            if(slot < 0){
+                return false;
+            }
+
+            s_w95_window_state *win = &ctx->wm.windows[slot];
+            win->last_focus = id;
+
+            if(win->viewport){
+                win->requests |= W95_PRESENT_RAISE;
+            }else{
+                ctx->main_raise = win->id;
+            }
+
+            ctx->layout_pending = true;
+
+            return true;
+        }
+
+        if(!w95_focus_window(ctx, entry->owner)){
+            return false;
+        }
     }
 
     if(ctx->focus != id){
@@ -14016,7 +14252,7 @@ static void w95_tab_focus(s_w95 *ctx, s_w95_id origin){
 static void w95_window_cycle(s_w95 *ctx){
     s_w95_wm *wm = &ctx->wm;
 
-    if(wm->modal || wm->popup || !ctx->input.ctrl || !ctx->input.key[W95_KEY_F6]){
+    if(ctx->focused_viewport || wm->modal || wm->popup || !ctx->input.ctrl || !ctx->input.key[W95_KEY_F6]){
         return;
     }
 
@@ -14030,7 +14266,7 @@ static void w95_window_cycle(s_w95 *ctx){
         slot = (slot + (ctx->input.shift ? wm->count - 1 : 1)) % wm->count;
         const s_w95_window_state *win = &wm->windows[slot];
 
-        if(win->seen && win->seen == wm->frame - 1u && !win->minimized){
+        if(!win->viewport && win->seen && win->seen == wm->frame - 1u && !win->minimized){
             w95_window_raise_slot(ctx, slot);
             ctx->input.key[W95_KEY_F6] = false;
             ctx->capture_keyboard = true;
@@ -14361,6 +14597,7 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
     ctx->previous_widget = ctx->completed_widget;
     ctx->previous_window = ctx->completed_window;
     ctx->input = input ? *input : (s_w95_input){0};
+    w95_presentations_begin(ctx);
 
     if(ctx->input.unfocused){
         //<----- cancellation is distinct from a release, which could commit a drag or click.
@@ -14393,7 +14630,7 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
     ctx->layer = 0;
     ctx->owner = 0;
     ctx->cursor = W95_CURSOR_ARROW;
-    ctx->occurrence_count = ctx->vertex_count = ctx->index_count = ctx->command_count = 0;
+    ctx->occurrence_count = ctx->draw.vertex_count = ctx->draw.index_count = ctx->draw.command_count = 0;
     ctx->previous_hover = ctx->hovered;
     ctx->hovered = 0;
     ctx->capture_mouse = ctx->last_hovered = ctx->capture_keyboard = ctx->active_seen = false;
@@ -14401,7 +14638,7 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
     ctx->last_widget = ctx->radio_target = 0;
     ctx->pending_widget = ctx->pointer_pending || ctx->active ? 0 : ctx->request_widget;
     ctx->request_widget = 0;
-    ctx->disabled = ctx->double_click = ctx->unordered = false;
+    ctx->disabled = ctx->double_click = ctx->draw.unordered = false;
 
     if(ctx->input.pressed[W95_MOUSE_LEFT]){
         double interval = ctx->input.time - ctx->last_click;
@@ -14434,6 +14671,13 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
     ctx->tab_input_owner = 0;
     ctx->capture_ctrl_tab = false;
     ctx->focus_count = 0;
+
+    if(ctx->focused_viewport){
+        ctx->focused_viewport->input = ctx->input;
+        ctx->external_double_click = ctx->double_click;
+        ctx->double_click = false;
+        ctx->input = (s_w95_input){.mx = -1, .my = -1, .time = ctx->input.time, .unfocused = true};
+    }
 }
 
 /*========================================================================*/
@@ -14441,7 +14685,7 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
 //<----- layers range from the desktop to the overlay. count their commands, then place each
 //<----- command in submission order so even separated runs on the same layer stay ordered.
 static void w95_sort_commands(s_w95 *ctx){
-    size_t n = ctx->command_count;
+    size_t n = ctx->draw.command_count;
     ctx->scratch = w95_grow(ctx, ctx->scratch, n, &ctx->scratch_cap, sizeof(*ctx->scratch));
 
     if(ctx->scratch_cap < n){
@@ -14451,7 +14695,7 @@ static void w95_sort_commands(s_w95 *ctx){
     size_t offsets[W95_OVERLAY_LAYER + 1] = {0};
 
     for(size_t i = 0; i < n; ++i){
-        int layer = ctx->commands[i].layer;
+        int layer = ctx->draw.commands[i].layer;
         W95_ASSERT(layer >= 0 && layer <= W95_OVERLAY_LAYER);
         ++offsets[layer];
     }
@@ -14465,11 +14709,11 @@ static void w95_sort_commands(s_w95 *ctx){
     }
 
     for(size_t i = 0; i < n; ++i){
-        const s_w95_command *cmd = &ctx->commands[i];
+        const s_w95_command *cmd = &ctx->draw.commands[i];
         ctx->scratch[offsets[cmd->layer]++] = *cmd;
     }
 
-    memcpy(ctx->commands, ctx->scratch, n * sizeof(*ctx->commands));
+    memcpy(ctx->draw.commands, ctx->scratch, n * sizeof(*ctx->draw.commands));
 }
 
 /*========================================================================*/
@@ -14491,6 +14735,7 @@ void w95_end_frame(s_w95 *ctx){
     w95_client_finish(ctx, &ctx->layouts[0]);
     w95_clients_collect(ctx);
     w95_wm_end(ctx);
+    w95_presentations_end(ctx);
     ctx->plot.active = false;
     ctx->grid.view = NULL;
     ctx->grid.cell_scope = false;
@@ -14523,18 +14768,20 @@ void w95_end_frame(s_w95 *ctx){
     ctx->completed_widget = w95_focused_widget(ctx);
     ctx->completed_window = w95_focused_window(ctx);
 
-    if(!ctx->active_seen || !ctx->input.down[ctx->active_button]){
+    const s_w95_input *active_input = ctx->focused_viewport ? &ctx->focused_viewport->input : &ctx->input;
+
+    if(!ctx->active_seen || !active_input->down[ctx->active_button]){
         ctx->active = 0;
     }
 
-    if(ctx->unordered){
+    if(ctx->draw.unordered){
         w95_sort_commands(ctx);
     }
 
 #ifdef W95_DIAGNOSTICS
     ctx->current_stats.bytes = ctx->memory;
-    ctx->current_stats.commands = ctx->command_count;
-    ctx->current_stats.triangles = ctx->index_count / 3u;
+    ctx->current_stats.commands += ctx->draw.command_count;
+    ctx->current_stats.triangles += ctx->draw.index_count / 3u;
     ctx->last_stats = ctx->current_stats;
 #endif
 
@@ -14544,7 +14791,7 @@ void w95_end_frame(s_w95 *ctx){
 /*========================================================================*/
 
 s_w95_draw_data w95_draw_data(const s_w95 *ctx){
-    return (s_w95_draw_data){ctx->vertices, ctx->indices, ctx->commands, ctx->vertex_count, ctx->index_count, ctx->command_count, ctx->width, ctx->height};
+    return (s_w95_draw_data){ctx->draw.vertices, ctx->draw.indices, ctx->draw.commands, ctx->draw.vertex_count, ctx->draw.index_count, ctx->draw.command_count, ctx->width, ctx->height};
 }
 
 /*========================================================================*/
@@ -14552,41 +14799,41 @@ s_w95_draw_data w95_draw_data(const s_w95 *ctx){
 //<----- reserve a short batch of quads, or one triangle when the quad count is zero.
 static s_w95_vertex *w95_mesh_filtered(s_w95 *ctx, s_w95_texture texture, unsigned quads, s_w95_rect clip, bool linear){
     size_t nv = quads ? (size_t)quads * 4u : 3u, ni = quads ? (size_t)quads * 6u : 3u;
-    s_w95_command *cmd = ctx->command_count ? &ctx->commands[ctx->command_count - 1u] : NULL;
+    s_w95_command *cmd = ctx->draw.command_count ? &ctx->draw.commands[ctx->draw.command_count - 1u] : NULL;
     bool new_cmd = !cmd || cmd->linear != linear || cmd->texture != texture || cmd->layer != ctx->layer || cmd->clip.x != clip.x || cmd->clip.y != clip.y || cmd->clip.w != clip.w || cmd->clip.h != clip.h;
 
     if(clip.w <= 0 || clip.h <= 0){
         return NULL;
     }
-    if(ctx->vertex_count > UINT32_MAX - nv || ctx->index_count > SIZE_MAX - ni){
+    if(ctx->draw.vertex_count > UINT32_MAX - nv || ctx->draw.index_count > SIZE_MAX - ni){
         ctx->error = "mesh capacity exceeded";
         return NULL;
     }
 
-    ctx->vertices = w95_grow(ctx, ctx->vertices, ctx->vertex_count + nv, &ctx->vertex_cap, sizeof(*ctx->vertices));
-    ctx->indices = w95_grow(ctx, ctx->indices, ctx->index_count + ni, &ctx->index_cap, sizeof(*ctx->indices));
+    ctx->draw.vertices = w95_grow(ctx, ctx->draw.vertices, ctx->draw.vertex_count + nv, &ctx->draw.vertex_cap, sizeof(*ctx->draw.vertices));
+    ctx->draw.indices = w95_grow(ctx, ctx->draw.indices, ctx->draw.index_count + ni, &ctx->draw.index_cap, sizeof(*ctx->draw.indices));
 
-    if(ctx->vertex_count + nv > ctx->vertex_cap || ctx->index_count + ni > ctx->index_cap){
+    if(ctx->draw.vertex_count + nv > ctx->draw.vertex_cap || ctx->draw.index_count + ni > ctx->draw.index_cap){
         return NULL;
     }
 
     if(new_cmd){
-        ctx->commands = w95_grow(ctx, ctx->commands, ctx->command_count + 1u, &ctx->command_cap, sizeof(*ctx->commands));
+        ctx->draw.commands = w95_grow(ctx, ctx->draw.commands, ctx->draw.command_count + 1u, &ctx->draw.command_cap, sizeof(*ctx->draw.commands));
 
-        if(ctx->command_count >= ctx->command_cap){
+        if(ctx->draw.command_count >= ctx->draw.command_cap){
             return NULL;
         }
 
-        if(ctx->command_count && ctx->layer < ctx->commands[ctx->command_count - 1u].layer){
-            ctx->unordered = true;
+        if(ctx->draw.command_count && ctx->layer < ctx->draw.commands[ctx->draw.command_count - 1u].layer){
+            ctx->draw.unordered = true;
         }
 
-        cmd = &ctx->commands[ctx->command_count++];
-        *cmd = (s_w95_command){clip, texture, ctx->index_count, 0, ctx->layer, linear};
+        cmd = &ctx->draw.commands[ctx->draw.command_count++];
+        *cmd = (s_w95_command){clip, texture, ctx->draw.index_count, 0, ctx->layer, linear};
     }
 
-    uint32_t base = (uint32_t)ctx->vertex_count;
-    uint32_t *indices = ctx->indices + ctx->index_count;
+    uint32_t base = (uint32_t)ctx->draw.vertex_count;
+    uint32_t *indices = ctx->draw.indices + ctx->draw.index_count;
     if(quads){
         for(unsigned i = 0; i < quads; ++i){
             indices[0] = base;
@@ -14604,9 +14851,9 @@ static s_w95_vertex *w95_mesh_filtered(s_w95 *ctx, s_w95_texture texture, unsign
         indices[2] = base + 2u;
     }
 
-    s_w95_vertex *v = ctx->vertices + ctx->vertex_count;
-    ctx->vertex_count += nv;
-    ctx->index_count += ni;
+    s_w95_vertex *v = ctx->draw.vertices + ctx->draw.vertex_count;
+    ctx->draw.vertex_count += nv;
+    ctx->draw.index_count += ni;
     cmd->count += ni;
 
     return v;
@@ -15547,7 +15794,7 @@ static int w95_window_slot(s_w95 *ctx, s_w95_id id, bool create){
         for(int i = 0; i < wm->count; ++i){
             s_w95_window_state *win = &wm->windows[i];
 
-            if(win->initialized && (!win->seen || win->seen + 1 < wm->frame)){
+            if(!win->viewport && win->initialized && (!win->seen || win->seen + 1 < wm->frame)){
                 w95_release(ctx, win->caption, win->caption_size);
                 *win = (s_w95_window_state){.id = id};
                 return i;
@@ -15626,6 +15873,829 @@ static int w95_window_minimum(const s_w95_window_state *win, bool vertical){
 
 /*========================================================================*/
 
+//<----- presentation state belongs to the logical window slot. changing the target
+//<----- never changes the id path, application data, docking or layout caches.
+static s_w95_window_state *w95_presentation_window(s_w95 *ctx, const char *title, bool create){
+    int slot = ctx && title ? w95_window_slot(ctx, w95_window_id(title), create) : -1;
+
+    return slot < 0 ? NULL : &ctx->wm.windows[slot];
+}
+
+/*========================================================================*/
+
+static const s_w95_window_state *w95_presentation_find(const s_w95 *ctx, const char *title){
+    s_w95_id id = w95_window_id(title);
+
+    for(int i = 0; ctx && id && i < ctx->wm.count; ++i){
+        if(ctx->wm.windows[i].id == id){
+            return &ctx->wm.windows[i];
+        }
+    }
+
+    return NULL;
+}
+
+/*========================================================================*/
+
+unsigned w95_backend_capabilities(const s_w95 *ctx){
+    return ctx ? ctx->presentation_backend.capabilities : 0u;
+}
+
+/*========================================================================*/
+
+bool w95_backend_supports_external_windows(const s_w95 *ctx){
+    return (w95_backend_capabilities(ctx) & W95_BACKEND_EXTERNAL_WINDOWS) != 0;
+}
+
+/*========================================================================*/
+
+static bool w95_can_detach(const s_w95 *ctx, const s_w95_window_state *win){
+    return win && win->detachable && !(win->flags & W95_WINDOW_MODAL) && ctx->detaching && w95_backend_supports_external_windows(ctx);
+}
+
+/*========================================================================*/
+
+static void w95_presentation_notify(s_w95 *ctx, s_w95_window_state *win, e_w95_presentation_event event){
+    ctx->layout_pending = true;
+
+    if(ctx->presentation_callback){
+        ctx->presentation_callback(ctx->presentation_user, win->id, event);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_presentation_release(s_w95 *ctx, s_w95_window_state *win, bool focus_main){
+    s_w95_presentation_view *view = win->viewport;
+
+    if(ctx->focused_viewport == view){
+        ctx->focused_viewport = NULL;
+    }
+
+    if(ctx->wm.popup_parent == win->id){
+        w95_popup_close(ctx);
+    }
+
+    if(ctx->active_owner == win->id){
+        ctx->active = ctx->wm.drag_id = ctx->wm.layout_capture = 0;
+    }
+
+    ctx->presentation_backend.destroy(ctx->presentation_backend.user, &view->surface, focus_main);
+    w95_release(ctx, view->draw.vertices, view->draw.vertex_cap * sizeof(*view->draw.vertices));
+    w95_release(ctx, view->draw.indices, view->draw.index_cap * sizeof(*view->draw.indices));
+    w95_release(ctx, view->draw.commands, view->draw.command_cap * sizeof(*view->draw.commands));
+    w95_release(ctx, view, sizeof(*view));
+    win->viewport = NULL;
+    win->attach_requested = false;
+    win->requests = 0;
+    win->visible = (s_w95_rect){0};
+}
+
+/*========================================================================*/
+
+static void w95_free_presentations(s_w95 *ctx){
+    for(int i = 0; i < ctx->wm.count; ++i){
+        s_w95_window_state *win = &ctx->wm.windows[i];
+        win->detach_requested = false;
+
+        if(win->viewport){
+            w95_presentation_release(ctx, win, false);
+        }
+    }
+}
+
+/*========================================================================*/
+
+bool w95_set_presentation_backend(s_w95 *ctx, const s_w95_presentation_backend *backend){
+    if(!ctx || ctx->in_frame || ctx->presenting){
+        return false;
+    }
+    if(backend && (!(backend->capabilities & W95_BACKEND_EXTERNAL_WINDOWS) || !backend->create || !backend->poll || !backend->destroy || !backend->present)){
+        return false;
+    }
+
+    ctx->presenting = true;
+    w95_free_presentations(ctx);
+    ctx->presentation_backend = backend ? *backend : (s_w95_presentation_backend){0};
+    ctx->detach_on_drop = false;
+    ctx->presenting = false;
+
+    return true;
+}
+
+/*========================================================================*/
+
+void w95_enable_detaching(s_w95 *ctx, bool enabled){
+    if(ctx){
+        ctx->detaching = enabled;
+
+        if(!enabled){
+            w95_window_attach_all(ctx);
+        }
+    }
+}
+
+/*========================================================================*/
+
+bool w95_detach_on_drop(s_w95 *ctx, bool enabled){
+    if(!ctx || (enabled && (!ctx->presentation_backend.desktop_point || !(w95_backend_capabilities(ctx) & W95_BACKEND_POSITION)))){
+        return false;
+    }
+
+    ctx->detach_on_drop = enabled;
+
+    return true;
+}
+
+/*========================================================================*/
+
+void w95_detach_tooltips(s_w95 *ctx, const char *detach, const char *attach){
+    if(ctx){
+        ctx->detach_tooltip = detach;
+        ctx->attach_tooltip = attach;
+    }
+}
+
+/*========================================================================*/
+
+void w95_detach_shortcut(s_w95 *ctx, s_w95_shortcut shortcut){
+    if(ctx){
+        ctx->detach_shortcut = shortcut;
+    }
+}
+
+/*========================================================================*/
+
+void w95_presentation_callback(s_w95 *ctx, w95_presentation_fn callback, void *user){
+    if(ctx){
+        ctx->presentation_callback = callback;
+        ctx->presentation_user = user;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_window_set_detachable(s_w95 *ctx, const char *title, bool enabled){
+    s_w95_window_state *win = w95_presentation_window(ctx, title, true);
+
+    if(!win){
+        return false;
+    }
+
+    win->detachable_set = true;
+    win->detachable = enabled;
+
+    if(!enabled){
+        w95_window_attach(ctx, title);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_window_is_detachable(const s_w95 *ctx, const char *title){
+    return w95_can_detach(ctx, w95_presentation_find(ctx, title));
+}
+
+/*========================================================================*/
+
+bool w95_window_detach(s_w95 *ctx, const char *title){
+    s_w95_window_state *win = w95_presentation_window(ctx, title, false);
+
+    if(!w95_can_detach(ctx, win) || ctx->wm.modal){
+        return false;
+    }
+
+    win->detach_requested = !win->viewport;
+    win->attach_requested = false;
+    ctx->layout_pending |= win->detach_requested;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_window_attach(s_w95 *ctx, const char *title){
+    s_w95_window_state *win = w95_presentation_window(ctx, title, false);
+
+    if(!win){
+        return false;
+    }
+
+    win->detach_requested = false;
+    win->attach_requested = win->viewport != NULL;
+    ctx->layout_pending |= win->attach_requested;
+
+    return true;
+}
+
+/*========================================================================*/
+
+void w95_window_attach_all(s_w95 *ctx){
+    for(int i = 0; ctx && i < ctx->wm.count; ++i){
+        s_w95_window_state *win = &ctx->wm.windows[i];
+        win->detach_requested = false;
+        win->attach_requested = win->viewport != NULL;
+        ctx->layout_pending |= win->attach_requested;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_window_is_detached(const s_w95 *ctx, const char *title){
+    return w95_window_presentation(ctx, title) != NULL;
+}
+
+/*========================================================================*/
+
+const s_w95_presentation *w95_window_presentation(const s_w95 *ctx, const char *title){
+    const s_w95_window_state *win = w95_presentation_find(ctx, title);
+
+    return win && win->viewport ? &win->viewport->surface : NULL;
+}
+
+/*========================================================================*/
+
+static s_w95_draw_data w95_viewport_data(const s_w95_presentation_view *view){
+    const s_w95_draw_list *draw = &view->draw;
+
+    return (s_w95_draw_data){draw->vertices, draw->indices, draw->commands, draw->vertex_count, draw->index_count, draw->command_count, view->surface.width, view->surface.height};
+}
+
+/*========================================================================*/
+
+s_w95_draw_data w95_window_draw_data(const s_w95 *ctx, const char *title){
+    const s_w95_window_state *win = w95_presentation_find(ctx, title);
+
+    if(!win || !win->viewport || ctx->in_frame || !win->viewport->submitted){
+        return (s_w95_draw_data){0};
+    }
+
+    return w95_viewport_data(win->viewport);
+}
+
+/*========================================================================*/
+
+bool w95_window_set_external_position(s_w95 *ctx, const char *title, int x, int y){
+    if(!(w95_backend_capabilities(ctx) & W95_BACKEND_POSITION)){
+        return false;
+    }
+
+    s_w95_window_state *win = w95_presentation_window(ctx, title, true);
+
+    if(!win){
+        return false;
+    }
+
+    win->external.bounds.x = x;
+    win->external.bounds.y = y;
+    win->external.monitor = 0;
+    win->external.positioned = true;
+    win->external.maximized = false;
+    win->requests |= W95_PRESENT_PLACE;
+    ctx->layout_pending = true;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_window_set_external_size(s_w95 *ctx, const char *title, int width, int height){
+    if(width < 1 || height < 1 || !w95_backend_supports_external_windows(ctx)){
+        return false;
+    }
+
+    s_w95_window_state *win = w95_presentation_window(ctx, title, true);
+
+    if(!win){
+        return false;
+    }
+
+    win->external.bounds.w = width;
+    win->external.bounds.h = height;
+    win->external.maximized = false;
+
+    win->external.scale = -1.0f;
+    win->requests |= W95_PRESENT_PLACE;
+    ctx->layout_pending = true;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_window_set_external_close(s_w95 *ctx, const char *title, e_w95_external_close behavior, w95_external_close_fn callback, void *user){
+    if((unsigned)behavior > W95_EXTERNAL_CANCEL){
+        return false;
+    }
+
+    s_w95_window_state *win = w95_presentation_window(ctx, title, true);
+
+    if(!win){
+        return false;
+    }
+
+    win->close_behavior = behavior;
+    win->close_callback = callback;
+    win->close_user = user;
+
+    return true;
+}
+
+/*========================================================================*/
+
+void w95_window_recover(s_w95 *ctx, const char *title){
+    s_w95_window_state *win = w95_presentation_window(ctx, title, false);
+
+    if(win){
+        if(win->viewport){
+            win->requests |= W95_PRESENT_RAISE | W95_PRESENT_RECOVER;
+        }else{
+            win->recover = true;
+            w95_window_raise(ctx, title);
+        }
+
+        ctx->layout_pending = true;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_window_save(s_w95 *ctx, const char *title, s_w95_window_workspace *out){
+    s_w95_window_state *win = w95_presentation_window(ctx, title, false);
+    s_w95_window_placement mdi;
+
+    if(!win || !out || !w95_window_get_placement(ctx, title, &mdi)){
+        return false;
+    }
+
+    *out = (s_w95_window_workspace){win->id, mdi, win->external, win->viewport != NULL};
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_window_restore(s_w95 *ctx, const char *title, const s_w95_window_workspace *saved){
+    if(!ctx || !title || !saved || saved->id != w95_window_id(title)){
+        return false;
+    }
+
+    s_w95_external_placement external = saved->external;
+
+    if(external.bounds.w < 0 || external.bounds.h < 0 || (!external.bounds.w != !external.bounds.h)){
+        return false;
+    }
+    if(!(external.pixel_scale >= 0 && external.pixel_scale <= 8) || !(external.scale == -1.0f || (external.scale >= 0 && external.scale <= 64))){
+        return false;
+    }
+    if(!w95_window_set_placement(ctx, title, saved->mdi)){
+        return false;
+    }
+
+    s_w95_window_state *win = w95_presentation_window(ctx, title, false);
+    win->external = external;
+    win->recover = true;
+    win->requests |= W95_PRESENT_PLACE;
+    win->attach_requested = win->viewport && !saved->detached;
+    win->detach_requested = saved->detached && !win->viewport;
+    ctx->layout_pending = true;
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- version one stores little-endian words, signed desktop origins, and
+//<----- fixed-point scale factors. no native struct layout or pointer is serialized.
+bool w95_window_export(s_w95 *ctx, const char *title, uint8_t *record, size_t capacity){
+    s_w95_window_workspace saved;
+
+    if(!record || capacity < W95_WINDOW_RECORD_SIZE || !w95_window_save(ctx, title, &saved)){
+        return false;
+    }
+
+    const s_w95_external_placement *p = &saved.external;
+    const s_w95_rect mdi = saved.mdi.bounds;
+
+    if(mdi.w < 1 || mdi.h < 1 || !(p->scale >= -1 && p->scale <= 64) || !(p->pixel_scale >= 0 && p->pixel_scale <= 8)){
+        return false;
+    }
+
+    unsigned flags = (unsigned)saved.detached | (unsigned)saved.mdi.minimized << 1 | (unsigned)saved.mdi.maximized << 2 |
+                     (unsigned)p->positioned << 3 | (unsigned)p->maximized << 4;
+    uint32_t words[] = {
+        UINT32_C(0x01573935), flags, (uint32_t)saved.id, (uint32_t)(saved.id >> 32),
+        (uint32_t)mdi.x, (uint32_t)mdi.y, (uint32_t)mdi.w, (uint32_t)mdi.h,
+        (uint32_t)p->bounds.x, (uint32_t)p->bounds.y, (uint32_t)p->bounds.w, (uint32_t)p->bounds.h,
+        (uint32_t)p->monitor, (uint32_t)(p->monitor >> 32),
+        p->scale < 0 ? UINT32_MAX : (uint32_t)round(p->scale * 65536.0), (uint32_t)round(p->pixel_scale * 65536.0)
+    };
+
+    for(size_t i = 0; i < W95_WINDOW_RECORD_SIZE; ++i){
+        record[i] = (uint8_t)(words[i / 4] >> (8 * (i % 4)));
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static int w95_window_origin(uint32_t value){
+    return value <= INT32_MAX ? (int)value : (int)((int64_t)value - INT64_C(4294967296));
+}
+
+/*========================================================================*/
+
+bool w95_window_import(s_w95 *ctx, const char *title, const uint8_t *record, size_t bytes){
+    if(!record || bytes != W95_WINDOW_RECORD_SIZE){
+        return false;
+    }
+
+    uint32_t words[W95_WINDOW_RECORD_SIZE / 4] = {0};
+
+    for(size_t i = 0; i < bytes; ++i){
+        words[i / 4] |= (uint32_t)record[i] << (8 * (i % 4));
+    }
+
+    unsigned flags = words[1];
+
+    if(words[0] != UINT32_C(0x01573935) || flags > 31u || words[6] > INT_MAX || words[7] > INT_MAX || words[10] > INT_MAX || words[11] > INT_MAX){
+        return false;
+    }
+
+    s_w95_window_workspace saved = {
+        .id = words[2] | ((uint64_t)words[3] << 32),
+        .mdi = {
+            .bounds = {w95_window_origin(words[4]), w95_window_origin(words[5]), (int)words[6], (int)words[7]},
+            .minimized = (flags & 2u) != 0, .maximized = (flags & 4u) != 0
+        },
+        .external = {
+            .bounds = {w95_window_origin(words[8]), w95_window_origin(words[9]), (int)words[10], (int)words[11]},
+            .monitor = words[12] | ((uint64_t)words[13] << 32),
+            .scale = words[14] == UINT32_MAX ? -1.0f : words[14] / 65536.0f,
+            .pixel_scale = words[15] / 65536.0f,
+            .positioned = (flags & 8u) != 0, .maximized = (flags & 16u) != 0
+        },
+        .detached = (flags & 1u) != 0
+    };
+
+    return w95_window_restore(ctx, title, &saved);
+}
+
+/*========================================================================*/
+
+static void w95_presentation_limits(s_w95_window_state *win, s_w95_presentation *surface){
+    surface->min_w = w95_window_minimum(win, false);
+    surface->min_h = w95_window_minimum(win, true);
+    surface->max_w = win->max_w;
+    surface->max_h = win->max_h;
+}
+
+/*========================================================================*/
+
+static bool w95_presentation_create(s_w95 *ctx, s_w95_window_state *win){
+    if(!w95_can_detach(ctx, win) || !win->caption){
+        return false;
+    }
+
+    s_w95_presentation_view *view = w95_allocate(ctx, sizeof(*view));
+
+    if(!view){
+        return false;
+    }
+
+    *view = (s_w95_presentation_view){0};
+    s_w95_presentation *surface = &view->surface;
+    surface->id = win->id;
+    surface->title = win->caption;
+    surface->placement = win->external;
+    surface->redraw = true;
+    w95_presentation_limits(win, surface);
+
+    if(surface->placement.bounds.w < 1 || surface->placement.bounds.h < 1){
+        surface->placement.bounds.w = w95_clamp(win->bounds.w, surface->min_w, surface->max_w);
+        surface->placement.bounds.h = w95_clamp(win->bounds.h, surface->min_h, surface->max_h);
+    }
+
+    if(!ctx->presentation_backend.create(ctx->presentation_backend.user, surface)){
+        w95_release(ctx, view, sizeof(*view));
+        return false;
+    }
+
+    if(ctx->wm.popup_parent == win->id){
+        w95_popup_close(ctx);
+    }
+
+    if(ctx->active_owner == win->id){
+        ctx->active = ctx->wm.drag_id = ctx->wm.layout_capture = 0;
+    }
+
+    win->viewport = view;
+    win->external = surface->placement;
+    win->requests &= ~(unsigned)W95_PRESENT_PLACE;
+    win->minimized = false;
+    w95_presentation_notify(ctx, win, W95_WINDOW_DETACHED);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_presentation_return(s_w95 *ctx, s_w95_window_state *win, e_w95_presentation_event event){
+    bool raise = event != W95_WINDOW_EXTERNAL_CLOSED && !ctx->wm.modal;
+    w95_presentation_release(ctx, win, raise);
+
+    if(raise){
+        win->recover = true;
+        w95_window_front(ctx, (int)(win - ctx->wm.windows));
+    }
+
+    w95_presentation_notify(ctx, win, event);
+}
+
+/*========================================================================*/
+
+static void w95_presentation_poll(s_w95 *ctx, s_w95_window_state *win){
+    s_w95_presentation_view *view = win->viewport;
+    s_w95_presentation *surface = &view->surface;
+    s_w95_input input = {0};
+    unsigned requests = win->requests;
+    int fw = surface->framebuffer_width;
+    int fh = surface->framebuffer_height;
+    float scale = surface->scale;
+    bool visible = !surface->hidden && !surface->minimized;
+    win->requests = 0;
+    view->submitted = false;
+    surface->close_requested = false;
+    surface->placement = win->external;
+    w95_presentation_limits(win, surface);
+
+    if(!ctx->presentation_backend.poll(ctx->presentation_backend.user, surface, &input, requests)){
+        w95_presentation_return(ctx, win, W95_WINDOW_EXTERNAL_LOST);
+        return;
+    }
+
+    if(surface->scale >= 0.25f && surface->scale <= 8.0f){
+        surface->placement.pixel_scale = surface->scale;
+    }
+
+    win->external = surface->placement;
+
+    if(surface->close_requested && !ctx->wm.modal){
+        e_w95_external_close behavior = win->close_callback ? win->close_callback(win->close_user, win->id) : win->close_behavior;
+
+        if(behavior != W95_EXTERNAL_CANCEL){
+            win->close_pending = behavior == W95_EXTERNAL_CLOSE && win->closable;
+            w95_presentation_return(ctx, win, win->close_pending ? W95_WINDOW_EXTERNAL_CLOSED : W95_WINDOW_ATTACHED);
+            return;
+        }
+    }
+
+    if(surface->minimized || surface->hidden || surface->width < 1 || surface->height < 1 || surface->framebuffer_width < 1 || surface->framebuffer_height < 1){
+        surface->redraw = true;
+        return;
+    }
+    if(!(surface->scale >= 0.25f && surface->scale <= 8.0f)){
+        w95_presentation_return(ctx, win, W95_WINDOW_EXTERNAL_LOST);
+        return;
+    }
+
+    surface->redraw |= !visible || fw != surface->framebuffer_width || fh != surface->framebuffer_height || scale != surface->scale;
+
+    if(surface->focused && !input.unfocused && !ctx->wm.modal){
+        ctx->focused_viewport = view;
+        ctx->layout_pending |= input.mx != view->input.mx || input.my != view->input.my || input.wheel_x || input.wheel_y || input.text[0];
+
+        for(int i = 0; i < W95_MOUSE_COUNT; ++i){
+            ctx->layout_pending |= input.pressed[i] || input.released[i] || input.down[i];
+        }
+
+        for(int i = 0; i < W95_KEY_COUNT; ++i){
+            ctx->layout_pending |= input.key[i];
+        }
+    }
+
+    view->input = input;
+}
+
+/*========================================================================*/
+
+//<----- sample once before navigation. only the focused native input participates
+//<----- in click history, capture, popup dismissal and the previous focus list.
+static void w95_presentations_begin(s_w95 *ctx){
+    s_w95_id previous = ctx->focused_viewport ? ctx->focused_viewport->surface.id : 0;
+    ctx->focused_viewport = NULL;
+    ctx->external_commands = false;
+    ctx->presenting = true;
+
+    for(int i = 0; i < ctx->wm.count; ++i){
+        s_w95_window_state *win = &ctx->wm.windows[i];
+
+        if(win->viewport && (win->attach_requested || !w95_can_detach(ctx, win))){
+            w95_presentation_return(ctx, win, W95_WINDOW_ATTACHED);
+        }
+
+        if(win->detach_requested && win->initialized && win->seen == ctx->wm.frame && !ctx->wm.modal){
+            win->detach_requested = false;
+
+            if(!w95_presentation_create(ctx, win)){
+                w95_presentation_notify(ctx, win, W95_WINDOW_DETACH_FAILED);
+            }
+        }
+
+        if(win->viewport){
+            w95_presentation_poll(ctx, win);
+        }
+    }
+
+    if(ctx->main_raise || ctx->raise_desktop){
+        int slot = w95_window_slot(ctx, ctx->main_raise, false);
+        bool desktop = !ctx->main_raise && !ctx->wm.modal;
+        ctx->main_raise = 0;
+        ctx->raise_desktop = false;
+
+        if(desktop || (slot >= 0 && !ctx->wm.windows[slot].viewport && (!ctx->wm.modal || ctx->wm.windows[slot].id == ctx->wm.modal))){
+            if(ctx->presentation_backend.focus_main){
+                ctx->presentation_backend.focus_main(ctx->presentation_backend.user);
+            }
+
+            if(desktop){
+                ctx->wm.desktop_active = true;
+                w95_focus_assign(ctx, 0, ctx->wm.desktop_focus);
+            }else{
+                ctx->wm.windows[slot].minimized = false;
+                ctx->wm.windows[slot].recover = true;
+                w95_window_front(ctx, slot);
+            }
+
+            ctx->focused_viewport = NULL;
+            ctx->layout_pending = true;
+        }
+    }
+
+    ctx->presenting = false;
+
+    if(previous != (ctx->focused_viewport ? ctx->focused_viewport->surface.id : 0)){
+        w95_popup_close(ctx);
+        ctx->active = ctx->wm.drag_id = ctx->wm.layout_capture = 0;
+        ctx->wm.alt_pending = false;
+        ctx->last_click = -1.0;
+        ctx->layout_pending = true;
+    }
+
+    if(ctx->focused_viewport){
+        ctx->input = ctx->focused_viewport->input;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_presentations_end(s_w95 *ctx){
+    for(int i = 0; i < ctx->wm.count; ++i){
+        s_w95_window_state *win = &ctx->wm.windows[i];
+
+        if(win->viewport && win->seen != ctx->wm.frame){
+            w95_presentation_return(ctx, win, W95_WINDOW_EXTERNAL_CLOSED);
+        }
+
+        //<----- a host may already have hidden the window in its close callback.
+        win->close_pending = false;
+        ctx->layout_pending |= win->attach_requested || (win->detach_requested && win->seen == ctx->wm.frame && !ctx->wm.modal);
+    }
+}
+
+/*========================================================================*/
+
+void w95_presentations_invalidate(s_w95 *ctx){
+    for(int i = 0; ctx && i < ctx->wm.count; ++i){
+        s_w95_presentation_view *view = ctx->wm.windows[i].viewport;
+
+        if(view){
+            view->surface.redraw = true;
+        }
+    }
+}
+
+/*========================================================================*/
+
+//<----- compare the submitted geometry without retaining a second frame. copy
+//<----- words to avoid alignment and aliasing assumptions about vertex storage.
+static uint64_t w95_draw_signature(uint64_t hash, const void *data, size_t bytes){
+    const uint8_t *p = data;
+    hash ^= bytes;
+
+    while(bytes >= sizeof(uint64_t)){
+        uint64_t word;
+        memcpy(&word, p, sizeof(word));
+        hash = (hash ^ word) * UINT64_C(1099511628211);
+        p += sizeof(word);
+        bytes -= sizeof(word);
+    }
+
+    while(bytes--){
+        hash = (hash ^ *p++) * UINT64_C(1099511628211);
+    }
+
+    return w95_mix(hash);
+}
+
+/*========================================================================*/
+
+void w95_presentations_render(s_w95 *ctx){
+    if(!ctx || ctx->in_frame || ctx->presenting){
+        return;
+    }
+
+    ctx->presenting = true;
+
+    for(int i = 0; i < ctx->wm.count; ++i){
+        s_w95_presentation_view *view = ctx->wm.windows[i].viewport;
+
+        if(!view || !view->submitted){
+            continue;
+        }
+
+        s_w95_draw_data draw = w95_viewport_data(view);
+        uint64_t hash = w95_draw_signature(draw.width, draw.vertices, draw.vertex_count * sizeof(*draw.vertices));
+        hash = w95_draw_signature(hash ^ (unsigned)draw.height, draw.indices, draw.index_count * sizeof(*draw.indices));
+
+        for(size_t j = 0; j < draw.command_count; ++j){
+            const s_w95_command *cmd = &draw.commands[j];
+            hash = w95_draw_signature(hash ^ cmd->texture, &cmd->clip, sizeof(cmd->clip));
+            hash = w95_mix(hash ^ cmd->first ^ (cmd->count << 1) ^ (unsigned)cmd->linear);
+        }
+
+        view->surface.redraw |= view->signature != hash;
+        view->signature = hash;
+        ctx->presentation_backend.present(ctx->presentation_backend.user, &view->surface, draw);
+        view->surface.redraw = false;
+    }
+
+    ctx->presenting = false;
+}
+
+/*========================================================================*/
+
+static void w95_viewport_enter(s_w95 *ctx, s_w95_presentation_view *view){
+    s_w95_presentation *surface = &view->surface;
+    ctx->main_surface = (s_w95_main_surface){ctx->input, ctx->wm.desktop, ctx->wm.workspace, ctx->pixel_scale, ctx->cursor, ctx->double_click};
+    ctx->current_viewport = view;
+    ctx->input = view == ctx->focused_viewport ? view->input : (s_w95_input){.mx = -1, .my = -1, .time = ctx->input.time, .unfocused = true};
+    ctx->double_click = view == ctx->focused_viewport && ctx->external_double_click;
+    ctx->cursor = W95_CURSOR_ARROW;
+    ctx->width = surface->width;
+    ctx->height = surface->height;
+    ctx->pixel_scale = surface->scale;
+    ctx->wm.desktop = ctx->wm.workspace = (s_w95_rect){0, 0, ctx->width, ctx->height};
+    s_w95_draw_list main = ctx->draw;
+    ctx->draw = view->draw;
+    view->draw = main;
+    ctx->draw.vertex_count = ctx->draw.index_count = ctx->draw.command_count = 0;
+    ctx->draw.unordered = false;
+}
+
+/*========================================================================*/
+
+static void w95_window_leave(s_w95 *ctx){
+    s_w95_presentation_view *view = ctx->current_viewport;
+
+    if(view){
+        if(ctx->draw.unordered){
+            w95_sort_commands(ctx);
+        }
+
+        if(view == ctx->focused_viewport){
+            view->input = ctx->input;
+        }
+
+        view->submitted = true;
+        view->surface.cursor = ctx->cursor;
+        ctx->external_commands |= ctx->draw.command_count != 0;
+#ifdef W95_DIAGNOSTICS
+        ctx->current_stats.commands += ctx->draw.command_count;
+        ctx->current_stats.triangles += ctx->draw.index_count / 3u;
+#endif
+        s_w95_draw_list main = view->draw;
+        view->draw = ctx->draw;
+        ctx->draw = main;
+        ctx->current_viewport = NULL;
+        ctx->input = ctx->main_surface.input;
+        ctx->wm.desktop = ctx->main_surface.desktop;
+        ctx->wm.workspace = ctx->main_surface.workspace;
+        ctx->width = ctx->wm.desktop.w;
+        ctx->height = ctx->wm.desktop.h;
+        ctx->pixel_scale = ctx->main_surface.scale;
+        ctx->cursor = ctx->main_surface.cursor;
+        ctx->double_click = ctx->main_surface.double_click;
+    }
+
+    w95_surface_set(ctx, ctx->wm.window_surface);
+}
+
+/*========================================================================*/
+
 static int w95_window_title_h(s_w95 *ctx, const s_w95_window_state *win){
     int height = w95_title_height(ctx);
 
@@ -15648,7 +16718,7 @@ static s_w95_rect w95_window_display(s_w95 *ctx, int slot){
         int preceding = 0;
 
         for(int i = 0; i < slot; ++i){
-            if(wm->windows[i].minimized && wm->windows[i].seen + 1 >= wm->frame){
+            if(!wm->windows[i].viewport && wm->windows[i].minimized && wm->windows[i].seen + 1 >= wm->frame){
                 ++preceding;
             }
         }
@@ -15871,7 +16941,7 @@ static void w95_wm_begin(s_w95 *ctx){
     for(int rank = wm->count - 1; rank >= 0; --rank){
         s_w95_window_state *win = &wm->windows[wm->order[rank]];
 
-        if(!win->initialized || win->seen != wm->frame - 1){
+        if(win->viewport || !win->initialized || win->seen != wm->frame - 1){
             continue;
         }
 
@@ -15886,6 +16956,12 @@ static void w95_wm_begin(s_w95 *ctx){
         if(!wm->hit && w95_contains(win->visible, in->mx, in->my)){
             wm->hit = win->id;
         }
+    }
+
+    if(ctx->focused_viewport){
+        const s_w95_presentation *surface = &ctx->focused_viewport->surface;
+        wm->front = surface->id;
+        wm->hit = w95_contains((s_w95_rect){0, 0, surface->width, surface->height}, in->mx, in->my) ? surface->id : 0;
     }
 
     if(wm->modal){
@@ -15927,7 +17003,7 @@ static void w95_wm_begin(s_w95 *ctx){
         }
     }
 
-    if(!wm->popup && !wm->discard_mouse && wm->hit && ctx->pointer_pending){
+    if(!ctx->focused_viewport && !wm->popup && !wm->discard_mouse && wm->hit && ctx->pointer_pending){
         w95_window_front(ctx, w95_window_slot(ctx, wm->hit, false));
     }
 }
@@ -15936,7 +17012,7 @@ static void w95_wm_begin(s_w95 *ctx){
 
 static void w95_window_recolor(s_w95 *ctx, size_t first, size_t end, s_w95_color color){
     for(size_t i = first; i < end; ++i){
-        s_w95_vertex *v = &ctx->vertices[i];
+        s_w95_vertex *v = &ctx->draw.vertices[i];
         v->r = (uint8_t)(color >> 24);
         v->g = (uint8_t)(color >> 16);
         v->b = (uint8_t)(color >> 8);
@@ -15955,8 +17031,8 @@ static void w95_window_title_background(s_w95 *ctx, const s_w95_window_state *wi
         s_w95_rect r = win->title_bounds;
 
         for(size_t i = first; i < end; ++i){
-            if(ctx->vertices[i].a){
-                float t = (ctx->vertices[i].x - r.x) / r.w;
+            if(ctx->draw.vertices[i].a){
+                float t = (ctx->draw.vertices[i].x - r.x) / r.w;
                 w95_window_recolor(ctx, i, i + 1u, gradient ? w95_tint_mix(color, gradient, t) : color);
             }
         }
@@ -15992,12 +17068,12 @@ static void w95_wm_end(s_w95 *ctx){
 
     //<----- omissions, minimization and late dismissals are known only after submission.
     s_w95_id modal = 0;
-    s_w95_id front = 0;
+    s_w95_id front = ctx->focused_viewport && ctx->focused_viewport->submitted ? ctx->focused_viewport->surface.id : 0;
 
     for(int i = wm->count - 1; i >= 0; --i){
         const s_w95_window_state *win = &wm->windows[wm->order[i]];
 
-        if(win->seen != wm->frame || win->minimized){
+        if(win->viewport || win->seen != wm->frame || win->minimized){
             continue;
         }
 
@@ -16014,9 +17090,17 @@ static void w95_wm_end(s_w95 *ctx){
     if(wm->modal && modal != wm->modal){
         int slot = w95_window_slot(ctx, wm->modal, false);
 
-        if(slot >= 0 && !modal && !wm->windows[slot].return_owner){
-            wm->desktop_active = true;
-            front = 0;
+        if(slot >= 0 && !modal){
+            int owner = w95_window_slot(ctx, wm->windows[slot].return_owner, false);
+
+            if(!wm->windows[slot].return_owner){
+                wm->desktop_active = true;
+                front = 0;
+            }else if(owner >= 0 && wm->windows[owner].viewport && wm->windows[owner].seen == wm->frame){
+                wm->windows[owner].requests |= W95_PRESENT_RAISE;
+                wm->windows[owner].last_focus = wm->windows[slot].return_focus;
+                ctx->layout_pending = true;
+            }
         }
     }
 
@@ -16047,7 +17131,7 @@ static void w95_wm_end(s_w95 *ctx){
         s_w95_window_state *win = &wm->windows[slot];
         bool active = w95_focused_window(ctx) == win->id;
 
-        if(win->seen == wm->frame && (win->flags & W95_WINDOW_TITLE) && win->title_active != active){
+        if(!win->viewport && win->seen == wm->frame && (win->flags & W95_WINDOW_TITLE) && win->title_active != active){
             w95_window_title_background(ctx, win, win->alternate_title, win->alternate_end);
             w95_window_recolor(ctx, win->title_text_start, win->title_text_end, win->alternate_text);
         }
@@ -16056,8 +17140,8 @@ static void w95_wm_end(s_w95 *ctx){
     if(reordered){
         int previous = 0;
 
-        for(size_t i = 0; i < ctx->command_count; ++i){
-            s_w95_command *cmd = &ctx->commands[i];
+        for(size_t i = 0; i < ctx->draw.command_count; ++i){
+            s_w95_command *cmd = &ctx->draw.commands[i];
 
             if(cmd->layer > 0 && cmd->layer <= 2 * W95_MAX_WINDOWS){
                 int base = cmd->layer > W95_MAX_WINDOWS ? W95_MAX_WINDOWS : 0;
@@ -16065,7 +17149,7 @@ static void w95_wm_end(s_w95 *ctx){
             }
 
             if(cmd->layer < previous){
-                ctx->unordered = true;
+                ctx->draw.unordered = true;
             }
 
             previous = cmd->layer;
@@ -16169,7 +17253,7 @@ void w95_window_arrange(s_w95 *ctx, e_w95_arrangement arrangement){
         int slot = wm->order[rank];
         s_w95_window_state *win = &wm->windows[slot];
 
-        if(!win->initialized || !win->seen || win->seen + 1 < wm->frame || (win->flags & W95_WINDOW_MODAL)){
+        if(win->viewport || !win->initialized || !win->seen || win->seen + 1 < wm->frame || (win->flags & W95_WINDOW_MODAL)){
             continue;
         }
 
@@ -16433,7 +17517,7 @@ enum{
 /*========================================================================*/
 
 static int w95_window_button_count(unsigned flags){
-    return !!(flags & W95_WINDOW_CLOSE) + !!(flags & W95_WINDOW_MINIMIZE) + !!(flags & W95_WINDOW_MAXIMIZE);
+    return !!(flags & W95_WINDOW_CLOSE) + !!(flags & W95_WINDOW_MINIMIZE) + !!(flags & W95_WINDOW_MAXIMIZE) + !!(flags & W95_WINDOW_DETACHABLE);
 }
 
 /*========================================================================*/
@@ -16459,6 +17543,14 @@ static s_w95_rect w95_window_grip(s_w95 *ctx, const s_w95_window_state *win, s_w
 /*========================================================================*/
 
 static void w95_window_raise_slot(s_w95 *ctx, int slot){
+    if(slot >= 0 && ctx->wm.windows[slot].viewport && !ctx->wm.modal && !ctx->wm.popup){
+        if(ctx->wm.windows[slot].viewport != ctx->focused_viewport){
+            ctx->wm.windows[slot].requests |= W95_PRESENT_RAISE;
+            ctx->layout_pending = true;
+        }
+
+        return;
+    }
     if(slot < 0 || ctx->wm.popup || !w95_focus_allowed(ctx, ctx->wm.windows[slot].id)){
         return;
     }
@@ -16492,7 +17584,15 @@ static void w95_window_raise_slot(s_w95 *ctx, int slot){
 
 void w95_window_raise(s_w95 *ctx, const char *title){
     if(ctx && title){
-        w95_window_raise_slot(ctx, w95_window_slot(ctx, w95_window_id(title), false));
+        s_w95_id id = w95_window_id(title);
+        int slot = w95_window_slot(ctx, id, false);
+
+        if(ctx->focused_viewport && !ctx->wm.modal && (slot < 0 || !ctx->wm.windows[slot].viewport)){
+            ctx->main_raise = id;
+            ctx->layout_pending = true;
+        }else{
+            w95_window_raise_slot(ctx, slot);
+        }
     }
 }
 
@@ -16609,6 +17709,32 @@ static void w95_window_drag(s_w95 *ctx, int slot, s_w95_rect r){
         if(!edges && (win->flags & W95_WINDOW_MOVE)){
             r.x = w95_coord(r.x + dx);
             r.y = w95_coord(r.y + dy);
+
+            //<----- let the original window own the entire drag. only a completed
+            //<----- drop may create a native window, and a failed drop keeps the old bounds.
+            if(ctx->detach_on_drop && (win->flags & W95_WINDOW_DETACHABLE) && !w95_contains(wm->desktop, x, y)){
+                win->bounds = wm->drag_bounds;
+
+                if(action.released){
+                    s_w95_pair point;
+                    s_w95_presentation_backend *backend = &ctx->presentation_backend;
+
+                    if(backend->desktop_point(backend->user, r.x, r.y, &point)){
+                        win->external.bounds.x = point.x;
+                        win->external.bounds.y = point.y;
+                        win->external.positioned = true;
+                        win->external.maximized = false;
+                        win->external.monitor = 0;
+                        win->detach_requested = true;
+                    }
+                }else{
+                    w95_overlay_begin(ctx, wm->workspace);
+                    w95_focus_ring(ctx, w95_inset(wm->workspace, 2));
+                    w95_overlay_end(ctx);
+                }
+
+                return;
+            }
         }
 
         if(edges & (W95_EDGE_LEFT | W95_EDGE_RIGHT)){
@@ -16682,6 +17808,39 @@ static void w95_window_control(s_w95 *ctx, s_w95_id id, s_w95_rect button, int k
         return;
     }
 
+    if(kind == 4 || kind == 5){
+        bool flat = ctx->style.surface_mode == W95_FLAT;
+        s_w95_color fill = down ? ctx->style.button_active : action.hovered ? ctx->style.button_hover : ctx->style.title_button;
+        s_w95_color ink = action.disabled ? ctx->style.disabled : w95_ink(ctx->style.icon, flat ? ctx->style.title_text : ctx->style.text);
+
+        if(!flat){
+            w95_frame(ctx, button, w95_ink(fill, ctx->style.face), ctx->style.button_radius, down);
+        }else if(fill){
+            w95_box(ctx, button, fill, 0, 0, 0, ctx->style.button_radius, W95_CORNER_ALL);
+        }
+
+        int side = w95_max(5, w95_min(button.w, button.h) - 5);
+        int x = button.x + (button.w - side) / 2 + (int)down;
+        int y = button.y + (button.h - side) / 2 + (int)down;
+        int arm = side / 2;
+        int stroke = w95_max(1, side / 8);
+        int arrow = side - arm;
+        int tip_x = kind == 4 ? side - stroke : arm;
+        int tip_y = kind == 4 ? 0 : arrow - stroke;
+        w95_fill(ctx, (s_w95_rect){x, y + side - stroke, side, stroke}, ink);
+        w95_fill(ctx, (s_w95_rect){x, y, stroke, side}, ink);
+        w95_fill(ctx, (s_w95_rect){x, y, arm - stroke, stroke}, ink);
+        w95_fill(ctx, (s_w95_rect){x + side - stroke, y + side - arm + stroke, stroke, arm - stroke}, ink);
+        w95_fill(ctx, (s_w95_rect){x + arm, y + tip_y, arrow, stroke}, ink);
+        w95_fill(ctx, (s_w95_rect){x + tip_x, y, stroke, arrow}, ink);
+
+        for(int i = 0; i <= arrow - stroke; ++i){
+            w95_fill(ctx, (s_w95_rect){x + side - stroke - i, y + i, stroke, stroke}, ink);
+        }
+
+        return;
+    }
+
     if(ctx->style.surface_mode == W95_FLAT){
         s_w95_color fill = down ? ctx->style.button_active : action.hovered ? ctx->style.button_hover : ctx->style.title_button;
         s_w95_color ink = action.disabled ? ctx->style.disabled : w95_ink(ctx->style.icon, ctx->style.title_text);
@@ -16717,8 +17876,8 @@ static void w95_window_control(s_w95 *ctx, s_w95_id id, s_w95_rect button, int k
 /*========================================================================*/
 
 static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, const char *title, bool *open, s_w95_image image){
-    const unsigned masks[] = {W95_WINDOW_CLOSE, W95_WINDOW_MAXIMIZE, W95_WINDOW_MINIMIZE};
-    const char *ids[] = {"##close", "##maximize", "##minimize"};
+    const unsigned masks[] = {W95_WINDOW_CLOSE, W95_WINDOW_MAXIMIZE, W95_WINDOW_MINIMIZE, W95_WINDOW_DETACHABLE};
+    const char *ids[] = {"##close", "##maximize", "##minimize", "##detach"};
     bool active = w95_focused_window(ctx) == win->id;
     int right = r.x + r.w - 2;
     int size = w95_window_button_w(ctx, win);
@@ -16736,7 +17895,7 @@ static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, 
         s_w95_color first = w95_style_alpha(ctx, active ? ctx->style.title : ctx->style.inactive_title);
         s_w95_color end = ctx->style.gradients ? w95_style_alpha(ctx, ctx->style.title_end) : 0;
         win->title_bounds = r;
-        win->title_bg_start = ctx->vertex_count;
+        win->title_bg_start = ctx->draw.vertex_count;
 
         if(radius){
             w95_box(ctx, r, UINT32_MAX, 0, 0, 0, radius, W95_CORNER_TOP);
@@ -16744,17 +17903,17 @@ static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, 
             w95_fill(ctx, r, UINT32_MAX);
         }
 
-        win->title_bg_end = ctx->vertex_count;
+        win->title_bg_end = ctx->draw.vertex_count;
         w95_window_title_background(ctx, win, first, active ? end : 0);
 
         //<----- preserve the local opacity and palette even if a later window changes focus.
         win->alternate_title = w95_style_alpha(ctx, active ? ctx->style.inactive_title : ctx->style.title);
         win->alternate_end = active ? 0u : end;
         win->alternate_text = w95_style_alpha(ctx, active ? ctx->style.inactive_text : ctx->style.title_text);
-        win->title_text_start = win->title_text_end = ctx->vertex_count;
+        win->title_text_start = win->title_text_end = ctx->draw.vertex_count;
     }
 
-    for(int i = 0; i < 3; ++i){
+    for(int i = 0; i < 4; ++i){
         if(!(win->flags & masks[i])){
             continue;
         }
@@ -16764,7 +17923,13 @@ static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, 
         s_w95_id id = w95_id(ctx, ids[i]);
         s_w95_action action = w95_interact(ctx, id, button, false);
         bool restored = (i == 1 && win->maximized) || (i == 2 && win->minimized);
-        w95_window_control(ctx, id, button, restored ? 3 : i, action);
+        int kind = i == 3 ? (win->viewport ? 5 : 4) : (restored ? 3 : i);
+        w95_window_control(ctx, id, button, kind, action);
+
+        if(i == 3){
+            const char *tip = win->viewport ? ctx->attach_tooltip : ctx->detach_tooltip;
+            w95_tooltip(ctx, tip ? tip : (win->viewport ? "Return to main workspace" : "Pop out into a separate window"));
+        }
 
         if(action.clicked){
             if(i == 0 && open){
@@ -16779,11 +17944,27 @@ static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, 
                 }
             }else if(i == 2){
                 win->minimized = !win->minimized;
+            }else if(win->viewport){
+                w95_window_attach(ctx, title);
+            }else{
+                w95_window_detach(ctx, title);
             }
         }
 
         if(i == 0){
             --right;
+        }
+    }
+
+    if(win->flags & W95_WINDOW_DETACHABLE){
+        const s_w95_menu menu = {.label = win->viewport ? "Return to main workspace" : "Pop out into a separate window", .command = 1};
+
+        if(w95_context_menu(ctx, "##presentation", r, &menu, 1)){
+            if(win->viewport){
+                w95_window_attach(ctx, title);
+            }else{
+                w95_window_detach(ctx, title);
+            }
         }
     }
 
@@ -16819,14 +18000,14 @@ static bool w95_window_title(s_w95 *ctx, s_w95_window_state *win, s_w95_rect r, 
             x = w95_max(x, w95_min(start, right - width - 2));
         }
 
-        win->title_text_start = ctx->vertex_count;
+        win->title_text_start = ctx->draw.vertex_count;
         w95_text_n(ctx, x, y, title, skin.text_bytes, color);
 
         if(ctx->style.surface_mode != W95_FLAT && !ctx->style.type[W95_TYPE_TITLE].font){
             w95_text_n(ctx, x + 1, y, title, skin.text_bytes, color);
         }
 
-        win->title_text_end = ctx->vertex_count;
+        win->title_text_end = ctx->draw.vertex_count;
         w95_pop_clip(ctx);
     }
 
@@ -16842,7 +18023,7 @@ bool w95_begin_window(s_w95 *ctx, const char *title, s_w95_rect initial, bool *o
 /*========================================================================*/
 
 bool w95_begin_window_image(s_w95 *ctx, const char *title, s_w95_rect initial, bool *open, unsigned flags, s_w95_image image){
-    if(!ctx || !ctx->in_frame || !title || (open && !*open) || ctx->wm.current >= 0){
+    if(!ctx || !ctx->in_frame || !title || (open && !*open) || ctx->wm.current >= 0 || ctx->current_viewport){
         return false;
     }
 
@@ -16889,8 +18070,46 @@ bool w95_begin_window_image(s_w95 *ctx, const char *title, s_w95_rect initial, b
         flags &= ~(unsigned)W95_WINDOW_MINIMIZE;
     }
 
+    win->closable = (flags & W95_WINDOW_CLOSE) != 0;
+
+    if(win->close_pending){
+        win->close_pending = false;
+
+        if(open && (flags & W95_WINDOW_CLOSE)){
+            *open = false;
+            win->seen = 0;
+            return false;
+        }
+    }
+
+    if(!win->detachable_set){
+        win->detachable = (flags & W95_WINDOW_DETACHABLE) != 0;
+    }
+
     win->flags = flags;
     win->appearing = appearing;
+
+    if(win->viewport){
+        if(!w95_can_detach(ctx, win)){
+            win->attach_requested = true;
+        }
+
+        const s_w95_presentation *surface = &win->viewport->surface;
+        win->seen = wm->frame;
+
+        if((flags & W95_WINDOW_MODAL) || surface->hidden || surface->minimized || surface->width < 1 || surface->height < 1 || surface->framebuffer_width < 1 || surface->framebuffer_height < 1){
+            return false;
+        }
+
+        flags &= ~(unsigned)(W95_WINDOW_CLOSE | W95_WINDOW_MINIMIZE | W95_WINDOW_MAXIMIZE | W95_WINDOW_MOVE | W95_WINDOW_RESIZE | W95_WINDOW_BORDER);
+        flags |= W95_WINDOW_TITLE | W95_WINDOW_DETACHABLE;
+    }else if(!w95_can_detach(ctx, win)){
+        flags &= ~(unsigned)W95_WINDOW_DETACHABLE;
+    }else{
+        flags |= W95_WINDOW_DETACHABLE;
+    }
+
+    win->flags = flags;
 
     if((flags & W95_WINDOW_MODAL) && (appearing || !wm->modal)){
         if(wm->popup && wm->popup_parent != id){
@@ -16900,6 +18119,13 @@ bool w95_begin_window_image(s_w95 *ctx, const char *title, s_w95_rect initial, b
         win->return_focus = ctx->focus;
         win->return_owner = ctx->focus_owner;
         wm->modal = id;
+
+        if(ctx->focused_viewport){
+            ctx->focused_viewport = NULL;
+            ctx->main_raise = id;
+            ctx->layout_pending = true;
+        }
+
         wm->hit = w95_contains(w95_window_display(ctx, slot), ctx->input.mx, ctx->input.my) ? id : 0;
         ctx->active = 0;
         w95_focus_assign(ctx, id, 0);
@@ -16908,12 +18134,17 @@ bool w95_begin_window_image(s_w95 *ctx, const char *title, s_w95_rect initial, b
         wm->discard_mouse = true;
     }
 
-    if(appearing && !win->minimized && (!wm->modal || wm->modal == id)){
+    if(appearing && !win->viewport && (!ctx->focused_viewport || wm->modal == id) && !win->minimized && (!wm->modal || wm->modal == id)){
         w95_window_front(ctx, slot);
     }
 
     win->seen = wm->frame;
     wm->window_surface = w95_surface_save(ctx);
+
+    if(win->viewport){
+        w95_viewport_enter(ctx, win->viewport);
+    }
+
     int layer = 1 + slot + ((flags & W95_WINDOW_MODAL) ? W95_MAX_WINDOWS : 0);
     w95_surface_set(ctx, (s_w95_surface){id, wm->workspace, layer, wm->workspace});
 
@@ -16921,18 +18152,43 @@ bool w95_begin_window_image(s_w95 *ctx, const char *title, s_w95_rect initial, b
     win->title_text_start = win->title_text_end = 0;
 
     if(!w95_push_id(ctx, title)){
-        w95_surface_set(ctx, wm->window_surface);
+        w95_window_leave(ctx);
         return false;
+    }
+
+    if((flags & W95_WINDOW_DETACHABLE) && w95_accelerator(ctx, ctx->detach_shortcut)){
+        if(win->viewport){
+            w95_window_attach(ctx, title);
+        }else{
+            w95_window_detach(ctx, title);
+        }
     }
 
     int border = (flags & W95_WINDOW_BORDER) ? ctx->style.window_border : 0;
     int title_h = (flags & W95_WINDOW_TITLE) ? w95_window_title_h(ctx, win) : 0;
-    s_w95_rect r = w95_window_display(ctx, slot);
-    w95_window_drag(ctx, slot, r);
-    r = w95_window_display(ctx, slot);
+    s_w95_rect r = wm->workspace;
+
+    if(!win->viewport){
+        r = w95_window_display(ctx, slot);
+
+        if(win->recover && r.w && r.h){
+            s_w95_rect grip = title_h ? w95_window_grip(ctx, win, r) : r;
+            win->recover = false;
+
+            if(!win->minimized && !win->maximized && !w95_overlaps(grip, wm->workspace)){
+                r = w95_window_confine(r, wm->workspace);
+                win->bounds.x = r.x;
+                win->bounds.y = r.y;
+            }
+        }
+
+        w95_window_drag(ctx, slot, r);
+        r = w95_window_display(ctx, slot);
+    }
+
     win->visible = w95_intersection(wm->workspace, r);
 
-    if(ctx->style.window_shadows){
+    if(!win->viewport && ctx->style.window_shadows){
         //<----- only paint the exposed edges so a translucent client has no shadow behind it.
         s_w95_pair shift = ctx->style.shadow_offset;
         int dx = w95_clamp(shift.x, -r.w, r.w);
@@ -16946,7 +18202,7 @@ bool w95_begin_window_image(s_w95 *ctx, const char *title, s_w95_rect initial, b
 
     if(!win->visible.w || !win->visible.h){
         w95_pop_id(ctx);
-        w95_surface_set(ctx, wm->window_surface);
+        w95_window_leave(ctx);
         return false;
     }
 
@@ -16984,13 +18240,13 @@ bool w95_begin_window_image(s_w95 *ctx, const char *title, s_w95_rect initial, b
     if(!keep){
         win->seen = 0;
         w95_pop_id(ctx);
-        w95_surface_set(ctx, wm->window_surface);
+        w95_window_leave(ctx);
         return false;
     }
 
-    if(win->minimized){
+    if(!win->viewport && win->minimized){
         w95_pop_id(ctx);
-        w95_surface_set(ctx, wm->window_surface);
+        w95_window_leave(ctx);
         return false;
     }
 
@@ -17032,7 +18288,7 @@ bool w95_begin_window_image(s_w95 *ctx, const char *title, s_w95_rect initial, b
 
     if(!w95_region_begin(ctx, "##client", content, ctx->style.padding)){
         w95_pop_id(ctx);
-        w95_surface_set(ctx, wm->window_surface);
+        w95_window_leave(ctx);
         return false;
     }
 
@@ -17086,7 +18342,7 @@ void w95_end_window(s_w95 *ctx){
 
     w95_end_container(ctx);
     w95_pop_id(ctx);
-    w95_surface_set(ctx, wm->window_surface);
+    w95_window_leave(ctx);
     wm->current = -1;
 }
 
@@ -21120,7 +22376,11 @@ typedef struct{
     int press_y;
     bool dragging;
     bool disabled;
+    bool external_host;
+    int new_float;
 } s_w95_dock_view;
+
+static void w95_dock_drop(s_w95 *ctx, s_w95_dock_view *view, const s_w95_dock_panel *panels, s_w95_dock_layout *layout);
 
 /*========================================================================*/
 
@@ -21460,6 +22720,8 @@ void w95_dockspace(s_w95 *ctx, const char *label, const s_w95_dock_panel *panels
     view->clip = ctx->clip;
     view->owner = ctx->owner;
     view->disabled = ctx->disabled;
+    view->external_host = ctx->current_viewport != NULL;
+    view->new_float = -1;
     memset(view->tabs, 0, sizeof(view->tabs));
     memset(view->groups, 0, sizeof(view->groups));
 
@@ -21486,6 +22748,11 @@ void w95_dockspace(s_w95 *ctx, const char *label, const s_w95_dock_panel *panels
 
             w95_dock_group(ctx, label, view, panels, layout, (e_w95_dock_region)g, draw, user);
         }
+    }
+
+    if(view->external_host){
+        //<----- consume tab input and paint the docking preview before restoring the main surface.
+        w95_dock_drop(ctx, view, panels, layout);
     }
 
     w95_end_container(ctx);
@@ -21515,7 +22782,7 @@ static s_w95_id w95_dock_under_pointer(s_w95 *ctx, s_w95_id skip){
     for(int rank = wm->count - 1; rank >= 0; --rank){
         const s_w95_window_state *w = &wm->windows[wm->order[rank]];
 
-        if(w->id != skip && w->initialized && w->seen + 1u >= wm->frame && w95_contains(w->visible, ctx->input.mx, ctx->input.my)){
+        if(!w->viewport && w->id != skip && w->initialized && w->seen + 1u >= wm->frame && w95_contains(w->visible, ctx->input.mx, ctx->input.my)){
             return w->id;
         }
     }
@@ -21565,7 +22832,7 @@ static void w95_dock_drop(s_w95 *ctx, s_w95_dock_view *view, const s_w95_dock_pa
     e_w95_dock_region from = layout->region[p];
     e_w95_dock_region target = W95_DOCK_FLOAT;
     s_w95_id skip = from == W95_DOCK_FLOAT ? w95_window_id(panels[p].title) : 0;
-    bool over = !ctx->input.ctrl && w95_contains(view->clip, mx, my) && w95_dock_under_pointer(ctx, skip) == view->owner;
+    bool over = !ctx->input.ctrl && w95_contains(view->clip, mx, my) && (view->external_host ? ctx->wm.hit : w95_dock_under_pointer(ctx, skip)) == view->owner;
     s_w95_rect marker = {0};
     int before = -1;
 
@@ -21626,6 +22893,15 @@ static void w95_dock_drop(s_w95 *ctx, s_w95_dock_view *view, const s_w95_dock_pa
     if(release){
         if(allowed && (target != W95_DOCK_FLOAT || from != target)){
             if(target == W95_DOCK_FLOAT){
+                if(view->external_host){
+                    //<----- main and detached coordinates have no portable common origin.
+                    s_w95_rect area = ctx->main_surface.workspace;
+                    marker.x = w95_coord((int64_t)area.x + w95_max(0, area.w - marker.w) / 2);
+                    marker.y = w95_coord((int64_t)area.y + w95_max(0, area.h - marker.h) / 2);
+                    view->new_float = p;
+                    ctx->layout_pending = true;
+                }
+
                 layout->floating[p] = (s_w95_window_placement){.bounds = marker};
                 view->shown[p] = false;
             }
@@ -21674,7 +22950,7 @@ void w95_dock_floats(s_w95 *ctx, const char *label, const s_w95_dock_panel *pane
     ctx->disabled |= view->disabled;
 
     for(int p = 0; p < count; ++p){
-        if(layout->region[p] != W95_DOCK_FLOAT || layout->hidden[p]){
+        if(layout->region[p] != W95_DOCK_FLOAT || layout->hidden[p] || view->new_float == p){
             view->shown[p] = false;
             continue;
         }
@@ -21693,7 +22969,7 @@ void w95_dock_floats(s_w95 *ctx, const char *label, const s_w95_dock_panel *pane
         bool open = true;
 
         if(w95_begin_window(ctx, spec->title, layout->floating[p].bounds, &open, flags)){
-            if(ctx->input.pressed[W95_MOUSE_LEFT] && ctx->wm.hit == ctx->owner && ctx->wm.drag_id && ctx->active == ctx->wm.drag_id && !ctx->wm.drag_edges && (flags & W95_WINDOW_MOVE)){
+            if(!view->external_host && ctx->input.pressed[W95_MOUSE_LEFT] && ctx->wm.hit == ctx->owner && ctx->wm.drag_id && ctx->active == ctx->wm.drag_id && !ctx->wm.drag_edges && (flags & W95_WINDOW_MOVE)){
                 w95_dock_press(ctx, view, p, ctx->wm.drag_id);
             }
 
@@ -21706,7 +22982,10 @@ void w95_dock_floats(s_w95 *ctx, const char *label, const s_w95_dock_panel *pane
         view->last[p] = layout->floating[p];
     }
 
-    w95_dock_drop(ctx, view, panels, layout);
+    if(!view->external_host){
+        w95_dock_drop(ctx, view, panels, layout);
+    }
+
     ctx->disabled = disabled;
 }
 
@@ -24800,14 +26079,22 @@ static bool w95_dialog_begin(s_w95 *ctx, const char *title, bool *open, bool mod
     s_w95_rect initial = {area.x + (area.w - width) / 2, area.y + (area.h - height) / 2, width, height};
     unsigned flags = W95_WINDOW_TITLE | W95_WINDOW_BORDER | W95_WINDOW_MOVE | W95_WINDOW_RESIZE | W95_WINDOW_SCROLL_Y;
 
+    if(*appearing && !modal && ctx->focused_viewport){
+        w95_window_raise(ctx, title);
+    }
+
     return w95_begin_window(ctx, title, initial, open, flags | (modal ? W95_WINDOW_MODAL : 0u) | (closable ? W95_WINDOW_CLOSE : 0u));
 }
 
 /*========================================================================*/
 
 static void w95_dialog_focus(s_w95 *ctx, size_t first, bool appearing){
-    if(appearing && first < ctx->focus_count && !ctx->wm.popup && ctx->owner == ctx->wm.front && (!ctx->wm.modal || ctx->owner == ctx->wm.modal)){
-        w95_set_widget_focus(ctx, ctx->focus_list[first].id);
+    if(appearing && first < ctx->focus_count && !ctx->wm.popup && (!ctx->wm.modal || ctx->owner == ctx->wm.modal)){
+        if(ctx->main_raise == ctx->owner && ctx->wm.current >= 0){
+            ctx->wm.windows[ctx->wm.current].last_focus = ctx->focus_list[first].id;
+        }else if(ctx->owner == ctx->wm.front){
+            w95_set_widget_focus(ctx, ctx->focus_list[first].id);
+        }
     }
 }
 
@@ -34304,12 +35591,12 @@ static void w95_plot_vertical_text(s_w95 *ctx, int x, int y, const char *text, s
             int top = w95_coord((int64_t)y - width - glyph->left - cell.w);
             float u0 = (float)cell.x / W95_FONT_WIDTH, u1 = (float)(cell.x + cell.w) / W95_FONT_WIDTH;
             float v0 = (float)cell.y / W95_FONT_HEIGHT, v1 = (float)(cell.y + cell.h) / W95_FONT_HEIGHT;
-            size_t before = ctx->vertex_count;
+            size_t before = ctx->draw.vertex_count;
             w95_picture(ctx, (s_w95_rect){left, top, cell.h, cell.w}, W95_FONT_TEXTURE, u0, v0, u1, v1, color);
 
-            if(ctx->vertex_count > before){
+            if(ctx->draw.vertex_count > before){
                 //<----- rotate the atlas coordinates to match the vertical glyph bounds.
-                s_w95_vertex *v = ctx->vertices + before;
+                s_w95_vertex *v = ctx->draw.vertices + before;
                 v[0].u = u1;
                 v[1].v = v1;
                 v[2].u = u0;
@@ -35192,7 +36479,7 @@ void w95_plot_end(s_w95 *ctx){
         return;
     }
 
-    size_t nv = ctx->vertex_count, ni = ctx->index_count, nc = ctx->command_count;
+    size_t nv = ctx->draw.vertex_count, ni = ctx->draw.index_count, nc = ctx->draw.command_count;
     e_w95_type_role role = w95_type_set(ctx, W95_TYPE_PLOT);
     p->replay = true;
     w95_subplot_setup(ctx);
@@ -35350,9 +36637,9 @@ void w95_plot_end(s_w95 *ctx){
     w95_subplot_after_plot(ctx);
     w95_pop_id(ctx);
     w95_pop_clip(ctx);
-    p->metrics.vertices = ctx->vertex_count - nv;
-    p->metrics.indices = ctx->index_count - ni;
-    p->metrics.commands = ctx->command_count - nc;
+    p->metrics.vertices = ctx->draw.vertex_count - nv;
+    p->metrics.indices = ctx->draw.index_count - ni;
+    p->metrics.commands = ctx->draw.command_count - nc;
     p->replay = p->active = false;
     w95_type_set(ctx, role);
 }
@@ -36900,7 +38187,7 @@ static void w95_data_stack_area(s_w95 *ctx, const s_w95_series *s, const void *p
             continue;
         }
 
-        size_t before = ctx->vertex_count;
+        size_t before = ctx->draw.vertex_count;
 
         if(isfinite(previous.x)){
             bool changes_sign = (previous.y > 0 && p.y < 0) || (previous.y < 0 && p.y > 0);
@@ -36930,7 +38217,7 @@ static void w95_data_stack_area(s_w95 *ctx, const s_w95_series *s, const void *p
         if(fit){
             w95_plot_fit_point(ctx, bottom);
             w95_plot_fit_point(ctx, top);
-        }else if(ctx->vertex_count > before || w95_data_visible(ctx, top, bottom)){
+        }else if(ctx->draw.vertex_count > before || w95_data_visible(ctx, top, bottom)){
             ++ctx->plot.metrics.visible;
             w95_plot_nearest(ctx, top);
         }
@@ -37950,7 +39237,7 @@ static void w95_field_faces(s_w95 *ctx, const s_w95_series *s, const void *paylo
             continue;
         }
 
-        size_t before = ctx->vertex_count;
+        size_t before = ctx->draw.vertex_count;
 
         if(item->mode == W95_FIELD_CONTOUR || item->mode == W95_FIELD_BANDS){
             if(indexed){
@@ -37979,7 +39266,7 @@ static void w95_field_faces(s_w95 *ctx, const s_w95_series *s, const void *paylo
             }
         }
 
-        if(ctx->vertex_count > before){
+        if(ctx->draw.vertex_count > before){
             ++ctx->plot.metrics.visible;
 
             for(int k = 0; k < n; ++k){
@@ -38199,7 +39486,7 @@ static void w95_field_vectors(s_w95 *ctx, const s_w95_series *s, const void *pay
             continue;
         }
 
-        size_t before = ctx->vertex_count;
+        size_t before = ctx->draw.vertex_count;
 
         if(item->barbs){
             w95_field_barb(ctx, s, p, u, v, item->scale);
@@ -38207,7 +39494,7 @@ static void w95_field_vectors(s_w95 *ctx, const s_w95_series *s, const void *pay
             w95_field_arrow(ctx, s, p, q);
         }
 
-        if(ctx->vertex_count > before){
+        if(ctx->draw.vertex_count > before){
             ++ctx->plot.metrics.visible;
             w95_plot_nearest(ctx, p);
 
@@ -38395,10 +39682,10 @@ static void w95_field_trace(s_w95 *ctx, const s_w95_series *s, const s_w95_strea
         }
 
         if(w95_data_visible(ctx, p, q)){
-            size_t before = ctx->vertex_count;
+            size_t before = ctx->draw.vertex_count;
             w95_data_stroke(ctx, s, p, q);
 
-            if(ctx->vertex_count > before){
+            if(ctx->draw.vertex_count > before){
                 ++ctx->plot.metrics.visible;
                 w95_plot_nearest(ctx, q);
             }
@@ -40580,7 +41867,7 @@ static void w95_spatial_paint_item(s_w95_spatial_draw *draw, const s_w95_spatial
         }
     }
 
-    size_t before = ctx->vertex_count;
+    size_t before = ctx->draw.vertex_count;
 
     switch(item->kind){
         case W95_SPATIAL_DOT:
@@ -40614,7 +41901,7 @@ static void w95_spatial_paint_item(s_w95_spatial_draw *draw, const s_w95_spatial
             break;
     }
 
-    if(ctx->vertex_count > before){
+    if(ctx->draw.vertex_count > before){
         ++ctx->plot.metrics.visible;
 
         for(int k = 0; k < n; ++k){
@@ -53108,7 +54395,7 @@ static void w95_canvas_text(s_w95 *ctx, s_w95_point p, const char *text, e_w95_a
     double scale = size > 0 ? fmax(.01, fmin(64, size / w95_font_line(ctx))) : 1;
     double width = w95_text_width(ctx, text) * scale;
     double left = align == W95_LEFT ? 0 : align == W95_CENTER ? -.5 * width : -width;
-    size_t start = ctx->vertex_count;
+    size_t start = ctx->draw.vertex_count;
     int x = (int)round(p.x + fmax(-INT_MAX / 4, left));
     int y = (int)round(p.y);
     s_w95_rect clip = angle ? (s_w95_rect){-INT_MAX / 4, -INT_MAX / 4, INT_MAX / 2, INT_MAX / 2} : ctx->clip;
@@ -53118,8 +54405,8 @@ static void w95_canvas_text(s_w95 *ctx, s_w95_point p, const char *text, e_w95_a
         double cosine = cos(angle);
         double sine = sin(angle);
 
-        for(size_t i = start; i < ctx->vertex_count; ++i){
-            s_w95_vertex *v = &ctx->vertices[i];
+        for(size_t i = start; i < ctx->draw.vertex_count; ++i){
+            s_w95_vertex *v = &ctx->draw.vertices[i];
             s_w95_point q = w95_rotate2((s_w95_point){v->x, v->y}, p, cosine, sine);
             v->x = (float)q.x;
             v->y = (float)q.y;

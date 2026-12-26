@@ -58,7 +58,7 @@ TEST_SOURCES = tests/layout.c tests/core.c tests/focus.c tests/windows.c tests/w
 $(BUILD)/test-core: $(TEST_SOURCES) w95.h tests/layout_fixture.h demos/demo_symbols.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(TEST_SOURCES) $(LDFLAGS) -lm $(LDLIBS) -o $@
 
-test: $(BUILD)/test-core test-fonts test-images test-resample test-nodes test-science test-engineering test-styles
+test: $(BUILD)/test-core test-presentations test-fonts test-images test-resample test-nodes test-science test-engineering test-styles
 	$(BUILD)/test-core
 
 .PHONY: test-fonts
@@ -128,6 +128,14 @@ $(BUILD)/test-glfw-focus: tests/glfw_focus.c w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $(shell pkg-config --cflags glfw3) $< $(LDFLAGS) $(shell pkg-config --libs glfw3) -lm $(LDLIBS) -o $@
 
 test-glfw-focus: $(BUILD)/test-glfw-focus
+	$<
+
+.PHONY: test-presentations
+
+$(BUILD)/test-presentations: tests/presentations.c tests/layout_fixture.h w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+test-presentations: $(BUILD)/test-presentations
 	$<
 
 smoke: $(BUILD)/demo
@@ -214,6 +222,7 @@ clean:
 	$(RM) demo
 	$(RM) $(STYLE_BINS) $(FONT_TESTS) $(SCENE_BINS) $(ENGINEERING_BINS) $(BUILD)/plot_bench $(BUILD)/ui_bench $(BUILD)/zoom_bench
 	$(RM) $(BUILD)/demo-nodes $(BUILD)/test-nodes
+	$(RM) $(BUILD)/test-presentations
 	$(RM) $(BUILD)/demo $(BUILD)/test-core $(BUILD)/test-gl $(BUILD)/test-glfw-focus $(BUILD)/test-images $(BUILD)/image-tool $(BUILD)/test-resample $(BUILD)/demo-resample $(BUILD)/resample.png
 	$(RM) $(WEB_FILES)
 
