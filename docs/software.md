@@ -60,3 +60,64 @@ The original header at `f02dbc3` had no general-purpose CPU renderer. As a local
 | 1,440 × 1,040 | 1,287 | 39.500 ms | 8.369 ms | 0 |
 
 These are single-run process CPU times per frame, excluding presentation. The ten theme and DPI framebuffers matched byte for byte before and after the change. Timing depends on CPU, workload and options.
+
+## Desktop presentation
+
+Each adapter below enables `W95_SOFTWARE` automatically. Keep host calls on the main thread. The adapter owns the framebuffer, renderer and its textures. A successful begin samples input, opens the GUI frame and fills the background with the current face color. Submit ordinary widgets, end the frame and present. Pass a scale of zero for automatic DPI or a pixel scale from 0.25 to 8. Both paths accumulate edges, Unicode text and wheel fractions and cancel capture after focus loss. Their renderer accessors return borrowed handles suitable for `w95_software_texture`. Neither adapter manages detached MDI windows.
+
+### MiniFB
+
+Define `W95_MINIFB` and link [MiniFB](https://github.com/emoon/minifb) with the dependencies of its chosen platform backend. Use a system include path for the external headers. Tested with v0.16.0 and X11 software presentation.
+
+```c
+s_w95_minifb *host = w95_minifb_open(ctx, "Measure", 640, 480);
+
+while(w95_minifb_begin(host, 0)){
+    bool quit = w95_button(ctx, "Quit");
+    w95_end_frame(ctx);
+
+    if(quit || !w95_minifb_present(host, true)){
+        break;
+    }
+}
+
+w95_minifb_close(host);
+```
+
+The adapter owns the resizable window and pumps events. A true second argument to present requests MiniFB frame pacing. End the loop on a false begin or present, then close the adapter before destroying the GUI context. MiniFB exposes neither a cross-platform clipboard nor standard cursor shapes. Host clipboard callbacks installed via `w95_set_platform` remain in effect. `make test-minifb MINIFB_CFLAGS="-isystem /path/to/minifb/include" MINIFB_LIBS="/path/to/libminifb.a -lXrandr -lX11 -lstdc++"` runs a short windowed smoke test for an X11/XIM build. Adjust transitive dependencies for the installed library.
+
+### SDL3
+
+Define `W95_SDL3` and compile with `pkg-config --cflags --libs sdl3`. The app initializes SDL video and owns the window and event loop. Attach to a regular window created with `SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY`. The adapter uses [SDL window surfaces](https://wiki.libsdl.org/SDL3/SDL_GetWindowSurface), so avoid attaching an SDL renderer or 3D context to that window. Pass each event to the adapter, handle quit and window close requests in the application, and use `SDL_WaitEventTimeout` in the host when idle.
+
+```c
+s_w95_sdl3 *host = w95_sdl3_attach(window, ctx);
+bool running = host != NULL;
+
+while(running){
+    SDL_Event event;
+
+    while(SDL_PollEvent(&event)){
+        w95_sdl3_event(host, &event);
+
+        if(event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED){
+            running = false;
+        }
+    }
+
+    if(!running || !w95_sdl3_begin(host, 0)){
+        break;
+    }
+
+    w95_label(ctx, "Ready");
+    w95_end_frame(ctx);
+    running = w95_sdl3_present(host);
+}
+
+w95_sdl3_detach(host);
+```
+
+- The adapter enables text input, installs native clipboard callbacks, and changes system cursors where available. Detach before destroying the window or GUI. Detach restores the previous clipboard hooks and stops text input if it started it.
+- `w95_sdl3_drop` receives a borrowed file path during event dispatch. Copy it for later use. `w95_sdl3_dialog` dispatches asynchronous open, save or folder dialogs using SDL's callback contract. A true return means the request was dispatched. The callback may run on another thread. Copy borrowed paths and marshal results to the UI thread, treating a null list as failure and a null first entry as cancellation.
+- Enumerate zero-based usable display rectangles and scale factors with `w95_sdl3_monitor`. It returns false for invalid or unavailable displays. `w95_sdl3_attention` returns the result of a brief window flash request. Use SDL's `SDL_OpenURL` directly for trusted URLs. Service availability depends on the active SDL video driver.
+- `make test-sdl3` exercises the SDL dummy video driver including resize, input, window focus changes, file-drop dispatch and framebuffer presentation. Real desktop dialogs and clipboard contents are outside that test.

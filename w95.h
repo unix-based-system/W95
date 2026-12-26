@@ -4689,6 +4689,35 @@ void w95_software_delete_texture(s_w95_software *renderer, s_w95_texture texture
 bool w95_software_render(s_w95_software *renderer, s_w95_draw_data draw, s_w95_framebuffer target, const s_w95_rect *damage, bool antialias);
 #endif
 
+#ifdef W95_MINIFB
+typedef struct s_w95_minifb s_w95_minifb;
+
+s_w95_minifb *w95_minifb_open(s_w95 *ctx, const char *title, int width, int height);
+s_w95_software *w95_minifb_renderer(s_w95_minifb *host);
+bool w95_minifb_begin(s_w95_minifb *host, float scale);
+bool w95_minifb_present(s_w95_minifb *host, bool wait);
+void w95_minifb_close(s_w95_minifb *host);
+#endif
+
+#ifdef W95_SDL3
+#include <SDL3/SDL.h>
+
+typedef struct s_w95_sdl3 s_w95_sdl3;
+
+typedef void (*w95_sdl3_drop_fn)(void *user, const char *path);
+
+s_w95_sdl3 *w95_sdl3_attach(SDL_Window *window, s_w95 *ctx);
+s_w95_software *w95_sdl3_renderer(s_w95_sdl3 *host);
+void w95_sdl3_event(s_w95_sdl3 *host, const SDL_Event *event);
+bool w95_sdl3_begin(s_w95_sdl3 *host, float scale);
+bool w95_sdl3_present(s_w95_sdl3 *host);
+void w95_sdl3_detach(s_w95_sdl3 *host);
+void w95_sdl3_drop(s_w95_sdl3 *host, w95_sdl3_drop_fn callback, void *user);
+bool w95_sdl3_dialog(s_w95_sdl3 *host, SDL_FileDialogType kind, const char *path, SDL_DialogFileCallback done, void *user);
+bool w95_sdl3_monitor(int index, s_w95_rect *bounds, float *scale);
+bool w95_sdl3_attention(s_w95_sdl3 *host);
+#endif
+
 //<----- optional platform and graphics adapters
 
 #if defined(W95_GLFW) || defined(W95_GLFW_OPENGL)
@@ -63964,6 +63993,676 @@ bool w95_software_render(s_w95_software *sw, s_w95_draw_data draw, s_w95_framebu
 
 #endif
 
+#if defined(W95_MINIFB) || defined(W95_GLFW) || defined(W95_GLFW_OPENGL)
+
+/*========================================================================*/
+
+static void w95_host_character(s_w95_input *input, size_t *count, unsigned cp){
+    if(cp >= 32u && cp <= 0x10ffffu && !(cp >= 0xd800u && cp <= 0xdfffu)){
+        int n = cp < 0x80u ? 1 : cp < 0x800u ? 2 : cp < 0x10000u ? 3 : 4;
+
+        if(*count + (size_t)n < sizeof(input->text)){
+            static const unsigned prefix[] = {0, 0, 0xc0u, 0xe0u, 0xf0u};
+            char *dest = input->text + *count;
+            unsigned value = cp;
+
+            for(int i = n - 1; i > 0; --i){
+                dest[i] = (char)(0x80u | (value & 0x3fu));
+                value >>= 6;
+            }
+
+            dest[0] = (char)(prefix[n] | value);
+            *count += (size_t)n;
+            input->text[*count] = '\0';
+        }
+    }
+}
+
+#endif
+
+#if defined(W95_MINIFB) || defined(W95_SDL3)
+
+#define W95_HOST_KEYS(X) \
+    X(F1, F1) \
+    X(F2, F2) \
+    X(TAB, TAB) \
+    X(ENTER, RETURN) \
+    X(SPACE, SPACE) \
+    X(ESCAPE, ESCAPE) \
+    X(LEFT, LEFT) \
+    X(RIGHT, RIGHT) \
+    X(UP, UP) \
+    X(DOWN, DOWN) \
+    X(HOME, HOME) \
+    X(END, END) \
+    X(PAGE_UP, PAGEUP) \
+    X(PAGE_DOWN, PAGEDOWN) \
+    X(BACKSPACE, BACKSPACE) \
+    X(DELETE, DELETE) \
+    X(INSERT, INSERT) \
+    X(MINUS, MINUS) \
+    X(EQUAL, EQUALS) \
+    X(LEFT_BRACKET, LEFTBRACKET) \
+    X(RIGHT_BRACKET, RIGHTBRACKET) \
+    X(SEMICOLON, SEMICOLON) \
+    X(APOSTROPHE, APOSTROPHE) \
+    X(COMMA, COMMA) \
+    X(PERIOD, PERIOD) \
+    X(SLASH, SLASH) \
+    X(BACKSLASH, BACKSLASH) \
+    X(GRAVE_ACCENT, GRAVE)
+
+typedef struct{
+    s_w95_software *renderer;
+    s_w95_framebuffer frame;
+    size_t capacity;
+    s_w95_input input;
+    double x;
+    double y;
+    double wheel_x;
+    double wheel_y;
+    bool lost_focus;
+} s_w95_frame_host;
+
+/*========================================================================*/
+
+static void w95_host_button(s_w95_frame_host *host, int button, bool down){
+    if(button >= 0 && button < W95_MOUSE_COUNT){
+        host->input.down[button] = down;
+        host->input.pressed[button] |= down;
+        host->input.released[button] |= !down;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_host_key(s_w95_frame_host *host, int key, bool down, bool shift, bool ctrl, bool alt){
+    s_w95_input *in = &host->input;
+    in->shift = shift;
+    in->ctrl = ctrl;
+    in->alt = alt;
+
+    if(key >= 0 && key < W95_KEY_COUNT){
+        in->key_down[key] = down;
+        in->key[key] |= down;
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_host_begin(s_w95_frame_host *host, int width, int height, int units_w, int units_h, float scale, double time){
+    if(width <= 0 || height <= 0 || units_w <= 0 || units_h <= 0 || width > INT_MAX / 4 || (size_t)width > SIZE_MAX / 4u / height){
+        return false;
+    }
+
+    s_w95 *ctx = host->renderer->ctx;
+    size_t bytes = (size_t)width * height * 4u;
+    s_w95_framebuffer *frame = &host->frame;
+    frame->pixels = w95_grow(ctx, frame->pixels, bytes, &host->capacity, 1);
+
+    if(host->capacity < bytes){
+        return false;
+    }
+
+    frame->width = width;
+    frame->height = height;
+    frame->stride = (size_t)width * 4u;
+    scale = scale >= .25f && scale <= 8 ? scale : 1;
+    w95_set_pixel_scale(ctx, scale);
+    int w = w95_coord((int64_t)ceil(width / (double)scale));
+    int h = w95_coord((int64_t)ceil(height / (double)scale));
+    s_w95_input *in = &host->input;
+    in->mx = (int)fmax(INT_MIN, fmin(INT_MAX, floor(host->x * w / units_w)));
+    in->my = (int)fmax(INT_MIN, fmin(INT_MAX, floor(host->y * h / units_h)));
+    in->wheel_x = (int)fmax(-32767, fmin(32767, host->wheel_x));
+    in->wheel_y = (int)fmax(-32767, fmin(32767, host->wheel_y));
+    host->wheel_x -= in->wheel_x;
+    host->wheel_y -= in->wheel_y;
+
+    if(in->unfocused || host->lost_focus){
+        bool inactive = in->unfocused;
+        *in = (s_w95_input){.unfocused = inactive};
+        host->wheel_x = host->wheel_y = 0;
+        host->lost_focus = false;
+        w95_begin_frame(ctx, w, h, &(s_w95_input){.time = time, .unfocused = true});
+    }else{
+        in->time = time;
+        w95_begin_frame(ctx, w, h, in);
+        memset(in->pressed, 0, sizeof(in->pressed));
+        memset(in->released, 0, sizeof(in->released));
+        memset(in->key, 0, sizeof(in->key));
+        in->text[0] = 0;
+    }
+
+    w95_fill(ctx, (s_w95_rect){0, 0, w, h}, ctx->style.face);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_host_draw(s_w95_frame_host *host){
+    s_w95_framebuffer f = host->frame;
+
+    if(!f.pixels){
+        return false;
+    }
+
+    memset(f.pixels, 0, f.stride * f.height);
+
+    return w95_software_render(host->renderer, w95_draw_data(host->renderer->ctx), f, NULL, false);
+}
+
+/*========================================================================*/
+
+static void w95_host_destroy(s_w95_frame_host *host){
+    if(host->renderer){
+        w95_release(host->renderer->ctx, host->frame.pixels, host->capacity);
+        w95_software_destroy(host->renderer);
+    }
+}
+
+#endif
+
+#ifdef W95_MINIFB
+#include <MiniFB.h>
+
+struct s_w95_minifb{
+    s_w95 *ctx;
+    s_w95_frame_host host;
+    struct mfb_window *window;
+    struct mfb_timer *timer;
+};
+
+/*========================================================================*/
+
+static int w95_minifb_key(mfb_key key){
+    if(key >= MFB_KB_KEY_A && key <= MFB_KB_KEY_Z){
+        return W95_KEY_A + key - MFB_KB_KEY_A;
+    }
+    if(key >= MFB_KB_KEY_0 && key <= MFB_KB_KEY_9){
+        return W95_KEY_0 + key - MFB_KB_KEY_0;
+    }
+    if(key >= MFB_KB_KEY_F3 && key <= MFB_KB_KEY_F12){
+        return W95_KEY_F3 + key - MFB_KB_KEY_F3;
+    }
+
+    switch(key){
+        case MFB_KB_KEY_LEFT_ALT:
+        case MFB_KB_KEY_RIGHT_ALT: return W95_KEY_ALT;
+        case MFB_KB_KEY_KP_ENTER: return W95_KEY_ENTER;
+#define W95_MFB_KEY(name, code) case MFB_KB_KEY_##name: return W95_KEY_##name;
+        W95_HOST_KEYS(W95_MFB_KEY)
+#undef W95_MFB_KEY
+        default: return -1;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_minifb_keyboard(struct mfb_window *window, mfb_key key, mfb_key_mod mods, bool down){
+    s_w95_frame_host *host = mfb_get_user_data(window);
+    w95_host_key(host, w95_minifb_key(key), down, mods & MFB_KB_MOD_SHIFT, mods & MFB_KB_MOD_CONTROL, mods & MFB_KB_MOD_ALT);
+}
+
+/*========================================================================*/
+
+static void w95_minifb_char(struct mfb_window *window, unsigned cp){
+    s_w95_frame_host *host = mfb_get_user_data(window);
+    size_t count = strlen(host->input.text);
+    w95_host_character(&host->input, &count, cp);
+}
+
+/*========================================================================*/
+
+static void w95_minifb_mouse(struct mfb_window *window, mfb_mouse_button button, mfb_key_mod mods, bool down){
+    s_w95_frame_host *host = mfb_get_user_data(window);
+    int code = button == MFB_MOUSE_LEFT ? W95_MOUSE_LEFT : button == MFB_MOUSE_RIGHT ? W95_MOUSE_RIGHT : button == MFB_MOUSE_MIDDLE ? W95_MOUSE_MIDDLE : -1;
+    w95_host_key(host, -1, false, mods & MFB_KB_MOD_SHIFT, mods & MFB_KB_MOD_CONTROL, mods & MFB_KB_MOD_ALT);
+    w95_host_button(host, code, down);
+}
+
+/*========================================================================*/
+
+static void w95_minifb_scroll(struct mfb_window *window, mfb_key_mod mods, float dx, float dy){
+    s_w95_frame_host *host = mfb_get_user_data(window);
+    (void)mods;
+    host->wheel_x += dx;
+    host->wheel_y += dy;
+}
+
+/*========================================================================*/
+
+static void w95_minifb_focus(struct mfb_window *window, bool active){
+    s_w95_frame_host *host = mfb_get_user_data(window);
+    host->lost_focus |= !active;
+}
+
+/*========================================================================*/
+
+s_w95_minifb *w95_minifb_open(s_w95 *ctx, const char *title, int width, int height){
+    if(!ctx || width <= 0 || height <= 0 || width > INT_MAX / 4 / height){
+        return NULL;
+    }
+
+    s_w95_minifb *b = w95_allocate(ctx, sizeof(*b));
+
+    if(!b){
+        return NULL;
+    }
+
+    *b = (s_w95_minifb){.ctx = ctx, .timer = mfb_timer_create()};
+    b->window = mfb_open_ex(title, (unsigned)width, (unsigned)height, MFB_WF_RESIZABLE);
+
+    if(!b->window || !b->timer || !(b->host.renderer = w95_software_create(ctx))){
+        w95_minifb_close(b);
+
+        return NULL;
+    }
+
+    uint32_t red = MFB_RGB(255, 0, 0);
+    b->host.frame.format = *(const unsigned char *)&red ? W95_FRAME_RGBA : W95_FRAME_BGRA;
+    mfb_set_user_data(b->window, &b->host);
+    mfb_set_keyboard_callback(b->window, w95_minifb_keyboard);
+    mfb_set_char_input_callback(b->window, w95_minifb_char);
+    mfb_set_mouse_button_callback(b->window, w95_minifb_mouse);
+    mfb_set_mouse_scroll_callback(b->window, w95_minifb_scroll);
+    mfb_set_active_callback(b->window, w95_minifb_focus);
+
+    return b;
+}
+
+/*========================================================================*/
+
+s_w95_software *w95_minifb_renderer(s_w95_minifb *b){
+    return b ? b->host.renderer : NULL;
+}
+
+/*========================================================================*/
+
+bool w95_minifb_begin(s_w95_minifb *b, float scale){
+    if(!b || !b->window){
+        return false;
+    }
+
+    mfb_update_state state = mfb_update_events(b->window);
+
+    if(state != MFB_STATE_OK){
+        if(state == MFB_STATE_EXIT){
+            b->window = NULL;
+        }
+
+        return false;
+    }
+
+    int width = w95_coord(mfb_get_window_width(b->window));
+    int height = w95_coord(mfb_get_window_height(b->window));
+
+    if(!scale){
+        mfb_get_monitor_scale(b->window, &scale, NULL);
+    }
+
+    b->host.x = mfb_get_mouse_x(b->window);
+    b->host.y = mfb_get_mouse_y(b->window);
+    b->host.input.unfocused = !mfb_is_window_active(b->window);
+
+    if(width != b->host.frame.width || height != b->host.frame.height){
+        mfb_set_viewport(b->window, 0, 0, (unsigned)width, (unsigned)height);
+    }
+
+    return w95_host_begin(&b->host, width, height, width, height, scale, mfb_timer_now(b->timer));
+}
+
+/*========================================================================*/
+
+bool w95_minifb_present(s_w95_minifb *b, bool wait){
+    if(!b || !b->window || !w95_host_draw(&b->host)){
+        return false;
+    }
+
+    s_w95_framebuffer f = b->host.frame;
+    mfb_update_state state = mfb_update_ex(b->window, f.pixels, (unsigned)f.width, (unsigned)f.height);
+
+    if(state == MFB_STATE_EXIT || (state == MFB_STATE_OK && wait && !mfb_wait_sync(b->window))){
+        b->window = NULL;
+
+        return false;
+    }
+
+    return state == MFB_STATE_OK;
+}
+
+/*========================================================================*/
+
+void w95_minifb_close(s_w95_minifb *b){
+    if(!b){
+        return;
+    }
+
+    if(b->window){
+        mfb_close(b->window);
+        mfb_update_events(b->window);
+    }
+
+    if(b->timer){
+        mfb_timer_destroy(b->timer);
+    }
+
+    w95_host_destroy(&b->host);
+    w95_release(b->ctx, b, sizeof(*b));
+}
+
+#endif
+
+#ifdef W95_SDL3
+
+struct s_w95_sdl3{
+    s_w95 *ctx;
+    s_w95_frame_host host;
+    SDL_Window *window;
+    SDL_Cursor *cursors[W95_CURSOR_COUNT];
+    s_w95_platform previous;
+    char *clipboard;
+    bool started;
+    w95_sdl3_drop_fn drop;
+    void *user;
+};
+
+/*========================================================================*/
+
+static const char *w95_sdl3_clipboard(void *user){
+    s_w95_sdl3 *b = user;
+    SDL_free(b->clipboard);
+    b->clipboard = SDL_GetClipboardText();
+
+    return b->clipboard ? b->clipboard : "";
+}
+
+/*========================================================================*/
+
+static void w95_sdl3_copy(void *user, const char *text){
+    (void)user;
+    SDL_SetClipboardText(text ? text : "");
+}
+
+/*========================================================================*/
+
+s_w95_sdl3 *w95_sdl3_attach(SDL_Window *window, s_w95 *ctx){
+    if(!window || !ctx){
+        return NULL;
+    }
+
+    s_w95_sdl3 *b = w95_allocate(ctx, sizeof(*b));
+
+    if(!b){
+        return NULL;
+    }
+
+    *b = (s_w95_sdl3){.ctx = ctx, .window = window, .previous = ctx->platform};
+    b->host.renderer = w95_software_create(ctx);
+
+    if(!b->host.renderer){
+        w95_release(ctx, b, sizeof(*b));
+
+        return NULL;
+    }
+
+    static const SDL_SystemCursor cursors[W95_CURSOR_COUNT] = {
+        SDL_SYSTEM_CURSOR_DEFAULT, SDL_SYSTEM_CURSOR_TEXT, SDL_SYSTEM_CURSOR_POINTER,
+        SDL_SYSTEM_CURSOR_EW_RESIZE, SDL_SYSTEM_CURSOR_NS_RESIZE,
+        SDL_SYSTEM_CURSOR_NWSE_RESIZE, SDL_SYSTEM_CURSOR_NESW_RESIZE
+    };
+
+    for(int i = 0; i < W95_CURSOR_COUNT; ++i){
+        b->cursors[i] = SDL_CreateSystemCursor(cursors[i]);
+    }
+
+    b->host.input.unfocused = !(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
+    b->host.x = b->host.y = -1;
+    b->started = !SDL_TextInputActive(window) && SDL_StartTextInput(window);
+    w95_set_platform(ctx, (s_w95_platform){b, w95_sdl3_clipboard, w95_sdl3_copy});
+
+    return b;
+}
+
+/*========================================================================*/
+
+s_w95_software *w95_sdl3_renderer(s_w95_sdl3 *b){
+    return b ? b->host.renderer : NULL;
+}
+
+/*========================================================================*/
+
+static int w95_sdl3_key(SDL_Keycode key){
+    if(key >= SDLK_A && key <= SDLK_Z){
+        return W95_KEY_A + (int)(key - SDLK_A);
+    }
+    if(key >= SDLK_0 && key <= SDLK_9){
+        return W95_KEY_0 + (int)(key - SDLK_0);
+    }
+    if(key >= SDLK_F3 && key <= SDLK_F12){
+        return W95_KEY_F3 + (int)(key - SDLK_F3);
+    }
+
+    switch(key){
+        case SDLK_LALT:
+        case SDLK_RALT: return W95_KEY_ALT;
+        case SDLK_KP_ENTER: return W95_KEY_ENTER;
+#define W95_SDL_KEY(name, code) case SDLK_##code: return W95_KEY_##name;
+        W95_HOST_KEYS(W95_SDL_KEY)
+#undef W95_SDL_KEY
+        default: return -1;
+    }
+}
+
+/*========================================================================*/
+
+void w95_sdl3_event(s_w95_sdl3 *b, const SDL_Event *e){
+    if(!b || !e || SDL_GetWindowFromEvent(e) != b->window){
+        return;
+    }
+
+    s_w95_frame_host *host = &b->host;
+
+    switch(e->type){
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            host->lost_focus = true;
+            host->input.unfocused = true;
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            host->input.unfocused = false;
+            break;
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+            host->x = host->y = -1;
+            break;
+        case SDL_EVENT_MOUSE_MOTION:
+            host->x = e->motion.x;
+            host->y = e->motion.y;
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:{
+            int button = e->button.button;
+            int code = button == SDL_BUTTON_LEFT ? W95_MOUSE_LEFT : button == SDL_BUTTON_RIGHT ? W95_MOUSE_RIGHT : button == SDL_BUTTON_MIDDLE ? W95_MOUSE_MIDDLE : -1;
+            host->x = e->button.x;
+            host->y = e->button.y;
+            w95_host_button(host, code, e->button.down);
+            break;
+        }
+        case SDL_EVENT_MOUSE_WHEEL:{
+            int sign = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
+            host->wheel_x += sign * e->wheel.x;
+            host->wheel_y += sign * e->wheel.y;
+            break;
+        }
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:{
+            SDL_Keymod mods = e->key.mod;
+            w95_host_key(host, w95_sdl3_key(e->key.key), e->key.down, mods & SDL_KMOD_SHIFT, mods & SDL_KMOD_CTRL, mods & SDL_KMOD_ALT);
+            break;
+        }
+        case SDL_EVENT_TEXT_INPUT:{
+            const char *p = e->text.text;
+            size_t left = p ? strlen(p) : 0;
+            size_t used = strlen(host->input.text);
+
+            while(left){
+                uint32_t cp;
+                size_t len = w95_decode(p, left, &cp);
+
+                if(len >= sizeof(host->input.text) - used){
+                    break;
+                }
+
+                memcpy(host->input.text + used, p, len);
+                used += len;
+                left -= len;
+                p += len;
+            }
+
+            host->input.text[used] = 0;
+            break;
+        }
+        case SDL_EVENT_DROP_FILE:
+            if(b->drop && e->drop.data){
+                b->drop(b->user, e->drop.data);
+            }
+            break;
+        default: break;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_sdl3_begin(s_w95_sdl3 *b, float scale){
+    int w, h, width, height;
+
+    if(!b || !SDL_GetWindowSize(b->window, &w, &h) || !SDL_GetWindowSizeInPixels(b->window, &width, &height)){
+        return false;
+    }
+
+    if(!scale){
+        scale = SDL_GetWindowDisplayScale(b->window);
+    }
+
+    return w95_host_begin(&b->host, width, height, w, h, scale, (double)SDL_GetTicksNS() / 1e9);
+}
+
+/*========================================================================*/
+
+bool w95_sdl3_present(s_w95_sdl3 *b){
+    if(!b || !w95_host_draw(&b->host)){
+        return false;
+    }
+
+    s_w95_framebuffer f = b->host.frame;
+    SDL_Surface *surface = SDL_GetWindowSurface(b->window);
+
+    if(!surface || surface->w != f.width || surface->h != f.height || !SDL_LockSurface(surface)){
+        return false;
+    }
+
+    bool ok = SDL_ConvertPixels(f.width, f.height, SDL_PIXELFORMAT_RGBA32, f.pixels, (int)f.stride, surface->format, surface->pixels, surface->pitch);
+    SDL_UnlockSurface(surface);
+    SDL_Cursor *cursor = b->cursors[w95_cursor(b->ctx)];
+
+    if(cursor && SDL_GetMouseFocus() == b->window && SDL_GetCursor() != cursor){
+        SDL_SetCursor(cursor);
+    }
+
+    return ok && SDL_UpdateWindowSurface(b->window);
+}
+
+/*========================================================================*/
+
+void w95_sdl3_detach(s_w95_sdl3 *b){
+    if(!b){
+        return;
+    }
+
+    if(b->ctx->platform.user == b && b->ctx->platform.get_clipboard == w95_sdl3_clipboard){
+        w95_set_platform(b->ctx, b->previous);
+    }
+
+    if(b->started){
+        SDL_StopTextInput(b->window);
+    }
+
+    for(int i = 0; i < W95_CURSOR_COUNT; ++i){
+        if(b->cursors[i]){
+            SDL_DestroyCursor(b->cursors[i]);
+        }
+    }
+
+    SDL_free(b->clipboard);
+    w95_host_destroy(&b->host);
+    w95_release(b->ctx, b, sizeof(*b));
+}
+
+/*========================================================================*/
+
+void w95_sdl3_drop(s_w95_sdl3 *b, w95_sdl3_drop_fn callback, void *user){
+    if(b){
+        b->drop = callback;
+        b->user = user;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_sdl3_dialog(s_w95_sdl3 *b, SDL_FileDialogType kind, const char *path, SDL_DialogFileCallback done, void *user){
+    if(!b || !done){
+        return false;
+    }
+
+    switch(kind){
+        case SDL_FILEDIALOG_OPENFILE:
+            SDL_ShowOpenFileDialog(done, user, b->window, NULL, 0, path, false);
+            break;
+        case SDL_FILEDIALOG_SAVEFILE:
+            SDL_ShowSaveFileDialog(done, user, b->window, NULL, 0, path);
+            break;
+        case SDL_FILEDIALOG_OPENFOLDER:
+            SDL_ShowOpenFolderDialog(done, user, b->window, path, false);
+            break;
+        default: return false;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_sdl3_monitor(int index, s_w95_rect *bounds, float *scale){
+    if(index < 0 || !bounds || !scale){
+        return false;
+    }
+
+    int count = 0;
+    SDL_DisplayID *displays = SDL_GetDisplays(&count);
+    SDL_Rect rect;
+    bool ok = displays && index < count && SDL_GetDisplayUsableBounds(displays[index], &rect);
+
+    if(ok){
+        *bounds = (s_w95_rect){rect.x, rect.y, rect.w, rect.h};
+        *scale = SDL_GetDisplayContentScale(displays[index]);
+        ok = *scale > 0;
+    }
+
+    SDL_free(displays);
+
+    return ok;
+}
+
+/*========================================================================*/
+
+bool w95_sdl3_attention(s_w95_sdl3 *b){
+    return b && SDL_FlashWindow(b->window, SDL_FLASH_BRIEFLY);
+}
+
+#endif
+
+#undef W95_HOST_KEYS
+
 /*========================================================================*/
 
 //<----- opengl renderer with a shared draw path for desktop opengl and webgl 2.
@@ -65210,24 +65909,7 @@ static void w95_glfw_char_event(GLFWwindow *window, unsigned cp){
         return;
     }
 
-    if(cp >= 32u && cp <= 0x10ffffu && !(cp >= 0xd800u && cp <= 0xdfffu)){
-        int n = cp < 0x80u ? 1 : cp < 0x800u ? 2 : cp < 0x10000u ? 3 : 4;
-
-        if(b->text_size + (size_t)n < sizeof(b->pending.text)){
-            static const unsigned prefix[] = {0, 0, 0xc0u, 0xe0u, 0xf0u};
-            char *dest = b->pending.text + b->text_size;
-            unsigned value = cp;
-
-            for(int i = n - 1; i > 0; --i){
-                dest[i] = (char)(0x80u | (value & 0x3fu));
-                value >>= 6;
-            }
-
-            dest[0] = (char)(prefix[n] | value);
-            b->text_size += (size_t)n;
-            b->pending.text[b->text_size] = '\0';
-        }
-    }
+    w95_host_character(&b->pending, &b->text_size, cp);
 
     if(b->old_char){
         b->old_char(window, cp);
