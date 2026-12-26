@@ -90,7 +90,7 @@ static void demo_analysis_init(s_demo_analysis *state){
     state->radius = .57f;
     state->shift = .45f;
     state->noise = .35f;
-    state->history = (s_w95_history_buffer){.data = state->buffer, .rows = 96, .channels = 64};
+    state->history = (s_w95_history_buffer){.data = state->buffer, .rows = 96, .channels = 64, .revision = 1};
 
     for(int i = 0; i < 96; ++i){
         demo_analysis_stream(state);
@@ -293,6 +293,7 @@ static void demo_analysis_waterfall(s_w95 *ctx, s_demo_analysis *state){
         }else{
             w95_plot_axis(ctx, false, 0, (s_w95_axis){.label = "Frequency (Hz)"});
             w95_plot_axis(ctx, true, 0, (s_w95_axis){.label = "Age (s)"});
+            state->history.surface = w95_plot_id(ctx);
             w95_plot_waterfall(ctx, (s_w95_series){.label = "Rolling spectrum"}, &state->history,
                                (s_w95_point){-.5, 0}, (s_w95_point){63.5, 4.8}, (s_w95_range){0, 1.2});
         }

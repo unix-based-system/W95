@@ -431,6 +431,221 @@ static void test_flow_and_contours(void){
     w95_destroy(ctx);
 }
 
+typedef struct{
+    int updates;
+    int releases;
+    bool reject;
+    s_w95_rect dirty[16];
+    uint8_t bytes[32];
+} s_test_waterfall;
+
+/*========================================================================*/
+
+static bool test_waterfall_upload(void *user, s_w95_texture *texture, int width, int height, const uint8_t *rgba, s_w95_rect dirty){
+    s_test_waterfall *log = user;
+
+    assert(width == 2 && height == 4);
+
+    if(!rgba){
+        ++log->releases;
+        return true;
+    }
+
+    assert(log->updates < 16 && dirty.x == 0 && dirty.w == 2 && dirty.y >= 0 && dirty.y + dirty.h <= 4);
+    log->dirty[log->updates++] = dirty;
+    *texture = W95_FONT_TEXTURE + 1;
+
+    if(log->reject){
+        return false;
+    }
+
+    memcpy(log->bytes + 8 * dirty.y, rgba + 8 * dirty.y, 8 * dirty.h);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void test_waterfall_frame(s_w95 *ctx, s_w95_history_buffer *history, const s_w95_color_scale *scale){
+    w95_begin_frame(ctx, 600, 400, NULL);
+    assert(w95_plot_begin(ctx, "Streamed texture", W95_PLOT_NO_LEGEND));
+    assert(w95_plot_waterfall(ctx, (s_w95_series){.label = "Waterfall", .scale = scale}, history, (s_w95_point){0, 0}, (s_w95_point){1, 1}, scale->range));
+    w95_plot_end(ctx);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+}
+
+/*========================================================================*/
+
+static void test_waterfall(void){
+    double data[8] = {0};
+    s_w95_history_buffer h = {.data = data, .rows = 4, .channels = 2, .surface = 777, .revision = 1};
+    s_w95_color palette[] = {0x000000ff, 0xffffffff};
+    s_w95_color_scale scale = {.range = {0, 1}, .map = {.colors = palette, .count = 2}};
+    s_test_waterfall log = {0};
+    s_w95 *ctx = w95_create(NULL);
+
+    assert(ctx);
+    w95_surface_renderer(ctx, test_waterfall_upload, &log);
+    assert(w95_history_append(&h, (double[]){0, 1}, 2));
+    test_waterfall_frame(ctx, &h, &scale);
+    assert(log.updates == 1 && log.dirty[0].h == 4 && log.bytes[4] == 255);
+    test_waterfall_frame(ctx, &h, &scale);
+    assert(log.updates == 1);
+    assert(w95_history_append(&h, (double[]){1, 0}, 2));
+    assert(w95_history_append(&h, (double[]){1, 1}, 2));
+    test_waterfall_frame(ctx, &h, &scale);
+    assert(log.updates == 2 && log.dirty[1].y == 1 && log.dirty[1].h == 2 && log.bytes[8] == 255);
+    assert(w95_history_append(&h, (double[]){1, 0}, 2));
+    assert(w95_history_append(&h, (double[]){1, 0}, 2));
+    test_waterfall_frame(ctx, &h, &scale);
+    assert(log.updates == 4 && log.dirty[2].y == 3 && log.dirty[3].y == 0 && log.bytes[0] == 255 && !log.bytes[4]);
+    s_w95_draw_data draw = w95_draw_data(ctx);
+    size_t pieces = 0;
+
+    for(size_t i = 0; i < draw.command_count; ++i){
+        const s_w95_command *cmd = draw.commands + i;
+
+        if(cmd->texture == W95_FONT_TEXTURE + 1){
+            assert(!cmd->linear);
+
+            for(size_t j = 0; j < cmd->count; j += 6){
+                const s_w95_vertex *vertices = draw.vertices + draw.indices[cmd->first + j];
+                assert(fabs(vertices[0].v - (pieces ? 0 : .25)) < .02);
+                assert(fabs(vertices[2].v - (pieces ? .25 : 1)) < .02);
+                ++pieces;
+            }
+        }
+    }
+
+    assert(pieces == 2);
+    palette[1] = 0xff0000ff;
+    test_waterfall_frame(ctx, &h, &scale);
+    assert(log.updates == 5 && log.dirty[4].h == 4 && !log.bytes[1]);
+    log.reject = true;
+    assert(w95_history_append(&h, (double[]){1, 0}, 2));
+    test_waterfall_frame(ctx, &h, &scale);
+    assert(log.updates == 6 && log.dirty[5].h == 1);
+    log.reject = false;
+    test_waterfall_frame(ctx, &h, &scale);
+    assert(log.updates == 7 && log.dirty[6].h == 4);
+    h.revision = 0;
+    test_waterfall_frame(ctx, &h, &scale);
+    data[0] = 0;
+    test_waterfall_frame(ctx, &h, &scale);
+    assert(log.updates == 9 && log.dirty[8].h == 4 && log.bytes[0] == 0);
+    assert(w95_surface_drop(ctx, h.surface) && log.releases == 1);
+    test_waterfall_frame(ctx, &h, &scale);
+    assert(log.updates == 10 && log.dirty[9].h == 4);
+    w95_destroy(ctx);
+    assert(log.releases == 2);
+}
+
+typedef struct{
+    size_t bytes;
+    size_t allocations;
+    size_t outstanding;
+    uint8_t rgba[256 * 128 * 4];
+} s_waterfall_bench;
+
+/*========================================================================*/
+
+static void *bench_allocate(void *user, size_t bytes){
+    s_waterfall_bench *bench = user;
+    void *p = malloc(bytes);
+
+    if(p){
+        ++bench->allocations;
+        ++bench->outstanding;
+    }
+
+    return p;
+}
+
+/*========================================================================*/
+
+static void bench_release(void *user, void *p){
+    s_waterfall_bench *bench = user;
+
+    if(p){
+        --bench->outstanding;
+        free(p);
+    }
+}
+
+/*========================================================================*/
+
+static bool bench_transfer(void *user, s_w95_texture *texture, int width, int height, const uint8_t *rgba, s_w95_rect dirty){
+    s_waterfall_bench *bench = user;
+
+    if(rgba){
+        assert(width == 256 && height == 128 && dirty.w == width);
+        size_t bytes = (size_t)dirty.h * width * 4;
+        size_t offset = (size_t)dirty.y * width * 4;
+        bench->bytes += bytes;
+        memcpy(bench->rgba + offset, rgba + offset, bytes);
+        *texture = W95_FONT_TEXTURE + 1;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void bench_waterfall(void){
+    static s_waterfall_bench bench;
+    static uint8_t reference[sizeof(bench.rgba)];
+    static double data[256 * 128];
+    double row[256];
+    s_w95_color_scale scale = {.range = {0, 255}, .map = w95_colormap(W95_MAP_TURBO)};
+    s_w95_allocator a = {&bench, bench_allocate, bench_release};
+
+    for(int cached = 0; cached < 2; ++cached){
+        s_w95_history_buffer h = {.data = data, .rows = 128, .channels = 256, .surface = 777, .revision = (uint64_t)cached};
+        s_w95 *ctx = w95_create(&a);
+
+        assert(ctx);
+
+        for(int i = 0; i < 256; ++i){
+            row[i] = i;
+        }
+
+        for(int i = 0; i < 128; ++i){
+            assert(w95_history_append(&h, row, 256));
+        }
+
+        w95_surface_renderer(ctx, bench_transfer, &bench);
+
+        for(int i = 0; i < 4; ++i){
+            assert(w95_history_append(&h, row, 256));
+            test_waterfall_frame(ctx, &h, &scale);
+        }
+
+        bench.bytes = 0;
+        bench.allocations = 0;
+        clock_t start = clock();
+
+        for(int i = 0; i < 512; ++i){
+            row[0] = i % 256;
+            assert(w95_history_append(&h, row, 256));
+            test_waterfall_frame(ctx, &h, &scale);
+        }
+
+        double elapsed = (double)(clock() - start) / CLOCKS_PER_SEC;
+        printf("512 waterfall frames (%s) %.3f ms CPU, %zu bytes copied, %zu warm allocations\n", cached ? "incremental" : "full", elapsed * 1000, bench.bytes, bench.allocations);
+        assert(!bench.allocations && bench.bytes == (size_t)512 * 256 * 4 * (cached ? 1 : 128));
+
+        if(cached){
+            assert(!memcmp(reference, bench.rgba, sizeof(reference)));
+        }else{
+            memcpy(reference, bench.rgba, sizeof(reference));
+        }
+
+        w95_destroy(ctx);
+        assert(!bench.outstanding);
+    }
+}
+
 /*========================================================================*/
 
 int main(int argc, char **argv){
@@ -441,9 +656,11 @@ int main(int argc, char **argv){
     test_registration();
     test_measurement();
     test_flow_and_contours();
+    test_waterfall();
 
     if(argc == 2 && !strcmp(argv[1], "--bench")){
         bench_history();
+        bench_waterfall();
     }
 
     puts("analysis tests passed");

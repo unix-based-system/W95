@@ -4229,6 +4229,9 @@ typedef struct{
     size_t count;
     size_t first;
     bool paused;
+    //<----- optional unique surface id. start revision at one for append-only incremental uploads.
+    s_w95_id surface;
+    uint64_t revision;
 } s_w95_history_buffer;
 
 bool w95_history_append(s_w95_history_buffer *history, const double *row, size_t channels);
@@ -6515,6 +6518,20 @@ typedef struct{
 
 typedef struct s_w95_fonts s_w95_fonts;
 
+#ifndef W95_NO_ANALYSIS
+
+typedef struct{
+    size_t bytes;
+    uintptr_t source;
+    uint64_t revision;
+    size_t first;
+    size_t count;
+    s_w95_color_scale scale;
+    uint8_t rgba[];
+} s_w95_waterfall_cache;
+
+#endif
+
 typedef struct s_w95_surface_cache{
     struct s_w95_surface_cache *next;
     s_w95_id id;
@@ -6522,6 +6539,9 @@ typedef struct s_w95_surface_cache{
     int width;
     int height;
     bool stale;
+#ifndef W95_NO_ANALYSIS
+    s_w95_waterfall_cache *waterfall;
+#endif
 } s_w95_surface_cache;
 
 typedef struct{
@@ -11318,6 +11338,13 @@ bool w95_selection_set(s_w95_selection *selection, uint64_t id, bool toggle){
 /*========================================================================*/
 
 static void w95_surface_release(s_w95 *ctx, s_w95_surface_cache *cache){
+#ifndef W95_NO_ANALYSIS
+    if(cache->waterfall){
+        w95_release(ctx, cache->waterfall, cache->waterfall->bytes);
+        cache->waterfall = NULL;
+    }
+#endif
+
     if(cache->texture){
         ctx->surface_renderer(ctx->surface_user, &cache->texture, cache->width, cache->height, NULL, (s_w95_rect){0});
         cache->texture = 0;
@@ -11367,52 +11394,76 @@ void w95_surface_renderer(s_w95 *ctx, w95_surface_fn callback, void *user){
 
 /*========================================================================*/
 
+static s_w95_surface_cache *w95_surface_prepare(s_w95 *ctx, s_w95_id id, int width, int height){
+    s_w95_surface_cache *cache = ctx->surfaces;
+
+    while(cache && cache->id != id){
+        cache = cache->next;
+    }
+
+    if(!cache){
+        cache = w95_allocate(ctx, sizeof(*cache));
+
+        if(!cache){
+            return NULL;
+        }
+
+        *cache = (s_w95_surface_cache){.id = id, .next = ctx->surfaces};
+        ctx->surfaces = cache;
+    }
+
+    if(cache->width != width || cache->height != height){
+        w95_surface_release(ctx, cache);
+        cache->width = width;
+        cache->height = height;
+    }
+
+    return cache;
+}
+
+/*========================================================================*/
+
+static bool w95_surface_transfer(s_w95 *ctx, s_w95_surface_cache *cache, const uint8_t *rgba, s_w95_rect dirty){
+    s_w95_rect full = {0, 0, cache->width, cache->height};
+    dirty = !cache->texture || cache->stale ? full : w95_intersection(full, dirty);
+
+    if(dirty.w > 0 && dirty.h > 0){
+        if(ctx->current_viewport){
+            ctx->current_viewport->surface.redraw = true;
+        }
+
+        cache->stale = !ctx->surface_renderer(ctx->surface_user, &cache->texture, cache->width, cache->height, rgba, dirty) || cache->texture <= W95_FONT_TEXTURE;
+
+        if(cache->texture <= W95_FONT_TEXTURE){
+            cache->texture = 0;
+        }
+
+        if(cache->stale){
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
 bool w95_surface_update(s_w95 *ctx, s_w95_id id, s_w95_rect area, const uint8_t *rgba, s_w95_rect dirty){
     if(!ctx || !ctx->in_frame || !id || !rgba || area.w <= 0 || area.h <= 0 || (size_t)area.w > SIZE_MAX / 4u / area.h || area.x > INT_MAX - area.w || area.y > INT_MAX - area.h){
         return false;
     }
 
     if(ctx->surface_renderer){
-        s_w95_surface_cache *cache = ctx->surfaces;
+        s_w95_surface_cache *cache = w95_surface_prepare(ctx, id, area.w, area.h);
 
-        while(cache && cache->id != id){
-            cache = cache->next;
+#ifndef W95_NO_ANALYSIS
+        if(cache && cache->waterfall){
+            cache->waterfall->revision = 0;
         }
+#endif
 
-        if(!cache){
-            cache = w95_allocate(ctx, sizeof(*cache));
-
-            if(!cache){
-                return false;
-            }
-
-            *cache = (s_w95_surface_cache){.id = id, .next = ctx->surfaces};
-            ctx->surfaces = cache;
-        }
-
-        if(cache->width != area.w || cache->height != area.h){
-            w95_surface_release(ctx, cache);
-            cache->width = area.w;
-            cache->height = area.h;
-        }
-
-        s_w95_rect full = {0, 0, area.w, area.h};
-        dirty = !cache->texture || cache->stale ? full : w95_intersection(full, dirty);
-
-        if(dirty.w > 0 && dirty.h > 0){
-            if(ctx->current_viewport){
-                ctx->current_viewport->surface.redraw = true;
-            }
-
-            cache->stale = !ctx->surface_renderer(ctx->surface_user, &cache->texture, area.w, area.h, rgba, dirty) || cache->texture <= W95_FONT_TEXTURE;
-
-            if(cache->texture <= W95_FONT_TEXTURE){
-                cache->texture = 0;
-            }
-
-            if(cache->stale){
-                return false;
-            }
+        if(!cache || !w95_surface_transfer(ctx, cache, rgba, dirty)){
+            return false;
         }
 
         w95_picture(ctx, area, cache->texture, 0, 0, 1, 1, UINT32_MAX);
@@ -43113,6 +43164,10 @@ bool w95_history_append(s_w95_history_buffer *h, const double *row, size_t chann
     size_t index = (h->first + h->count) % h->rows;
     memmove(h->data + index * channels, row, channels * sizeof(double));
 
+    if(h->revision){
+        ++h->revision;
+    }
+
     if(h->count == h->rows){
         h->first = (h->first + 1) % h->rows;
     }else{
@@ -43130,18 +43185,6 @@ s_w95_values w95_history_view(const s_w95_history_buffer *h, size_t channel){
     }
 
     return (s_w95_values){.data = h->data + channel, .count = h->count, .stride = h->channels * sizeof(double), .capacity = h->rows, .offset = h->first};
-}
-
-/*========================================================================*/
-
-bool w95_plot_waterfall(s_w95 *ctx, s_w95_series series, const s_w95_history_buffer *h, s_w95_point low, s_w95_point high, s_w95_range colors){
-    if(!w95_history_valid(h) || !h->count){
-        return false;
-    }
-
-    s_w95_values cells = {.data = h->data, .count = h->count * h->channels, .offset = h->first * h->channels, .capacity = h->rows * h->channels};
-
-    return w95_plot_heatmap(ctx, series, cells, h->count, h->channels, low, high, colors, false);
 }
 
 #endif
@@ -45060,6 +45103,189 @@ bool w95_plot_heatmap_ex(s_w95 *ctx, s_w95_series series, s_w95_values cells, si
 bool w95_plot_heatmap(s_w95 *ctx, s_w95_series series, s_w95_values cells, size_t rows, size_t cols, s_w95_point low, s_w95_point high, s_w95_range colors, bool column_major){
     return w95_plot_heatmap_ex(ctx, series, cells, rows, cols, low, high, colors, column_major, (s_w95_value_labels){0});
 }
+
+#ifndef W95_NO_ANALYSIS
+
+typedef struct{
+    s_w95_grid_item grid;
+    s_w95_history_buffer history;
+} s_w95_waterfall_item;
+
+/*========================================================================*/
+
+static bool w95_waterfall_scale_match(const s_w95_waterfall_cache *cache, const s_w95_color_scale *s, size_t pixels){
+    const s_w95_color_scale *old = &cache->scale;
+
+    return s->range.min == old->range.min && s->range.max == old->range.max && s->invalid == old->invalid &&
+           s->under == old->under && s->over == old->over && s->logarithmic == old->logarithmic &&
+           s->reversed == old->reversed && s->discard_outside == old->discard_outside &&
+           s->map.discrete == old->map.discrete && s->map.count == old->map.count &&
+           !memcmp(cache->rgba + 4 * pixels, s->map.colors, s->map.count * sizeof(s_w95_color));
+}
+
+/*========================================================================*/
+
+static bool w95_waterfall_transfer(s_w95 *ctx, const s_w95_history_buffer *h, const s_w95_color_scale *scale, s_w95_texture *texture){
+    size_t pixels = h->rows * h->channels;
+    size_t remaining = SIZE_MAX - 4 * pixels;
+
+    if(!scale->map.colors || !scale->map.count || remaining < sizeof(s_w95_waterfall_cache) ||
+       scale->map.count > (remaining - sizeof(s_w95_waterfall_cache)) / sizeof(s_w95_color)){
+        return false;
+    }
+
+    s_w95_surface_cache *surface = w95_surface_prepare(ctx, h->surface, (int)h->channels, (int)h->rows);
+
+    if(!surface){
+        return false;
+    }
+
+    size_t palette = scale->map.count * sizeof(s_w95_color);
+    size_t bytes = sizeof(s_w95_waterfall_cache) + 4 * pixels + palette;
+    s_w95_waterfall_cache *cache = surface->waterfall;
+
+    if(!cache || cache->bytes != bytes){
+        s_w95_waterfall_cache *next = w95_allocate(ctx, bytes);
+
+        if(!next){
+            return false;
+        }
+
+        if(cache){
+            w95_release(ctx, cache, cache->bytes);
+        }
+
+        memset(next, 0, bytes);
+        next->bytes = bytes;
+        surface->waterfall = cache = next;
+    }
+
+    size_t dirty = h->count;
+    size_t first = h->first;
+    bool complete = true;
+
+    if(cache->revision && h->revision >= cache->revision && h->revision - cache->revision < h->rows &&
+       cache->source == (uintptr_t)h->data && w95_waterfall_scale_match(cache, scale, pixels)){
+        size_t delta = (size_t)(h->revision - cache->revision);
+        size_t end = (cache->first + cache->count) % h->rows;
+
+        if((end + delta) % h->rows == (h->first + h->count) % h->rows && h->count == (cache->count + delta < h->rows ? cache->count + delta : h->rows)){
+            dirty = delta;
+            first = end;
+            complete = false;
+        }
+    }
+
+    if(complete){
+        cache->scale = *scale;
+        cache->scale.map.colors = NULL;
+        memcpy(cache->rgba + 4 * pixels, scale->map.colors, palette);
+    }
+
+    for(size_t j = 0; j < dirty; ++j){
+        size_t base = ((first + j) % h->rows) * h->channels;
+
+        for(size_t i = base; i < base + h->channels; ++i){
+            s_w95_color color = w95_color_value(scale, h->data[i]);
+            uint8_t *dst = cache->rgba + 4 * i;
+            dst[0] = (uint8_t)(color >> 24);
+            dst[1] = (uint8_t)(color >> 16);
+            dst[2] = (uint8_t)(color >> 8);
+            dst[3] = (uint8_t)color;
+        }
+    }
+
+    ctx->plot.metrics.processed += dirty * h->channels;
+    cache->source = (uintptr_t)h->data;
+    cache->revision = h->revision;
+    cache->first = h->first;
+    cache->count = h->count;
+
+    if(complete || surface->stale || !surface->texture){
+        if(!w95_surface_transfer(ctx, surface, cache->rgba, (s_w95_rect){0, 0, surface->width, surface->height})){
+            return false;
+        }
+    }else if(dirty){
+        size_t rows = dirty < h->rows - first ? dirty : h->rows - first;
+
+        if(!w95_surface_transfer(ctx, surface, cache->rgba, (s_w95_rect){0, (int)first, surface->width, (int)rows})){
+            return false;
+        }
+
+        if(rows < dirty && !w95_surface_transfer(ctx, surface, cache->rgba, (s_w95_rect){0, 0, surface->width, (int)(dirty - rows)})){
+            return false;
+        }
+    }
+
+    *texture = surface->texture;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_waterfall_draw(s_w95 *ctx, const s_w95_series *series, const void *payload, bool fit){
+    const s_w95_waterfall_item *item = payload;
+    const s_w95_history_buffer *h = &item->history;
+    const s_w95_grid_item *g = &item->grid;
+
+    if(fit || !ctx->surface_renderer || ctx->plot.axes[series->x_axis].spec.scale != W95_SCALE_LINEAR || ctx->plot.axes[series->y_axis + 3].spec.scale != W95_SCALE_LINEAR){
+        w95_data_grid(ctx, series, g, fit);
+        return;
+    }
+
+    s_w95_color_scale automatic = {.map = w95_plot_style(ctx)->colormap, .range = g->colors};
+    const s_w95_color_scale *scale = series->scale ? series->scale : &automatic;
+    s_w95_texture texture;
+
+    if(!w95_waterfall_transfer(ctx, h, scale, &texture)){
+        w95_data_grid(ctx, series, g, false);
+        return;
+    }
+
+    //<----- the logical time axis wraps once at most. keep physical rows stationary in the texture.
+    s_w95_series image = *series;
+    image.color = UINT32_MAX;
+    size_t done = 0;
+
+    while(done < h->count){
+        size_t start = (h->first + done) % h->rows;
+        size_t segment = h->count - done < h->rows - start ? h->count - done : h->rows - start;
+        s_w95_decoration part = {
+            .low = {g->low.x, w95_data_lerp(g->high.y, g->low.y, (double)(done + segment) / h->count)},
+            .high = {g->high.x, w95_data_lerp(g->high.y, g->low.y, (double)done / h->count)},
+            .image = {.texture = texture, .u1 = 1, .v0 = (float)start / h->rows, .v1 = (float)(start + segment) / h->rows}
+        };
+        size_t before = ctx->draw.vertex_count;
+        w95_data_decoration(ctx, &image, &part, false);
+
+        if(ctx->draw.vertex_count > before){
+            ctx->plot.metrics.visible += segment * h->channels;
+        }
+
+        done += segment;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_plot_waterfall(s_w95 *ctx, s_w95_series series, const s_w95_history_buffer *h, s_w95_point low, s_w95_point high, s_w95_range colors){
+    if(!ctx || !w95_history_valid(h) || !h->count || !(low.x < high.x && low.y < high.y)){
+        return false;
+    }
+
+    s_w95_values cells = {.data = h->data, .count = h->count * h->channels, .offset = h->first * h->channels, .capacity = h->rows * h->channels};
+
+    if(!h->surface || !ctx->surface_renderer || (!series.scale && !w95_range_valid(colors)) || h->rows > INT_MAX || h->channels > INT_MAX){
+        return w95_plot_heatmap(ctx, series, cells, h->count, h->channels, low, high, colors, false);
+    }
+
+    s_w95_waterfall_item item = {.history = *h, .grid = {.cells = cells, .rows = h->count, .cols = h->channels, .low = low, .high = high, .colors = colors}};
+
+    return w95_plot_register(ctx, series, w95_waterfall_draw, &item, sizeof(item));
+}
+
+#endif
 
 typedef struct{
     s_w95_xy data;
