@@ -39,18 +39,31 @@ static void demo_layout_channel_add(s_demo_layouts *state){
 
 /*========================================================================*/
 
-static void demo_layout_channels(s_w95 *ctx, s_demo_layouts *state){
+static bool demo_layout_channels_init(s_demo_layouts *state){
+    if(state->channels){
+        return true;
+    }
+
+    state->channels = w95_layout_create(W95_LAYOUT_VBOX);
+
     if(!state->channels){
-        state->channels = w95_layout_create(W95_LAYOUT_VBOX);
+        return false;
+    }
 
-        if(!state->channels){
-            w95_label(ctx, "Unable to allocate the channel layout.");
-            return;
-        }
+    w95_layout_spacing(state->channels, 0, 3);
+    demo_layout_channel_add(state);
+    demo_layout_channel_add(state);
 
-        w95_layout_spacing(state->channels, 0, 3);
-        demo_layout_channel_add(state);
-        demo_layout_channel_add(state);
+    return true;
+}
+
+/*========================================================================*/
+
+static void demo_layout_channels(s_w95 *ctx, s_demo_layouts *state){
+    if(!demo_layout_channels_init(state)){
+        w95_label(ctx, "Unable to allocate the channel layout.");
+
+        return;
     }
 
     for(int i = 0; i < state->count; ++i){
@@ -173,6 +186,20 @@ static void demo_layout_reading(s_w95 *ctx, int row, int column, void *user){
 
 /*========================================================================*/
 
+static double demo_layout_sample(const s_demo_layouts *state, double phase){
+    double sample = 0.0;
+
+    for(int channel = 0; channel < state->count; ++channel){
+        double angle = (channel + 1) * phase;
+        double wave = state->waveform ? asin(sin(angle)) * (2.0 / 3.141592653589793) : sin(angle);
+        sample += state->gain[channel] * wave;
+    }
+
+    return sample;
+}
+
+/*========================================================================*/
+
 static void demo_layout_output(s_w95 *ctx, s_demo_layouts *state){
     s_w95_split_region chart;
     s_w95_split_region values;
@@ -183,15 +210,7 @@ static void demo_layout_output(s_w95 *ctx, s_demo_layouts *state){
             double samples[80];
 
             for(int i = 0; i < 80; ++i){
-                double sample = 0.0;
-
-                for(int channel = 0; channel < state->count; ++channel){
-                    double angle = (channel + 1) * i * 0.08;
-                    double wave = state->waveform ? asin(sin(angle)) * (2.0 / 3.141592653589793) : sin(angle);
-                    sample += state->gain[channel] * wave;
-                }
-
-                samples[i] = sample;
+                samples[i] = demo_layout_sample(state, i * 0.08);
             }
 
             w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Signal"}, w95_xy(NULL, samples, 80), (s_w95_plot_options){0});

@@ -99,13 +99,13 @@ static bool demo_model_init(s_demo_model *state){
 
 /*========================================================================*/
 
-static void demo_model(s_w95 *ctx){
+static s_w95_view3 *demo_model(s_w95 *ctx){
     static const char *modes[] = {"Solid", "Wireframe", "Edges", "Stipple", "Points", "Flat", "Smooth", "Unlit", "Normals", "Depth"};
     static const char *cuts[] = {"Uncut", "Cut X", "Cut Y", "Cut Z"};
     s_demo_model *s = w95_state(ctx, w95_id(ctx, "Spindle settings"), sizeof(*s));
 
     if(!s || (!s->initialized && !demo_model_init(s))){
-        return;
+        return NULL;
     }
 
     s_w95_model3 *viewer = &s->viewer;
@@ -157,5 +157,7 @@ static void demo_model(s_w95 *ctx){
     }
 
     w95_label(ctx, status);
+
+    return &s->camera;
 }
 #endif

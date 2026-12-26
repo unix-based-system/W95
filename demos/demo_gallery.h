@@ -1083,7 +1083,7 @@ static void demo_gallery(s_w95 *ctx, s_demo_gallery *g, s_w95_rect workspace, s_
         int page = g->page;
         const s_gallery_examples *examples = &gallery_examples[page];
 
-        if((examples->count > 1 || workspace.h >= 420) && demo_row_begin(ctx, "examples")){
+        if((examples->count > 1 || w95_window_client(ctx).h >= 390) && demo_row_begin(ctx, "examples")){
             if(examples->count > 1){
                 w95_layout_next_hint(ctx, (s_w95_layout_hint){.x = {.preferred = 240, .maximum = 240}});
                 w95_combo(ctx, "##example", examples->names, examples->count, &g->example[page]);

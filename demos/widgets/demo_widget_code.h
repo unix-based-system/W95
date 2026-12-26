@@ -31,13 +31,15 @@ static void demo_widget_code_destroy(s_demo_widget_code *g){
 
 /*========================================================================*/
 
-static void demo_widget_code(s_w95 *ctx, s_demo_widget_code *g){
+static bool demo_code_document(s_w95 *ctx, s_demo_widget_code *g){
     if(!g->code){
         w95_label(ctx, "Unable to allocate the source document.");
-        return;
+
+        return false;
     }
 
     bool read_only = (g->options.flags & W95_CODE_READ_ONLY) != 0;
+
     if(demo_row_begin(ctx, "editor commands")){
         if(w95_button(ctx, "Find...")){
             w95_code_open_find(g->code, false);
@@ -62,6 +64,17 @@ static void demo_widget_code(s_w95 *ctx, s_demo_widget_code *g){
     }
 
     w95_code_editor(ctx, "Source", g->code, &g->options);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void demo_widget_code(s_w95 *ctx, s_demo_widget_code *g){
+    if(!demo_code_document(ctx, g)){
+        return;
+    }
+
     demo_widget_flag(ctx, "Wrap lines", &g->options.flags, W95_CODE_WRAP);
     demo_widget_flag(ctx, "Show whitespace", &g->options.flags, W95_CODE_WHITESPACE);
     demo_widget_flag(ctx, "Read only", &g->options.flags, W95_CODE_READ_ONLY);

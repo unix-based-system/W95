@@ -111,9 +111,10 @@ EMSCRIPTEN_KEEPALIVE void demo_web_font(s_demo_fonts *state, const uint8_t *byte
 
 /*========================================================================*/
 
-EM_JS(void, demo_font_choose, (s_demo_fonts *state), {
-    document.getElementById('font-file').click();
-})
+static void demo_font_choose(s_demo_fonts *state){
+    (void)state;
+    demo_web_choose(true);
+}
 #else
 
 /*========================================================================*/

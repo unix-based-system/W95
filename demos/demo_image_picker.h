@@ -7,10 +7,11 @@ EM_JS(void, demo_web_files, (void *state, size_t limit, int fonts), {
     const input = document.getElementById(fonts ? 'font-file' : 'image-file');
     const load = Module[fonts ? '_demo_web_font' : '_demo_web_image'];
     let serial = 0;
-    const select = async () => {
-        const file = input.files[0];
-        input.value = "";
-        Module['canvas'].focus();
+    const select = async event => {
+        const picker = event.currentTarget;
+        const file = picker.files[0];
+        picker.value = "";
+        picker.ownerDocument.querySelector('canvas').focus();
         if(!file){
             return;
         }
@@ -44,6 +45,30 @@ EM_JS(void, demo_web_files, (void *state, size_t limit, int fonts), {
         }
     };
     input.onchange = state ? select : null;
+})
+
+/*========================================================================*/
+
+//<----- the document that received the gesture must also own its file chooser.
+EM_JS(void, demo_web_choose, (int fonts), {
+    const input = document.getElementById(fonts ? 'font-file' : 'image-file');
+    const windows = Module['w95Windows'];
+    const popup = windows && windows.get(windows.active);
+
+    if(!popup || !popup.page.hasFocus()){
+        input.click();
+        return;
+    }
+
+    let picker = popup.page.getElementById(input.id);
+
+    if(!picker){
+        picker = popup.page.importNode(input, false);
+        popup.page.body.appendChild(picker);
+    }
+
+    picker.onchange = input.onchange;
+    picker.click();
 })
 
 #else

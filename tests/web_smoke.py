@@ -15,6 +15,7 @@ from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 
 
@@ -290,6 +291,117 @@ def check_demo(browser, url):
     wait.until(lambda driver: preview_color(driver, [83, 64, 126]), "Studio tab did not reopen")
 
 
+def check_popouts(browser, url):
+    browser.get(url)
+    wait = WebDriverWait(browser, 30)
+    wait.until(lambda d: not d.find_element(By.ID, "panel").is_displayed())
+    home = browser.current_window_handle
+    display_x = browser.execute_script("return innerWidth - 98")
+    browser.execute_script("""
+        const open = window.open;
+        window.open = (...args) => {
+            window.popupGesture = navigator.userActivation.isActive;
+            return window.blockPopup ? null : open.apply(window, args);
+        };
+        window.blockPopup = true;
+    """)
+
+    def settle():
+        browser.execute_async_script("""
+            const done = arguments[0];
+            requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+        """)
+
+    def click(x, y):
+        actions = ActionChains(browser)
+        actions.w3c_actions.pointer_action.move_to_location(x, y)
+        actions.click().perform()
+
+    def pop_out(x, y, title):
+        before = set(browser.window_handles)
+        click(x, y)
+        wait.until(lambda d: len(d.window_handles) == len(before) + 1, title)
+        child, = set(browser.window_handles) - before
+        browser.switch_to.window(child)
+        wait.until(lambda d: d.title == title and d.execute_script("""
+            const canvas = document.querySelector("canvas");
+            const top = canvas.getContext("2d").getImageData(0, 0, 200, 16);
+            return new Set(new Uint32Array(top.data.buffer)).size > 10;
+        """), f"Missing popup pixels for {title}")
+        assert browser.execute_script("return !window.opener && !window.Module")
+        return child
+
+    def copy_notes():
+        click(120, 128)
+        ActionChains(browser).key_down(Keys.CONTROL).send_keys("a").key_up(Keys.CONTROL).perform()
+        settle()
+        return browser.execute_script("""
+            const clipboardData = new DataTransfer();
+            const event = new ClipboardEvent("copy", {clipboardData, cancelable: true, bubbles: true});
+            document.querySelector("canvas").dispatchEvent(event);
+            return clipboardData.getData("text/plain");
+        """)
+
+    # Block the first request. Dismiss its warning and retry in the original window.
+    click(display_x, 110)
+    wait.until(lambda d: d.execute_script("return window.popupGesture"))
+    assert browser.window_handles == [home]
+    browser.execute_script("window.blockPopup = false")
+    ActionChains(browser).send_keys(Keys.ESCAPE).perform()
+    settle()
+    display = pop_out(display_x, 110, "Display Properties")
+    click(250, 39)
+    settle()
+    assert copy_notes().startswith("Desktop Explorer")
+    ActionChains(browser).send_keys("popout42").perform()
+    settle()
+    assert copy_notes() == "popout42"
+
+    # Emulate a density change and a child larger than its parent in both axes.
+    browser.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", {
+        "width": 1200, "height": 800, "deviceScaleFactor": 1.5, "mobile": False,
+    })
+    wait.until(lambda d: d.execute_script("""
+        const c = document.querySelector("canvas");
+        if (c.width !== 1800 || c.height !== 1200) return false;
+        const corner = c.getContext("2d").getImageData(1700, 1150, 100, 50);
+        return new Set(new Uint32Array(corner.data.buffer)).size >= 3;
+    """), "The lower right popup tile did not render at the new density")
+
+    browser.switch_to.window(home)
+    settle()
+    pop_out(298, 93, "My Computer")
+    assert len(browser.window_handles) == 3
+    browser.close()
+    browser.switch_to.window(display)
+    settle()
+    click(1190, 9)
+    wait.until(lambda d: d.window_handles == [home])
+    browser.switch_to.window(home)
+    settle()
+
+    pop_out(display_x, 110, "Display Properties")
+    assert copy_notes() == "popout42", "Reattaching lost the tab or edited text"
+    ActionChains(browser).key_down(Keys.CONTROL).key_down(Keys.SHIFT).send_keys(Keys.F8).key_up(Keys.SHIFT).key_up(Keys.CONTROL).perform()
+    wait.until(lambda d: d.window_handles == [home])
+    browser.switch_to.window(home)
+    settle()
+    assert browser.execute_script('return !document.querySelector("canvas").getContext("webgl2").getError()')
+
+    # Closing the second popup restored its MDI title button. Parent navigation
+    # and graphics loss must each retire the remaining presentation resources.
+    pop_out(298, 93, "My Computer")
+    browser.switch_to.window(home)
+    browser.refresh()
+    wait.until(lambda d: d.window_handles == [home] and not d.find_element(By.ID, "panel").is_displayed())
+    pop_out(display_x, 110, "Display Properties")
+    browser.switch_to.window(home)
+    browser.execute_script("""
+        document.querySelector("canvas").getContext("webgl2").getExtension("WEBGL_lose_context").loseContext();
+    """)
+    wait.until(lambda d: d.window_handles == [home] and "lost" in d.find_element(By.ID, "panel").text)
+
+
 def preview_color(browser, color):
     left, right, error = browser.execute_async_script("""
         const [r, g, b] = arguments[0], done = arguments[1];
@@ -330,10 +442,12 @@ def main(directory):
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             with webdriver.Chrome(options=options, service=Service(driver)) as browser:
-                check_demo(browser, f"http://127.0.0.1:{server.server_port}/{directory.name}/")
+                url = f"http://127.0.0.1:{server.server_port}/{directory.name}/"
+                check_demo(browser, url)
+                check_popouts(browser, url)
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, bitmap and TrueType fonts, theme switching, style editor, axis labels, camera controls, plot exports, engineering tabs and node editor tabs passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, bitmap and TrueType fonts, theme switching, style editor, axis labels, camera controls, plot exports, engineering tabs, node editor tabs and popup windows passed.")
 
 
 if __name__ == "__main__":

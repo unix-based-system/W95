@@ -130,7 +130,7 @@ $(BUILD)/test-glfw-focus: tests/glfw_focus.c w95.h | $(BUILD)
 test-glfw-focus: $(BUILD)/test-glfw-focus
 	$<
 
-.PHONY: test-presentations test-glfw-presentations bench-presentations
+.PHONY: test-presentations test-glfw-presentations bench-presentations surfaces-smoke
 
 $(BUILD)/test-presentations: tests/presentations.c tests/layout_fixture.h w95.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
@@ -146,6 +146,9 @@ test-glfw-presentations: $(BUILD)/test-glfw-presentations
 
 bench-presentations: $(BUILD)/test-glfw-presentations
 	$< --bench
+
+surfaces-smoke: $(BUILD)/demo
+	$< --surfaces-smoke
 
 smoke: $(BUILD)/demo
 	$(BUILD)/demo --smoke

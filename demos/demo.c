@@ -5,6 +5,7 @@
 #define W95_IMPLEMENTATION
 #define W95_GLFW_OPENGL
 #include "../w95.h"
+#include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -40,6 +41,11 @@ enum{
     CMD_TILE_V,
     CMD_RESTORE,
     CMD_STYLE_EDITOR,
+    CMD_SURFACES,
+    CMD_ATTACH_ALL,
+    CMD_RECOVER,
+    CMD_DROP_OUTSIDE,
+    CMD_DEFAULT,
     CMD_THEME
 };
 
@@ -114,6 +120,67 @@ static bool demo_row_begin(s_w95 *ctx, const char *label){
 #define NODES_TITLE "Node Editor"
 #endif
 
+enum{
+    DEMO_SIGNAL,
+    DEMO_INSPECTOR,
+    DEMO_LAYOUT,
+    DEMO_SOURCE,
+#ifndef W95_NO_SCENE3
+    DEMO_SPINDLE,
+#endif
+    DEMO_PLOTS,
+    DEMO_ENGINEERING,
+    DEMO_WIDGETS,
+#ifndef W95_NO_NODES
+    DEMO_NODES,
+#endif
+    DEMO_DISPLAY,
+    DEMO_DRIVE,
+    DEMO_COMPUTER,
+    DEMO_STYLES,
+    DEMO_VIEW_COUNT,
+    CMD_ACTIVATE = CMD_THEME + W95_THEME_CUSTOM,
+    CMD_POPOUT = CMD_ACTIVATE + DEMO_VIEW_COUNT,
+    CMD_ATTACH = CMD_POPOUT + DEMO_VIEW_COUNT
+};
+
+typedef struct{
+    const char *title;
+    const char *example;
+    bool *open;
+    s_w95_window_placement initial;
+    s_w95_window_workspace saved;
+    bool saved_open;
+} s_demo_view;
+
+typedef struct{
+    bool open;
+    bool signal_open;
+    bool inspector_open;
+    bool layout_open;
+    bool code_open;
+#ifndef W95_NO_SCENE3
+    bool spindle_open;
+    s_w95_view3 *camera;
+#endif
+    s_w95_range plot_range;
+    bool zoom_once;
+    bool drop_outside;
+    bool running;
+    bool warning;
+    bool saved;
+    int name_width;
+    int saved_split;
+    double phase;
+    double last_time;
+    s_demo_layouts signal;
+    s_demo_widget_code editor;
+    s_demo_widget_arrangement saved_dock;
+    s_demo_view views[DEMO_VIEW_COUNT];
+    s_w95_column columns[5];
+    s_w95_table_state table;
+} s_demo_surfaces;
+
 typedef struct{
     GLFWwindow *window;
     s_w95_layout_tree *desktop;
@@ -143,6 +210,7 @@ typedef struct{
     s_demo_gallery gallery;
     s_demo_widgets widgets;
     s_demo_engineering engineering;
+    s_demo_surfaces surfaces;
 #ifndef W95_NO_NODES
     s_demo_nodes nodes;
     bool nodes_open;
@@ -175,6 +243,7 @@ typedef struct{
     bool engineering_smoke;
     bool themes_smoke;
     bool gallery_smoke;
+    bool surfaces_smoke;
     float requested_scale;
     int frames;
     int result;
@@ -312,9 +381,25 @@ static void demo_filter_folder(s_demo *app){
     }
 }
 
+#include "demo_surfaces.h"
+
 /*========================================================================*/
 
 static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
+    if(cmd >= CMD_ACTIVATE){
+        int index = (cmd - CMD_ACTIVATE) % DEMO_VIEW_COUNT;
+        const char *title = app->surfaces.views[index].title;
+
+        if(cmd >= CMD_ATTACH){
+            w95_window_attach(ctx, title);
+        }else if(cmd >= CMD_POPOUT){
+            w95_window_detach(ctx, title);
+        }else{
+            w95_window_raise(ctx, title);
+        }
+
+        return;
+    }
     if(cmd >= CMD_THEME){
         app->applied.theme = app->staged.theme = cmd - CMD_THEME;
 
@@ -322,6 +407,25 @@ static void demo_command(s_demo *app, s_w95 *ctx, int cmd){
     }
 
     switch(cmd){
+        case CMD_SURFACES:
+            app->surfaces.open = true;
+            w95_window_raise(ctx, DEMO_SURFACES_TITLE);
+            break;
+        case CMD_ATTACH_ALL:
+            w95_window_attach_all(ctx);
+            break;
+        case CMD_RECOVER:
+            demo_surfaces_recover(app);
+            break;
+        case CMD_DROP_OUTSIDE:
+            if(w95_detach_on_drop(ctx, !app->surfaces.drop_outside)){
+                app->surfaces.drop_outside = !app->surfaces.drop_outside;
+            }
+
+            break;
+        case CMD_DEFAULT:
+            demo_surfaces_restore(app, true);
+            break;
         case CMD_STYLE_EDITOR:
             app->style_open = true;
             w95_window_raise(ctx, STYLE_TITLE);
@@ -447,7 +551,41 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
         {"&Theme", NULL, 0, 0, themes, W95_THEME_CUSTOM},
         {"&Style editor...", "Alt+V, S", CMD_STYLE_EDITOR, 0, NULL, 0}
     };
-    static const s_w95_menu windows[] = {
+    s_w95_menu activate[DEMO_VIEW_COUNT];
+    s_w95_menu popout[DEMO_VIEW_COUNT];
+    s_w95_menu attach[DEMO_VIEW_COUNT];
+    int attached = 0;
+    int detached = 0;
+
+    for(int i = 0; i < DEMO_VIEW_COUNT; ++i){
+        const s_demo_view *view = &app->surfaces.views[i];
+
+        if(!*view->open){
+            continue;
+        }
+
+        bool external = w95_window_is_detached(ctx, view->title);
+        activate[attached + detached] = (s_w95_menu){.label = view->title, .shortcut = external ? "Detached" : "Attached", .command = CMD_ACTIVATE + i};
+
+        if(external){
+            attach[detached++] = (s_w95_menu){.label = view->title, .command = CMD_ATTACH + i};
+        }else{
+            popout[attached++] = (s_w95_menu){.label = view->title, .command = CMD_POPOUT + i};
+        }
+    }
+
+    bool can_detach = attached && w95_backend_supports_external_windows(ctx);
+    bool can_position = (w95_backend_capabilities(ctx) & W95_BACKEND_POSITION) != 0;
+    s_w95_menu windows[] = {
+        {.label = "Presentation &surfaces...", .command = CMD_SURFACES},
+        {.label = "&Activate", .children = activate, .count = attached + detached, .flags = attached + detached ? 0u : W95_MENU_DISABLED},
+        {.label = "Pop &out", .children = popout, .count = attached, .flags = can_detach ? 0u : W95_MENU_DISABLED},
+        {.label = "Rea&ttach", .children = attach, .count = detached, .flags = detached ? 0u : W95_MENU_DISABLED},
+        {.label = "Reattach all", .command = CMD_ATTACH_ALL, .flags = detached ? 0u : W95_MENU_DISABLED},
+        {.label = "Recover off-screen windows", .command = CMD_RECOVER},
+        {.label = "Restore default workspace", .command = CMD_DEFAULT},
+        {.label = "Detach on drop outside main window", .command = CMD_DROP_OUTSIDE, .flags = !can_position ? W95_MENU_DISABLED : app->surfaces.drop_outside ? W95_MENU_CHECKED : 0u},
+        {.flags = W95_MENU_SEPARATOR},
         {"&My Computer", "Alt+W, M", CMD_COMPUTER, 0, NULL, 0}, {"&Local Disk (C:)", "Alt+W, L", CMD_DRIVE, 0, NULL, 0},
         {"&Display Properties", "Alt+W, D", CMD_DISPLAY, 0, NULL, 0}, {"&Plot Gallery", "Alt+W, P", CMD_GALLERY, 0, NULL, 0},
         {"&Engineering and Scientific Visualization", "Alt+W, E", CMD_ENGINEERING, 0, NULL, 0},
@@ -485,6 +623,7 @@ static void demo_chrome(s_w95 *ctx, s_demo *app){
 #endif
         {.action = {.flags = W95_MENU_SEPARATOR}},
         {.action = {.label = "Engineering", .command = CMD_ENGINEERING}, .image = demo_icon(app, W95_ICON_CHART, 16), .tooltip = ENGINEERING_TITLE},
+        {.action = {.label = "Surfaces", .command = CMD_SURFACES}, .tooltip = "Inspect windows, pop out views and save the workspace"},
         {.action = {.label = "Diagnostics", .command = CMD_DETAILS, .flags = app->applied.details ? W95_MENU_CHECKED : 0u}}
     };
     w95_layout_select(ctx, app->desktop, app->desktop_toolbar);
@@ -1169,6 +1308,10 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
 #endif
     demo_widget_file_dialog(ctx, &app->widgets.files, demo_icon(app, W95_ICON_FOLDER, 24), demo_icon(app, W95_ICON_PAGE, 24));
     w95_message_box(ctx, "Desktop Explorer", app->message, &app->about);
+    const char *notice = w95_backend_capabilities(ctx) & W95_BACKEND_BROWSER ?
+        "The separate window is unavailable. Your view remains here. Allow pop-ups for this site and try again." :
+        "The system could not keep a separate window open. Your view remains in the workspace.";
+    w95_message_box(ctx, "Presentation surfaces##error", notice, &app->surfaces.warning);
     demo_chrome(ctx, app);
     demo_computer(ctx, app, workspace);
     demo_drive(ctx, app, workspace, h);
@@ -1226,6 +1369,7 @@ static void demo_frame(s_w95 *ctx, s_demo *app, int h){
         }
     }
 
+    demo_surfaces_frame(app, workspace);
     w95_layout_select(ctx, app->desktop, app->desktop_tasks);
     w95_task_strip(ctx, "Open windows");
     w95_layout_select(ctx, app->desktop, app->desktop_status);
@@ -1311,6 +1455,8 @@ static bool demo_step(s_demo_loop *loop){
 
     if(continuous || loop->settle){
         glfwPollEvents();
+    }else if(demo_signal_animating(app)){
+        glfwWaitEventsTimeout(1.0 / 30.0);
     }else if(loop->hover_deadline > 0){
         double remaining = loop->hover_deadline - glfwGetTime();
 
@@ -1337,6 +1483,10 @@ static bool demo_step(s_demo_loop *loop){
 #endif
     scale = demo_font_scale(fonts, scale);
 #endif
+
+    if(loop->surfaces_smoke && !demo_surfaces_smoke(loop)){
+        return false;
+    }
 
     if(loop->themes_smoke){
         int pass = loop->frames / (4 * W95_THEME_CUSTOM);
@@ -1456,11 +1606,17 @@ static bool demo_step(s_demo_loop *loop){
         bool jpeg = app->gallery.export_plot == 2;
         app->gallery.export_plot = 0;
         s_w95_rect plot = app->gallery.bounds;
+        const s_w95_presentation *surface = w95_window_presentation(ctx, GALLERY_TITLE);
+
+        if(surface){
+            scale = surface->scale;
+        }
+
         int left = (int)lround(plot.x * (double)scale);
         int top = (int)lround(plot.y * (double)scale);
         s_w95_rect crop = {left, top, (int)lround((plot.x + (double)plot.w) * scale) - left, (int)lround((plot.y + (double)plot.h) * scale) - top};
 
-        if(app->gallery.emitted && w95_glfw_capture(backend, &frame, NULL, &error) &&
+        if(app->gallery.emitted && w95_glfw_capture_window(backend, GALLERY_TITLE, &frame, NULL, &error) &&
            w95_plot_encode(&frame, crop, 1, jpeg ? W95_IMAGE_JPEG : W95_IMAGE_PNG, &encoded, NULL, &error)){
             s_demo_images download = {0};
             demo_image_export(&download, &encoded, jpeg ? "w95-plot.jpg" : "w95-plot.png");
@@ -1547,7 +1703,7 @@ static bool demo_step(s_demo_loop *loop){
     }
 #endif
 
-    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && !loop->engineering_smoke && !loop->themes_smoke && loop->frames == smoke_frames){
+    if(loop->smoke && !loop->widgets_smoke && !loop->gallery_smoke && !loop->engineering_smoke && !loop->themes_smoke && !loop->surfaces_smoke && loop->frames == smoke_frames){
         printf("Rendered %zu batches, %zu vertices, %zu indices.\n", app->last.command_count, app->last.vertex_count, app->last.index_count);
         return false;
     }
@@ -1562,6 +1718,7 @@ static void demo_cleanup(s_demo_loop *loop){
     s_w95_glfw *backend = loop->backend;
 
     if(app && backend){
+        w95_presentation_callback(loop->ctx, NULL, NULL);
 #ifndef W95_NO_IMAGES
         demo_images_destroy(&app->widgets.images);
 #endif
@@ -1580,6 +1737,8 @@ static void demo_cleanup(s_demo_loop *loop){
         demo_nodes_destroy(&app->nodes);
 #endif
         w95_layout_destroy(app->desktop);
+        w95_layout_destroy(app->surfaces.signal.channels);
+        demo_widget_code_destroy(&app->surfaces.editor);
         w95_layout_destroy(app->gallery.signals);
         w95_layout_destroy(app->widgets.layouts.channels);
         demo_widget_hierarchy_destroy(&app->widgets.hierarchy);
@@ -1666,6 +1825,7 @@ EM_JS(void, demo_web_clip_events, (s_demo_loop *loop), {
     if(!loop){
         Module['w95ClipListeners'].abort();
         delete Module['w95ClipListeners'];
+        delete Module['w95ClipboardEvent'];
         return;
     }
 
@@ -1673,22 +1833,29 @@ EM_JS(void, demo_web_clip_events, (s_demo_loop *loop), {
     const listeners = new AbortController();
     Module['w95ClipListeners'] = listeners;
     const keys = {copy: 67, cut: 88, paste: 86};
+    Module['w95ClipboardEvent'] = event => {
+        if(!event.clipboardData){
+            return;
+        }
+
+        const type = event.type;
+        const text = type === 'paste' ? stringToNewUTF8(event.clipboardData.getData('text/plain')) : 0;
+        Module['w95Clipboard'] = event.clipboardData;
+        try {
+            _demo_web_clipboard(loop, keys[type], text);
+            if(type === 'paste' || event.clipboardData.types.includes('text/plain')){
+                event.preventDefault();
+            }
+        } finally {
+            delete Module['w95Clipboard'];
+            _free(text);
+        }
+    };
+
     for(const type of Object.keys(keys)){
         document.addEventListener(type, event => {
-            if(document.activeElement !== canvas || !event.clipboardData){
-                return;
-            }
-
-            const text = type === 'paste' ? stringToNewUTF8(event.clipboardData.getData('text/plain')) : 0;
-            Module['w95Clipboard'] = event.clipboardData;
-            try {
-                _demo_web_clipboard(loop, keys[type], text);
-                if(type === 'paste' || event.clipboardData.types.includes('text/plain')){
-                    event.preventDefault();
-                }
-            } finally {
-                delete Module['w95Clipboard'];
-                _free(text);
+            if(document.activeElement === canvas){
+                Module['w95ClipboardEvent'](event);
             }
         }, {signal: listeners.signal});
     }
@@ -1730,6 +1897,7 @@ static int demo_run(int argc, char **argv){
 #endif
     bool layouts_open = false, focus_open = false;
     bool styles_open = false;
+    bool surfaces_open = false;
     int theme = W95_THEME_CLASSIC;
 #ifndef W95_NO_TRUETYPE
     bool fonts_open = false;
@@ -1759,6 +1927,10 @@ static int demo_run(int argc, char **argv){
             theme = value[0] - '0';
         }else if(!strcmp(argv[i], "--styles")){
             styles_open = true;
+        }else if(!strcmp(argv[i], "--surfaces")){
+            surfaces_open = true;
+        }else if(!strcmp(argv[i], "--surfaces-smoke")){
+            loop.surfaces_smoke = loop.smoke = surfaces_open = true;
         }else if(!strcmp(argv[i], "--themes-smoke")){
             loop.themes_smoke = loop.smoke = styles_open = true;
         }else if(!strcmp(argv[i], "--engineering")){
@@ -1817,7 +1989,7 @@ static int demo_run(int argc, char **argv){
                 return EXIT_FAILURE;
             }
         }else{
-            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..%d] [--styles] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0], W95_THEME_CUSTOM - 1);
+            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..%d] [--styles] [--surfaces] [--surfaces-smoke] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0], W95_THEME_CUSTOM - 1);
             return EXIT_FAILURE;
         }
     }
@@ -2001,6 +2173,7 @@ static int demo_run(int argc, char **argv){
         app->widgets.page = WIDGET_SHEET;
     }
 
+    demo_surfaces_init(app, surfaces_open);
     loop.last_frame = glfwGetTime();
     loop.result = EXIT_SUCCESS;
 #ifdef __EMSCRIPTEN__

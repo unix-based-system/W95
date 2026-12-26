@@ -150,9 +150,10 @@ EMSCRIPTEN_KEEPALIVE void demo_web_image(s_demo_images *state, const uint8_t *by
 
 /*========================================================================*/
 
-EM_JS(void, demo_image_choose, (s_demo_images *state), {
-    document.getElementById('image-file').click();
-})
+static void demo_image_choose(s_demo_images *state){
+    (void)state;
+    demo_web_choose(false);
+}
 #elif !defined(W95_NO_IMAGE_FILES)
 
 /*========================================================================*/
@@ -227,7 +228,7 @@ static void demo_image_screenshot(s_demo_images *state){
     const char *error = NULL;
     state->capture = false;
 
-    if(w95_glfw_capture(state->backend, &frame, NULL, &error) && w95_image_encode(W95_IMAGE_PNG, &frame, &png, NULL, &error)){
+    if(w95_glfw_capture_window(state->backend, WIDGETS_TITLE, &frame, NULL, &error) && w95_image_encode(W95_IMAGE_PNG, &frame, &png, NULL, &error)){
         demo_image_export(state, &png, "w95-screen.png");
     }else{
         snprintf(state->status, sizeof(state->status), "%s", error);
