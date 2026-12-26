@@ -22,6 +22,11 @@ static void test_sdl3(s_w95 *ctx){
     assert(host && w95_sdl3_renderer(host));
     int dropped = 0;
     w95_sdl3_drop(host, drop, &dropped);
+#ifndef W95_NO_APPLICATION
+    int paths = 0;
+    w95_file_drop_callback(ctx, drop, &paths);
+    assert(w95_services(ctx) & W95_SERVICE_FILE_DIALOG);
+#endif
     w95_sdl3_event(host, &(SDL_Event){.drop = {.type = SDL_EVENT_DROP_FILE, .windowID = id, .data = "example.png"}});
     assert(dropped == 1);
     w95_sdl3_event(host, &(SDL_Event){.window = {.type = SDL_EVENT_WINDOW_FOCUS_GAINED, .windowID = id}});
@@ -56,6 +61,10 @@ static void test_sdl3(s_w95 *ctx){
     assert(w95_sdl3_monitor(0, &bounds, &scale) && scale > 0 && bounds.w > 0);
     assert(!w95_sdl3_monitor(INT_MAX, &bounds, &scale));
     assert(!w95_sdl3_dialog(host, SDL_FILEDIALOG_OPENFILE, NULL, NULL, NULL));
+#ifndef W95_NO_APPLICATION
+    assert(paths == 1 && w95_monitor(ctx, 0, &bounds, &scale));
+    assert(!w95_service_request(ctx, W95_SERVICE_FILE_DIALOG, NULL, NULL, NULL, NULL));
+#endif
     w95_sdl3_detach(host);
     SDL_DestroyWindow(window);
     SDL_Quit();

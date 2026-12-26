@@ -65793,6 +65793,9 @@ struct s_w95_sdl3{
     s_w95_platform previous;
     char *clipboard;
     bool started;
+#ifndef W95_NO_APPLICATION
+    s_w95_services services;
+#endif
     w95_sdl3_drop_fn drop;
     void *user;
 };
@@ -65813,6 +65816,65 @@ static void w95_sdl3_copy(void *user, const char *text){
     (void)user;
     SDL_SetClipboardText(text ? text : "");
 }
+
+#ifndef W95_NO_APPLICATION
+typedef struct{
+    w95_path_fn done;
+    void *user;
+} s_w95_sdl3_request;
+
+/*========================================================================*/
+
+static void SDLCALL w95_sdl3_complete(void *user, const char *const *paths, int filter){
+    (void)filter;
+    s_w95_sdl3_request *request = user;
+    request->done(request->user, paths ? paths[0] : NULL);
+    SDL_free(request);
+}
+
+/*========================================================================*/
+
+static bool w95_sdl3_service(void *user, unsigned service, const char *title, const char *text, w95_path_fn done, void *target){
+    (void)title;
+    s_w95_sdl3 *host = user;
+
+    if(service == W95_SERVICE_ATTENTION){
+        return w95_sdl3_attention(host);
+    }
+    if(service == W95_SERVICE_OPEN_URL){
+        return text && *text && SDL_OpenURL(text);
+    }
+    if(!done || (service != W95_SERVICE_FILE_DIALOG && service != W95_SERVICE_DIRECTORY_DIALOG)){
+        return false;
+    }
+
+    //<----- completion can run on a different thread after the adapter has been released.
+    s_w95_sdl3_request *request = SDL_malloc(sizeof(*request));
+
+    if(!request){
+        return false;
+    }
+
+    *request = (s_w95_sdl3_request){done, target};
+    SDL_FileDialogType kind = service == W95_SERVICE_FILE_DIALOG ? SDL_FILEDIALOG_OPENFILE : SDL_FILEDIALOG_OPENFOLDER;
+
+    if(!w95_sdl3_dialog(host, kind, text, w95_sdl3_complete, request)){
+        SDL_free(request);
+
+        return false;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_sdl3_display(void *user, int index, s_w95_rect *bounds, float *scale){
+    (void)user;
+
+    return w95_sdl3_monitor(index, bounds, scale);
+}
+#endif
 
 /*========================================================================*/
 
@@ -65850,6 +65912,11 @@ s_w95_sdl3 *w95_sdl3_attach(SDL_Window *window, s_w95 *ctx){
     b->host.x = b->host.y = -1;
     b->started = !SDL_TextInputActive(window) && SDL_StartTextInput(window);
     w95_set_platform(ctx, (s_w95_platform){b, w95_sdl3_clipboard, w95_sdl3_copy});
+#ifndef W95_NO_APPLICATION
+    b->services = ctx->services;
+    unsigned caps = W95_SERVICE_FILE_DROP | W95_SERVICE_OPEN_URL | W95_SERVICE_MONITORS | W95_SERVICE_ATTENTION | W95_SERVICE_FILE_DIALOG | W95_SERVICE_DIRECTORY_DIALOG;
+    w95_set_services(ctx, &(s_w95_services){b, caps, w95_sdl3_service, w95_sdl3_display});
+#endif
 
     return b;
 }
@@ -65952,6 +66019,9 @@ void w95_sdl3_event(s_w95_sdl3 *b, const SDL_Event *e){
             break;
         }
         case SDL_EVENT_DROP_FILE:
+#ifndef W95_NO_APPLICATION
+            w95_file_dropped(b->ctx, e->drop.data);
+#endif
             if(b->drop && e->drop.data){
                 b->drop(b->user, e->drop.data);
             }
@@ -66011,6 +66081,12 @@ void w95_sdl3_detach(s_w95_sdl3 *b){
     if(b->ctx->platform.user == b && b->ctx->platform.get_clipboard == w95_sdl3_clipboard){
         w95_set_platform(b->ctx, b->previous);
     }
+
+#ifndef W95_NO_APPLICATION
+    if(b->ctx->services.user == b){
+        w95_set_services(b->ctx, &b->services);
+    }
+#endif
 
     if(b->started){
         SDL_StopTextInput(b->window);
