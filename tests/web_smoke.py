@@ -44,10 +44,21 @@ def check_demo(browser, url):
     """)
     assert colors > 4 and error == 0, f"Unexpected menu pixels or WebGL error: {colors}, {error}"
 
+    def settle():
+        browser.execute_async_script("""
+            const done = arguments[0];
+            requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+        """)
+
     def click(x, y):
+        # Give the WebGL loop a frame for each pointer edge, including the
+        # first press on a menu that opened in the preceding frame.
         actions = ActionChains(browser)
         actions.w3c_actions.pointer_action.move_to_location(x, y)
-        actions.click().perform()
+        actions.click_and_hold().perform()
+        settle()
+        ActionChains(browser).release().perform()
+        settle()
 
     def open_picker(element, x, y):
         # Intercept the system chooser, then let WebDriver make the selection.
@@ -66,10 +77,6 @@ def check_demo(browser, url):
 
     # Open File with the pointer and activate its Exit mnemonic with the keyboard.
     click(16, 10)
-    browser.execute_async_script("""
-        const done = arguments[0];
-        requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
-    """)
     ActionChains(browser).send_keys("x").perform()
     wait.until(lambda _: panel.is_displayed() and "has closed" in panel.text,
                "The File menu did not respond to pointer and keyboard input")
