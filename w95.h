@@ -3834,6 +3834,105 @@ bool w95_project_point(s_w95_projection projection, s_w95_point source, s_w95_po
 bool w95_plot_projected(s_w95 *ctx, s_w95_series series, s_w95_projection projection, s_w95_xy data, bool scatter);
 bool w95_plot_graticule(s_w95 *ctx, s_w95_series series, s_w95_projection projection, s_w95_graticule grid);
 
+#ifndef W95_NO_STUDIO
+
+typedef enum{
+    W95_CURVE_LINEAR,
+    W95_CURVE_STEP,
+    W95_CURVE_BEZIER,
+    W95_CURVE_HERMITE,
+    W95_CURVE_SPLINE
+} e_w95_interpolation;
+
+typedef struct{
+    s_w95_point point;
+    double incoming;
+    double outgoing;
+    bool lock_x;
+    bool lock_y;
+} s_w95_knot;
+
+typedef void (*w95_curve_change_fn)(int index, s_w95_knot before, s_w95_knot after, void *user);
+
+typedef struct{
+    s_w95_knot *knots;
+    int count;
+    e_w95_interpolation interpolation;
+    int selected;
+    s_w95_point snap;
+    s_w95_range x_limits;
+    s_w95_range y_limits;
+    bool increasing;
+    bool read_only;
+    w95_curve_change_fn changed;
+    void *user;
+} s_w95_curve;
+
+//<----- finite knots in strictly increasing x order. set selected to -1 for no selection.
+bool w95_curve_valid(const s_w95_curve *curve);
+double w95_curve_eval(const s_w95_curve *curve, double x);
+bool w95_curve_edit(s_w95_curve *curve, int index, s_w95_knot next);
+bool w95_plot_curve(s_w95 *ctx, s_w95_series series, s_w95_curve *curve);
+bool w95_curve_fields(s_w95 *ctx, const char *label, s_w95_curve *curve);
+
+typedef enum{
+    W95_TIMELINE_KEY,
+    W95_TIMELINE_EVENT,
+    W95_TIMELINE_CLIP
+} e_w95_time_item;
+
+typedef struct{
+    uint64_t id;
+    double start;
+    double end;
+    const char *label;
+    e_w95_time_item kind;
+    s_w95_color color;
+    bool locked;
+} s_w95_time_item;
+
+typedef struct{
+    const char *label;
+    s_w95_time_item *items;
+    int count;
+    int depth;
+    bool folded;
+    bool ordered;
+} s_w95_time_track;
+
+typedef void (*w95_track_draw_fn)(s_w95 *ctx, int track, s_w95_rect area, s_w95_range visible, void *user);
+
+typedef struct{
+    s_w95_range visible;
+    s_w95_range range;
+    double playhead;
+    double snap;
+    const char *units;
+    int first;
+    int header_width;
+    uint64_t selected;
+    s_w95_selection *selection;
+    bool playing;
+    bool loop;
+    bool hierarchy;
+    bool read_only;
+    w95_track_draw_fn draw;
+    void *user;
+} s_w95_timeline;
+
+enum{
+    W95_TIMELINE_VIEW = 1u,
+    W95_TIMELINE_SELECTION = 2u,
+    W95_TIMELINE_TIME = 4u,
+    W95_TIMELINE_EDIT = 8u
+};
+
+//<----- supply elapsed time in the same units as the tracks. the host controls playback rate.
+bool w95_timeline_advance(s_w95_timeline *view, double elapsed);
+unsigned w95_timeline(s_w95 *ctx, const char *label, s_w95_timeline *view, s_w95_time_track *tracks, int count);
+
+#endif
+
 bool w95_plot_control(s_w95 *ctx, s_w95_series series, s_w95_xy data, double center, s_w95_range control, s_w95_range specification);
 bool w95_plot_pareto(s_w95 *ctx, s_w95_series bars, s_w95_series cumulative, s_w95_values values);
 bool w95_sparkline(s_w95 *ctx, const char *label, s_w95_xy data, s_w95_color color);
@@ -5924,6 +6023,9 @@ typedef struct{
     uint8_t *arena;
     s_w95_id id;
     s_w95_id legend_hover;
+#ifndef W95_NO_STUDIO
+    s_w95_id item_id;
+#endif
 #ifndef W95_NO_SCENE3
     s_w95_scene_cache3 *scenes;
     s_w95_object3 *models;
@@ -38488,6 +38590,9 @@ static void w95_plot_visit(s_w95 *ctx, s_w95_plot_item *item, bool fit){
     s_w95_plot_engine *p = &ctx->plot;
     w95_plot_axes(ctx, item->series.x_axis, item->series.y_axis);
     p->item_name = item->series.label;
+#ifndef W95_NO_STUDIO
+    p->item_id = item->id;
+#endif
 
     if(!fit && item->id == p->legend_hover && !(w95_plot_style(ctx)->legend_flags & W95_LEGEND_NO_HIGHLIGHT)){
         s_w95_series highlight = item->series;
@@ -39203,6 +39308,10 @@ static void w95_plot_overlay(s_w95 *ctx){
     }
 }
 
+#ifndef W95_NO_STUDIO
+static void w95_curve_plot_item(s_w95 *ctx, const s_w95_series *s, const void *payload, bool fit);
+#endif
+
 /*========================================================================*/
 
 void w95_plot_end(s_w95 *ctx){
@@ -39297,7 +39406,12 @@ void w95_plot_end(s_w95 *ctx){
         for(size_t n = p->count; n; --n){
             s_w95_plot_item *item = &p->items[n - 1];
 
-            if(item->callback == w95_plot_handle_item && !item->view->hidden){
+            bool interactive = item->callback == w95_plot_handle_item;
+#ifndef W95_NO_STUDIO
+            interactive |= item->callback == w95_curve_plot_item;
+#endif
+
+            if(interactive && !item->view->hidden){
                 w95_plot_visit(ctx, item, false);
             }
         }
@@ -39497,6 +39611,911 @@ s_w95_summary w95_summarize(s_w95_values values){
 static double w95_data_lerp(double a, double b, double t){
     return (double)((1.0L - t) * (long double)a + (long double)t * b);
 }
+
+#ifndef W95_NO_STUDIO
+
+/*========================================================================*/
+
+static double w95_studio_snap(double value, double step){
+    if(step > 0 && isfinite(step)){
+        double result = round(value / step) * step;
+
+        if(isfinite(result)){
+            return result;
+        }
+    }
+
+    return value;
+}
+
+/*========================================================================*/
+
+bool w95_curve_valid(const s_w95_curve *curve){
+    if(!curve || !curve->knots || curve->count <= 0 || (unsigned)curve->interpolation > W95_CURVE_SPLINE){
+        return false;
+    }
+
+    for(int i = 0; i < curve->count; ++i){
+        const s_w95_knot *k = &curve->knots[i];
+
+        if(!isfinite(k->point.x) || !isfinite(k->point.y) || !isfinite(k->incoming) || !isfinite(k->outgoing)){
+            return false;
+        }
+        if(i && (k->point.x <= k[-1].point.x || (curve->increasing && k->point.y < k[-1].point.y))){
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static double w95_curve_slope(const s_w95_curve *curve, int index){
+    const s_w95_point a = curve->knots[w95_max(0, index - 1)].point;
+    const s_w95_point b = curve->knots[w95_min(index + 1, curve->count - 1)].point;
+
+    return (b.y - a.y) / (b.x - a.x);
+}
+
+/*========================================================================*/
+
+static void w95_curve_controls(const s_w95_curve *curve, int index, double *left, double *right){
+    const s_w95_knot *k = &curve->knots[index];
+    double dx = k[1].point.x - k->point.x;
+    double a = k->point.y;
+    double b = k[1].point.y;
+    double out = k->outgoing;
+    double in = k[1].incoming;
+
+    if(curve->interpolation == W95_CURVE_SPLINE){
+        out = w95_curve_slope(curve, index);
+        in = w95_curve_slope(curve, index + 1);
+    }
+
+    if(curve->interpolation == W95_CURVE_BEZIER){
+        *left = a + out;
+        *right = b + in;
+    }else{
+        *left = a + out * (dx / 3);
+        *right = b - in * (dx / 3);
+    }
+
+    if(curve->increasing){
+        //<----- an ordered control polygon guarantees a nondecreasing cubic.
+        *left = fmin(b, fmax(a, *left));
+        *right = fmin(b, fmax(a, *right));
+
+        if(*left > *right){
+            *left = *right = w95_data_lerp(*left, *right, .5);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static double w95_curve_segment(const s_w95_curve *curve, int index, double x){
+    s_w95_point a = curve->knots[index].point;
+    s_w95_point b = curve->knots[index + 1].point;
+
+    if(x <= a.x){
+        return a.y;
+    }
+    if(x >= b.x){
+        return b.y;
+    }
+    if(curve->interpolation == W95_CURVE_STEP){
+        return a.y;
+    }
+
+    double t = w95_axis_fraction((s_w95_range){a.x, b.x}, x);
+
+    if(curve->interpolation == W95_CURVE_LINEAR){
+        return w95_data_lerp(a.y, b.y, t);
+    }
+
+    double left, right;
+    w95_curve_controls(curve, index, &left, &right);
+    double p = w95_data_lerp(a.y, left, t);
+    double q = w95_data_lerp(left, right, t);
+    double r = w95_data_lerp(right, b.y, t);
+
+    return w95_data_lerp(w95_data_lerp(p, q, t), w95_data_lerp(q, r, t), t);
+}
+
+/*========================================================================*/
+
+static int w95_curve_lower(const s_w95_curve *curve, double x){
+    int lo = 0;
+    int hi = curve->count;
+
+    while(lo < hi){
+        int mid = lo + (hi - lo) / 2;
+
+        if(curve->knots[mid].point.x < x){
+            lo = mid + 1;
+        }else{
+            hi = mid;
+        }
+    }
+
+    return lo;
+}
+
+/*========================================================================*/
+
+double w95_curve_eval(const s_w95_curve *curve, double x){
+    if(!curve || !curve->knots || curve->count < 1 || !isfinite(x) || (unsigned)curve->interpolation > W95_CURVE_SPLINE){
+        return NAN;
+    }
+
+    int i = w95_curve_lower(curve, x);
+
+    if(i == 0 || i == curve->count){
+        return curve->knots[i ? i - 1 : 0].point.y;
+    }
+
+    return w95_curve_segment(curve, i - 1, x);
+}
+
+/*========================================================================*/
+
+static double w95_curve_limit(double next, double step, s_w95_range limits){
+    next = w95_studio_snap(next, step);
+
+    return w95_range_valid(limits) ? fmin(limits.max, fmax(next, limits.min)) : next;
+}
+
+/*========================================================================*/
+
+bool w95_curve_edit(s_w95_curve *curve, int index, s_w95_knot next){
+    if(!curve || curve->read_only || !curve->knots || index < 0 || index >= curve->count){
+        return false;
+    }
+    if(!isfinite(next.point.x) || !isfinite(next.point.y) || !isfinite(next.incoming) || !isfinite(next.outgoing)){
+        return false;
+    }
+
+    s_w95_knot *k = &curve->knots[index];
+    s_w95_knot old = *k;
+    next.lock_x = old.lock_x;
+    next.lock_y = old.lock_y;
+    next.point.x = old.lock_x || next.point.x == old.point.x ? old.point.x : w95_curve_limit(next.point.x, curve->snap.x, curve->x_limits);
+    next.point.y = old.lock_y || next.point.y == old.point.y ? old.point.y : w95_curve_limit(next.point.y, curve->snap.y, curve->y_limits);
+
+    if((index && next.point.x <= k[-1].point.x) || (index + 1 < curve->count && next.point.x >= k[1].point.x)){
+        next.point.x = old.point.x;
+    }
+
+    if(curve->increasing){
+        if(index){
+            next.point.y = fmax(next.point.y, k[-1].point.y);
+        }
+
+        if(index + 1 < curve->count){
+            next.point.y = fmin(next.point.y, k[1].point.y);
+        }
+    }
+
+    if(next.point.x == old.point.x && next.point.y == old.point.y && next.incoming == old.incoming && next.outgoing == old.outgoing){
+        return false;
+    }
+
+    *k = next;
+
+    if(curve->changed){
+        curve->changed(index, old, next, curve->user);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_curve_handle(s_w95 *ctx, const s_w95_series *series, s_w95_curve *curve, int i, int side){
+    s_w95_knot next = curve->knots[i];
+    s_w95_point p = next.point;
+    double delta = 0;
+
+    if(side){
+        delta = (curve->knots[i + side].point.x - p.x) / 3;
+        p.x += delta;
+        double tangent = side < 0 ? next.incoming : next.outgoing;
+        p.y += curve->interpolation == W95_CURVE_BEZIER ? tangent : tangent * delta;
+    }
+
+    s_w95_id owner = w95_mix(ctx->plot.item_id ^ UINT64_C(0xb4cd21));
+    s_w95_id id = w95_mix(owner + 3u * (uint64_t)i + (unsigned)(side + 1));
+
+    if(ctx->plot.picking){
+        if(curve->read_only){
+            return;
+        }
+
+        //<----- a single pointer can drag only one handle per curve.
+        s_w95_handle handle = {.a = &p, .kind = W95_DRAG_POINT, .id = id};
+        handle.drag = w95_state(ctx, owner, sizeof(*handle.drag));
+
+        if(!handle.drag){
+            return;
+        }
+
+        s_w95_point initial = p;
+        w95_plot_handle_item(ctx, series, &handle, false);
+
+        if(w95_widget_is_focused(ctx, id)){
+            curve->selected = i;
+        }
+        if(p.x == initial.x && p.y == initial.y){
+            return;
+        }
+
+        if(side){
+            double value = p.y - next.point.y;
+
+            if(curve->interpolation == W95_CURVE_HERMITE){
+                value /= delta;
+            }
+
+            if(side < 0){
+                next.incoming = value;
+            }else{
+                next.outgoing = value;
+            }
+        }else{
+            next.point = p;
+        }
+
+        w95_curve_edit(curve, i, next);
+
+        return;
+    }
+
+    s_w95_color color = i == curve->selected ? ctx->style.accent : series->color;
+
+    if(side){
+        w95_plot_segment(ctx, next.point, p, color, 1, W95_PATTERN_DASH);
+    }else{
+        w95_plot_nearest(ctx, p);
+    }
+
+    w95_plot_marker(ctx, p, color, series->marker_size * (side || i != curve->selected ? 1 : 1.5f), side ? W95_MARKER_SQUARE : W95_MARKER_DIAMOND);
+
+    if(!curve->read_only && !ctx->disabled && w95_widget_is_focused(ctx, id)){
+        double x, y;
+
+        if(w95_plot_pixels(ctx, p, &x, &y)){
+            w95_focus_ring(ctx, w95_handle_rect(x, y, 13));
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void w95_curve_line(s_w95 *ctx, const s_w95_series *s, const s_w95_curve *curve, int index, s_w95_range range){
+    s_w95_point a = curve->knots[index].point;
+    s_w95_point b = curve->knots[index + 1].point;
+
+    if(curve->interpolation == W95_CURVE_STEP){
+        s_w95_point mid = {b.x, a.y};
+        w95_plot_segment(ctx, a, mid, s->color, s->thickness, s->pattern);
+        w95_plot_segment(ctx, mid, b, s->color, s->thickness, s->pattern);
+
+        return;
+    }
+
+    const s_w95_axis *axis = &ctx->plot.axes[s->x_axis].spec;
+    s_w95_range x = {fmax(a.x, range.min), fmin(b.x, range.max)};
+
+    if(!w95_range_valid(x)){
+        return;
+    }
+
+    s_w95_range visible = w95_axis_scaled(axis, x);
+    s_w95_range scaled = ctx->plot.axes[s->x_axis].scaled;
+    double extent = (w95_axis_fraction(scaled, visible.max) - w95_axis_fraction(scaled, visible.min)) * ctx->plot.area.w;
+    int segments = (int)fmin(ctx->plot.area.w, ceil(fmax(1.0, extent)));
+    s_w95_point prev = {x.min, w95_curve_segment(curve, index, x.min)};
+
+    if(curve->interpolation == W95_CURVE_LINEAR && axis->scale == W95_SCALE_LINEAR && ctx->plot.axes[s->y_axis + 3].spec.scale == W95_SCALE_LINEAR){
+        segments = 1;
+    }
+
+    for(int i = 0; i < segments; ++i){
+        double at = i + 1 == segments ? x.max : w95_axis_inverse(axis, w95_axis_lerp(visible, (i + 1.0) / segments));
+        s_w95_point p = {at, w95_curve_segment(curve, index, at)};
+        w95_plot_segment(ctx, prev, p, s->color, s->thickness, s->pattern);
+        prev = p;
+    }
+}
+
+/*========================================================================*/
+
+static void w95_curve_plot_item(s_w95 *ctx, const s_w95_series *s, const void *payload, bool fit){
+    s_w95_curve *curve = *(s_w95_curve *const *)payload;
+    bool tangents = !curve->read_only && (curve->interpolation == W95_CURVE_BEZIER || curve->interpolation == W95_CURVE_HERMITE);
+
+    if(fit){
+        for(int i = 0; i < curve->count; ++i){
+            w95_plot_fit_point(ctx, curve->knots[i].point);
+
+            if(i + 1 < curve->count && curve->interpolation >= W95_CURVE_BEZIER){
+                double a, b;
+                w95_curve_controls(curve, i, &a, &b);
+                w95_plot_fit_value(ctx, true, a);
+                w95_plot_fit_value(ctx, true, b);
+            }
+        }
+
+        return;
+    }
+
+    s_w95_range range = w95_plot_range(ctx, false, s->x_axis);
+    int first = w95_max(0, w95_curve_lower(curve, range.min) - 1);
+    int last = w95_min(curve->count - 1, w95_curve_lower(curve, range.max));
+
+    if(!ctx->plot.picking){
+        for(int i = first; i < last; ++i){
+            w95_curve_line(ctx, s, curve, i, range);
+        }
+    }
+
+    for(int i = first; i <= last; ++i){
+        w95_curve_handle(ctx, s, curve, i, 0);
+
+        if(tangents && curve->selected == i){
+            if(i > 0){
+                w95_curve_handle(ctx, s, curve, i, -1);
+            }
+
+            if(i + 1 < curve->count){
+                w95_curve_handle(ctx, s, curve, i, 1);
+            }
+        }
+    }
+}
+
+/*========================================================================*/
+
+bool w95_plot_curve(s_w95 *ctx, s_w95_series series, s_w95_curve *curve){
+    if(!ctx || !w95_curve_valid(curve)){
+        return false;
+    }
+
+    return w95_plot_register(ctx, series, w95_curve_plot_item, &curve, sizeof(curve));
+}
+
+/*========================================================================*/
+
+static bool w95_curve_number(s_w95 *ctx, const char *label, double *value, bool locked){
+    s_w95_id id = w95_id(ctx, label);
+    s_w95_number_view *view = w95_state(ctx, w95_mix(id ^ UINT64_C(0xb71a)), sizeof(*view));
+
+    if(!view){
+        return false;
+    }
+
+    if(!view->editing || !w95_focus_matches(ctx, id)){
+        snprintf(view->text, sizeof(view->text), "%.17g", *value);
+    }
+
+    bool disabled = ctx->disabled;
+    w95_set_disabled(ctx, disabled || locked);
+    bool changed = w95_widget_edit(ctx, id, w95_place(ctx, 0, w95_control_height(ctx)), view->text, sizeof(view->text), false, false, &view->editing);
+    w95_set_disabled(ctx, disabled);
+    s_w95_sheet_value parsed;
+
+    if(changed && !locked && w95_sheet_parse(view->text, W95_SHEET_NUMBER, &parsed) && parsed.type == W95_SHEET_NUMBER){
+        *value = parsed.number;
+
+        return true;
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
+bool w95_curve_fields(s_w95 *ctx, const char *label, s_w95_curve *curve){
+    if(!ctx || !label || !curve || !curve->knots || curve->selected < 0 || curve->selected >= curve->count || !w95_studio_row(ctx, label)){
+        return false;
+    }
+
+    int index = curve->selected;
+    s_w95_knot next = curve->knots[index];
+    char key[32];
+    snprintf(key, sizeof(key), "point %d", index);
+    bool changed = false;
+
+    if(w95_push_id(ctx, key)){
+        w95_label(ctx, "X");
+        changed |= w95_curve_number(ctx, "x", &next.point.x, curve->read_only || next.lock_x);
+        w95_label(ctx, "Y");
+        changed |= w95_curve_number(ctx, "y", &next.point.y, curve->read_only || next.lock_y);
+
+        if(curve->interpolation == W95_CURVE_BEZIER || curve->interpolation == W95_CURVE_HERMITE){
+            w95_label(ctx, "In");
+            changed |= w95_curve_number(ctx, "in", &next.incoming, curve->read_only || index == 0);
+            w95_label(ctx, "Out");
+            changed |= w95_curve_number(ctx, "out", &next.outgoing, curve->read_only || index + 1 == curve->count);
+        }
+
+        w95_pop_id(ctx);
+    }
+
+    w95_end_container(ctx);
+
+    return changed && w95_curve_edit(curve, index, next);
+}
+
+/*========================================================================*/
+
+bool w95_timeline_advance(s_w95_timeline *view, double elapsed){
+    if(!view || !view->playing || !isfinite(elapsed) || !elapsed || !isfinite(view->playhead)){
+        return false;
+    }
+
+    double next = view->playhead + elapsed;
+    s_w95_range range = view->range;
+
+    if(view->loop && w95_range_valid(range) && (next < range.min || next >= range.max)){
+        double span = range.max - range.min;
+        double phase = fmod(next - range.min, span);
+        next = range.min + (phase < 0 ? phase + span : phase);
+    }
+
+    if(!isfinite(next) || next == view->playhead){
+        return false;
+    }
+
+    view->playhead = next;
+
+    return true;
+}
+
+typedef enum{
+    W95_TIME_IDLE,
+    W95_TIME_PAN,
+    W95_TIME_SEEK,
+    W95_TIME_RANGE,
+    W95_TIME_MOVE,
+    W95_TIME_LEFT,
+    W95_TIME_RIGHT
+} e_w95_time_drag;
+
+typedef struct{
+    e_w95_time_drag mode;
+    int track;
+    int index;
+    uint64_t id;
+    s_w95_range original;
+    double anchor;
+    int x;
+} s_w95_time_drag;
+
+/*========================================================================*/
+
+static int w95_time_x(s_w95_rect body, s_w95_range visible, double t){
+    double p = w95_axis_fraction(visible, t);
+
+    return w95_coord((int64_t)body.x + (int64_t)round(body.w * fmin(1.0, fmax(0.0, p))));
+}
+
+/*========================================================================*/
+
+static double w95_time_at(s_w95_rect body, s_w95_range visible, int x){
+    return w95_axis_lerp(visible, ((double)x - body.x) / body.w);
+}
+
+/*========================================================================*/
+
+static double w95_time_end(const s_w95_time_item *item){
+    return item->kind == W95_TIMELINE_CLIP ? item->end : item->start;
+}
+
+/*========================================================================*/
+
+static int w95_time_lower(const s_w95_time_track *track, double from){
+    int lo = 0;
+    int hi = track->ordered ? track->count : 0;
+
+    while(lo < hi){
+        int mid = lo + (hi - lo) / 2;
+
+        if(w95_time_end(&track->items[mid]) < from){
+            lo = mid + 1;
+        }else{
+            hi = mid;
+        }
+    }
+
+    return lo;
+}
+
+/*========================================================================*/
+
+static unsigned w95_time_apply(s_w95_timeline *view, s_w95_time_track *tracks, int count, s_w95_time_drag drag, double now){
+    if(view->read_only || drag.track < 0 || drag.track >= count || !isfinite(now)){
+        return 0;
+    }
+
+    const s_w95_time_track *track = &tracks[drag.track];
+
+    if(!track->items || drag.index < 0 || drag.index >= track->count){
+        return 0;
+    }
+
+    s_w95_time_item *item = &track->items[drag.index];
+
+    if(item->id != drag.id || item->locked){
+        return 0;
+    }
+
+    double delta = now - drag.anchor;
+    double start = drag.original.min;
+    double end = drag.original.max;
+    double lo = track->ordered && drag.index ? w95_time_end(item - 1) : -DBL_MAX;
+    double hi = track->ordered && drag.index + 1 < track->count ? item[1].start : DBL_MAX;
+
+    if(!delta){
+        start = drag.original.min;
+        end = drag.original.max;
+    }else if(drag.mode == W95_TIME_LEFT){
+        start = fmax(lo, w95_studio_snap(start + delta, view->snap));
+    }else if(drag.mode == W95_TIME_RIGHT){
+        end = fmin(hi, w95_studio_snap(end + delta, view->snap));
+    }else{
+        double duration = end - start;
+        start = fmax(lo, fmin(hi - duration, w95_studio_snap(start + delta, view->snap)));
+        end = start + duration;
+    }
+
+    if(!isfinite(start) || !isfinite(end) || start < lo || end > hi || (item->kind == W95_TIMELINE_CLIP && end <= start) || (start == item->start && end == w95_time_end(item))){
+        return 0;
+    }
+
+    item->start = start;
+
+    if(item->kind == W95_TIMELINE_CLIP){
+        item->end = end;
+    }
+
+    return W95_TIMELINE_EDIT;
+}
+
+/*========================================================================*/
+
+static unsigned w95_time_row(s_w95 *ctx, s_w95_timeline *view, const s_w95_time_track *track, int row, s_w95_rect r, s_w95_time_drag *drag, bool pressed){
+    if(!w95_push_clip(ctx, r)){
+        return 0;
+    }
+
+    if(view->draw){
+        view->draw(ctx, row, r, view->visible, view->user);
+    }
+
+    int radius = w95_max(1, w95_min(r.h, ctx->style.check_size) / 2);
+    int pad = w95_min(r.h / 4, ctx->style.spacing);
+    int pointed = -1;
+    e_w95_time_drag mode = W95_TIME_IDLE;
+    int mx = ctx->input.mx;
+    int my = ctx->input.my;
+    double from = w95_time_at(r, view->visible, w95_coord((int64_t)r.x - radius));
+    double until = w95_time_at(r, view->visible, w95_coord((int64_t)r.x + r.w + radius));
+    int first = track->items ? w95_time_lower(track, from) : track->count;
+
+    for(int i = first; i < track->count; ++i){
+        const s_w95_time_item *item = &track->items[i];
+        double end = w95_time_end(item);
+
+        if(track->ordered && item->start > until){
+            break;
+        }
+        if(!item->id || !isfinite(item->start) || !isfinite(end) || item->start > until || end < from || end < item->start){
+            continue;
+        }
+
+        bool selected = view->selection ? w95_selection_has(view->selection, item->id) : item->id == view->selected;
+        s_w95_color color = selected ? ctx->style.selection : w95_ink(item->color, ctx->style.accent);
+        int x = w95_time_x(r, view->visible, item->start);
+        int y = r.y + r.h / 2;
+        bool clip = item->kind == W95_TIMELINE_CLIP;
+        int right = w95_time_x(r, view->visible, end);
+        s_w95_rect rect = {x, r.y + pad, w95_max(1, right - x), r.h - 2 * pad};
+
+        if(clip){
+            w95_box(ctx, rect, color, 0, ctx->style.border_color, ctx->style.border, ctx->style.widget_radius, W95_CORNER_ALL);
+
+            if(item->label){
+                w95_widget_run(ctx, w95_inset_xy(rect, radius, 0), item->label, strlen(item->label), W95_LEFT, ctx->style.selection_text, ctx->disabled);
+            }
+        }else{
+            double center = r.x + w95_axis_fraction(view->visible, item->start) * r.w;
+            int marker = item->kind == W95_TIMELINE_KEY ? W95_MARKER_DIAMOND : W95_MARKER_DOWN;
+            w95_screen_marker(ctx, (s_w95_point){center, y}, color, (float)radius, marker);
+
+            if(!isfinite(center) || center < INT_MIN / 2 || center > INT_MAX / 2){
+                continue;
+            }
+
+            x = (int)round(center);
+            rect = (s_w95_rect){x - radius, y - radius, 2 * radius + 1, 2 * radius + 1};
+        }
+
+        if(selected){
+            w95_outline(ctx, rect, ctx->style.selection_text);
+        }
+
+        if(w95_contains(r, mx, my) && w95_contains(rect, mx, my)){
+            int grip = w95_min(radius, rect.w / 3);
+            pointed = i;
+            mode = W95_TIME_MOVE;
+
+            if(clip && mx - x < grip && item->start >= view->visible.min){
+                mode = W95_TIME_LEFT;
+            }else if(clip && right - mx <= grip && end <= view->visible.max){
+                mode = W95_TIME_RIGHT;
+            }
+        }
+    }
+
+    w95_pop_clip(ctx);
+
+    if(pointed < 0){
+        return 0;
+    }
+
+    const s_w95_time_item *hit = &track->items[pointed];
+    bool editable = !view->read_only && !hit->locked;
+
+    if(editable && mode != W95_TIME_MOVE && w95_widget_under_mouse(ctx, r)){
+        w95_set_cursor(ctx, W95_CURSOR_SIZE_X);
+    }
+    if(!pressed){
+        return 0;
+    }
+
+    drag->mode = editable ? mode : W95_TIME_IDLE;
+    drag->track = row;
+    drag->index = pointed;
+    drag->id = hit->id;
+    drag->original = (s_w95_range){hit->start, w95_time_end(hit)};
+    view->selected = hit->id;
+
+    if(view->selection){
+        w95_selection_set(view->selection, hit->id, ctx->input.ctrl);
+    }
+
+    return W95_TIMELINE_SELECTION;
+}
+
+/*========================================================================*/
+
+static int w95_time_next(const s_w95_time_track *tracks, int count, int i){
+    int next = i + 1;
+
+    if(tracks[i].folded){
+        while(next < count && tracks[next].depth > tracks[i].depth){
+            ++next;
+        }
+    }
+
+    return next;
+}
+
+/*========================================================================*/
+
+static void w95_time_ruler(s_w95 *ctx, const s_w95_timeline *view, s_w95_rect body, int height){
+    double ticks[100];
+    s_w95_axis axis = {.label = view->units};
+    int target = body.w / w95_max(1, w95_text_width(ctx, "00.000 s") + ctx->style.padding);
+    size_t count = w95_plot_ticks(axis, view->visible, target, ticks, sizeof(ticks) / sizeof(*ticks));
+    int prior = body.x;
+
+    for(size_t i = 0; i < count; ++i){
+        int x = w95_time_x(body, view->visible, ticks[i]);
+        w95_fill(ctx, (s_w95_rect){x, body.y, 1, body.h}, ctx->style.plot_grid);
+        char text[64];
+
+        if(x >= prior && w95_plot_tick_label(&axis, view->visible, ticks[i], text, sizeof(text))){
+            w95_text(ctx, x, body.y + (height - w95_font_line(ctx)) / 2, text, ctx->style.text);
+            prior = w95_coord((int64_t)x + w95_text_width(ctx, text) + ctx->style.padding);
+        }
+    }
+
+    if(w95_range_valid(view->range)){
+        int left = w95_time_x(body, view->visible, view->range.min);
+        int right = w95_time_x(body, view->visible, view->range.max);
+        s_w95_color fill = w95_tint_mix(ctx->style.selection, ctx->style.field, .75f);
+        w95_fill(ctx, (s_w95_rect){left, body.y + height, right - left, body.h - height}, fill);
+    }
+}
+
+/*========================================================================*/
+
+unsigned w95_timeline(s_w95 *ctx, const char *label, s_w95_timeline *view, s_w95_time_track *tracks, int count){
+    if(!ctx || !label || !view || count < 0 || (count && !tracks) || !w95_range_valid(view->visible) || !isfinite(view->visible.max - view->visible.min)){
+        return 0;
+    }
+
+    int height = w95_max(1, w95_control_height(ctx));
+    s_w95_rect frame = w95_place_view(ctx, 0, height * 6);
+    s_w95_id id = w95_id(ctx, label);
+    s_w95_time_drag *drag = w95_state(ctx, id, sizeof(*drag));
+    const s_w95_input *in = &ctx->input;
+    s_w95_viewport vp = w95_viewport_input(ctx, id, frame, in->pressed[W95_MOUSE_MIDDLE] ? W95_MOUSE_MIDDLE : W95_MOUSE_LEFT, true);
+    s_w95_rect bounds = w95_inset(frame, w95_max(ctx->style.border, ctx->style.bevel));
+    int header = w95_min(bounds.w / 2, view->header_width > 0 ? view->header_width : height * 5);
+    s_w95_rect body = {bounds.x + header, bounds.y, bounds.w - header, bounds.h};
+
+    if(!drag || body.w <= 0 || body.h <= height || !w95_push_clip(ctx, frame)){
+        return 0;
+    }
+
+    int mx = in->mx;
+    int my = in->my;
+    bool press = vp.action.pressed;
+    bool keys = vp.action.focused && !vp.action.disabled;
+    unsigned result = 0;
+    int rows = count;
+
+    if(view->hierarchy){
+        rows = 0;
+
+        for(int i = 0; i < count; i = w95_time_next(tracks, count, i)){
+            ++rows;
+        }
+    }
+
+    if(vp.wheel){
+        if(in->ctrl){
+            double fixed = w95_time_at(body, view->visible, w95_max(body.x, mx));
+            double factor = exp2(-w95_clamp(vp.wheel, -64, 64) / 4.0);
+            s_w95_range next = {fixed + (view->visible.min - fixed) * factor, fixed + (view->visible.max - fixed) * factor};
+
+            if(w95_range_valid(next) && isfinite(next.max - next.min)){
+                view->visible = next;
+            }
+        }else{
+            view->first = w95_coord((int64_t)view->first - vp.wheel);
+        }
+
+        result |= W95_TIMELINE_VIEW;
+    }
+
+    if(keys && (in->key[W95_KEY_LEFT] || in->key[W95_KEY_RIGHT])){
+        double step = view->snap > 0 ? view->snap : (view->visible.max - view->visible.min) / body.w;
+        double next = view->playhead + (in->key[W95_KEY_LEFT] ? -step : step);
+
+        if(isfinite(next)){
+            view->playhead = next;
+            result |= W95_TIMELINE_TIME;
+        }
+    }
+
+    bool pan = press && in->pressed[W95_MOUSE_MIDDLE];
+    bool point = press && !pan && !in->shift;
+
+    if((keys && in->key[W95_KEY_SPACE]) || (point && mx < body.x && my < bounds.y + height)){
+        view->playing = !view->playing;
+        result |= W95_TIMELINE_TIME;
+    }
+
+    double now = w95_time_at(body, view->visible, mx);
+
+    if(press){
+        *drag = (s_w95_time_drag){.anchor = now, .original = view->visible, .x = mx};
+
+        if(pan){
+            drag->mode = W95_TIME_PAN;
+        }else if(mx >= body.x){
+            drag->mode = in->shift ? W95_TIME_RANGE : W95_TIME_SEEK;
+        }
+    }
+
+    if(!press && (vp.action.held || vp.action.released) && !vp.action.disabled){
+        if(drag->mode == W95_TIME_PAN){
+            double span = drag->original.max - drag->original.min;
+            double offset = ((double)drag->x - mx) / body.w * span;
+            s_w95_range next = {drag->original.min + offset, drag->original.max + offset};
+
+            if(w95_range_valid(next) && isfinite(next.max - next.min)){
+                view->visible = next;
+                result |= W95_TIMELINE_VIEW;
+            }
+        }else if(drag->mode >= W95_TIME_MOVE){
+            result |= w95_time_apply(view, tracks, count, *drag, now);
+        }
+    }
+
+    w95_frame(ctx, frame, ctx->style.field, ctx->style.widget_radius, true);
+    view->first = w95_clamp(view->first, 0, w95_max(0, rows - (body.h - height) / height));
+    int start = view->first;
+
+    if(view->hierarchy){
+        start = 0;
+
+        for(int i = 0; i < view->first; ++i){
+            start = w95_time_next(tracks, count, start);
+        }
+    }
+
+    if(w95_push_clip(ctx, body)){
+        w95_time_ruler(ctx, view, body, height);
+        w95_pop_clip(ctx);
+    }
+
+    s_w95_rect left = {bounds.x, bounds.y, header, height};
+    char transport[80];
+    snprintf(transport, sizeof(transport), "%s   %s", view->playing ? "Pause" : "Play", view->units ? view->units : "");
+    w95_frame(ctx, left, ctx->style.face, ctx->style.button_radius, view->playing);
+    w95_widget_run(ctx, left, transport, strlen(transport), W95_CENTER, ctx->style.text, vp.action.disabled);
+
+    for(int i = start; i < count; i = view->hierarchy ? w95_time_next(tracks, count, i) : i + 1){
+        left.y = w95_coord((int64_t)left.y + height);
+
+        if(left.y >= (int64_t)body.y + body.h){
+            break;
+        }
+
+        s_w95_time_track *track = tracks + i;
+        bool branch = view->hierarchy && i + 1 < count && tracks[i + 1].depth > track->depth;
+        int depth = view->hierarchy ? w95_max(0, track->depth) : 0;
+        int indent = w95_min(header, w95_coord((int64_t)depth * ctx->style.tree_indent + ctx->style.padding));
+        s_w95_rect name = {left.x + indent, left.y, header - indent, height};
+        w95_fill(ctx, left, ctx->style.face);
+
+        if(branch){
+            int d = w95_min(name.w, ctx->style.check_size);
+            w95_arrow(ctx, (s_w95_rect){name.x, name.y, d, height}, track->folded, !track->folded, ctx->style.text);
+            name.x += d;
+            name.w -= d;
+
+            if(point && w95_contains(left, mx, my)){
+                track->folded = !track->folded;
+                result |= W95_TIMELINE_VIEW;
+            }
+        }
+
+        if(track->label){
+            w95_widget_run(ctx, name, track->label, strlen(track->label), W95_LEFT, ctx->style.text, vp.action.disabled);
+        }
+
+        s_w95_rect row = {body.x, left.y, body.w, height};
+        w95_fill(ctx, (s_w95_rect){row.x, row.y, row.w, 1}, ctx->style.plot_grid);
+
+        if(w95_overlaps(row, ctx->clip)){
+            result |= w95_time_row(ctx, view, track, i, row, drag, point);
+        }
+    }
+
+    if((press || vp.action.held || vp.action.released) && !vp.action.disabled && isfinite(now)){
+        if(drag->mode == W95_TIME_SEEK){
+            view->playhead = w95_studio_snap(now, view->snap);
+            result |= W95_TIMELINE_TIME;
+        }else if(drag->mode == W95_TIME_RANGE){
+            double a = w95_studio_snap(drag->anchor, view->snap);
+            double b = w95_studio_snap(now, view->snap);
+            view->range = (s_w95_range){fmin(a, b), fmax(a, b)};
+            result |= W95_TIMELINE_SELECTION;
+        }
+    }
+
+    if(view->playhead >= view->visible.min && view->playhead <= view->visible.max){
+        int x = w95_time_x(body, view->visible, view->playhead);
+        w95_fill(ctx, (s_w95_rect){x, body.y, w95_max(1, ctx->style.focus_width), body.h}, ctx->style.accent);
+    }
+
+    if(vp.action.focused){
+        w95_focus_ring(ctx, bounds);
+    }
+
+    w95_pop_clip(ctx);
+
+    return result;
+}
+
+#endif
 
 /*========================================================================*/
 

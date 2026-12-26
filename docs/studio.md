@@ -71,3 +71,72 @@ visible step. A workflow with no visible step returns `W95_WIZARD_INVALID`.
 `W95_WIZARD_INVALID` without advancing. Back, Skip and Cancel bypass validation.
 Cancel leaves the draft intact. Applications decide when to persist or
 discard it and how to explain a validation failure.
+
+## Timeline
+
+Give `w95_timeline` an increasing finite `visible` interval and stable
+nonzero item IDs. Store all times in one unit. The string `units` labels
+the transport control. For clips, supply a finite end greater than start.
+Events and keys use only start. Each call borrows the track and item arrays.
+Keep the row, index and ID stable during a drag. A replacement ID, a locked
+item or a read-only view prevents changes to that item. View controls remain
+available in read-only mode.
+
+- Click Play or press Space. The host calls `w95_timeline_advance` with elapsed
+  time multiplied by the desired rate. Negative rates run backwards. When
+  `loop` is set and `range` has positive width, time wraps in the half-open
+  interval. Schedule frames while playing.
+- Click the ruler or empty space to seek. Arrow keys move by `snap` units or
+  one screen pixel when snapping is off. Shift-drag sets the time range.
+  Middle-drag pans. Ctrl+wheel zooms about the cursor. Wheel scrolls rows.
+- Drag an item to move it. Drag near a clip edge to change that endpoint.
+  A positive `snap` rounds edited times to multiples of the step. Supply
+  `selection` to share a caller-owned `s_w95_selection` across views and use
+  Ctrl+click to toggle individual IDs. A drag edits only the grabbed item.
+  The return mask distinguishes view, time, selection and item edits.
+- Set `hierarchy` for preorder rows with zero-based depths. Click a parent
+  header to fold or unfold it. Hierarchical mode scans track headers to
+  resolve visible rows. Flat mode starts directly at `first`. The draw
+  callback runs in a clipped visible track before the item pass.
+- Set a track's `ordered` flag only for sorted, nonoverlapping items. This
+  enables binary search and stops drags at neighboring items. Unordered
+  tracks allow overlaps and scan all items in visible rows.
+
+## Curve editing
+
+`w95_plot_curve(ctx, series, &curve)` registers an item inside a normal plot.
+Pass several items for multiple curves. Standard fit, pan, zoom, legends,
+linked ranges and axis transforms still apply. The label, item style,
+picking and navigation use the plot engine. Use manual ranges for editing a
+curve whose changing bounds would otherwise keep rescaling the plot.
+The return value reports registration. Drag and keyboard edits take effect
+at `w95_plot_end`. Submit `w95_curve_fields` afterwards for double-precision
+edits to the selected knot. Keep the curve and knots alive through plot end.
+
+- Validate imported knots once with `w95_curve_valid` before using the
+  binary-search evaluator. Coordinates and tangents must be finite, and X
+  must be strictly increasing. `w95_curve_eval` clamps to endpoint values.
+  It returns NaN for missing data, an unknown mode or a nonfinite query.
+  Keep differences and derivatives representable in double precision.
+- Step interpolation holds the previous ordinate until the next knot.
+  Linear uses a straight segment. Cubic Bézier places the two handle X
+  coordinates one third of the segment width from each end. Incoming and
+  outgoing values are signed Y offsets from their respective knots.
+  Hermite uses derivatives dy/dx. The interpolating spline is piecewise
+  cubic with centered secant slopes and one-sided endpoint derivatives.
+- Set `increasing` for nondecreasing data. Edits are limited by neighboring
+  values and control ordinates are projected onto an ordered polygon
+  to prevent overshoot. `x_limits` and `y_limits` constrain knot movements
+  only when their endpoints increase. Positive snap steps round edits.
+  Axis locks constrain positions. Read-only mode disables all edits.
+  A proposed X that would reorder knots leaves that coordinate unchanged.
+- Click a diamond to select it. Drag square handles for Bézier and Hermite
+  tangents. Use arrows to nudge a focused handle. `w95_curve_edit` performs
+  the same checks as both editors. Its optional `changed` callback receives
+  the index and both knot values for undo recording. Coalesce successive
+  edits during mouse capture. Do not change the array or its length from
+  this callback.
+- Plot submission validates the knot sequence. Fit includes the cubic
+  control hull. Display sampling is bounded by the visible horizontal span
+  in transformed pixels plus knot count. For measurements call the evaluator.
+  On log axes only positive coordinates are displayable.

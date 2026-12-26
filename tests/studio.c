@@ -98,12 +98,144 @@ static void test_modern(s_w95 *ctx){
 
 /*========================================================================*/
 
+static void curve_changed(int index, s_w95_knot before, s_w95_knot after, void *user){
+    assert(index == 1);
+    assert(before.point.x != after.point.x || before.point.y != after.point.y);
+    ++*(int *)user;
+}
+
+/*========================================================================*/
+
+static void test_curves(s_w95 *ctx){
+    int edits = 0;
+    s_w95_knot knots[] = {
+        {.point = {0, 0}, .outgoing = 1},
+        {.point = {1, 1}, .incoming = 0},
+        {.point = {2, 2}}
+    };
+    s_w95_curve c = {.knots = knots, .count = 3, .selected = -1, .changed = curve_changed, .user = &edits};
+    assert(w95_curve_valid(&c));
+    assert(w95_curve_eval(&c, .5) == .5 && w95_curve_eval(&c, 3) == 2);
+    c.interpolation = W95_CURVE_STEP;
+    assert(w95_curve_eval(&c, .5) == 0 && w95_curve_eval(&c, 1) == 1);
+    c.interpolation = W95_CURVE_BEZIER;
+    assert(w95_curve_eval(&c, .5) == .875);
+    c.interpolation = W95_CURVE_HERMITE;
+    assert(fabs(w95_curve_eval(&c, .5) - .625) < 1e-12);
+    c.interpolation = W95_CURVE_SPLINE;
+    assert(fabs(w95_curve_eval(&c, .5) - .5) < 1e-12);
+    c.interpolation = W95_CURVE_HERMITE;
+    knots[0].outgoing = 20;
+    c.increasing = true;
+    double previous = 0;
+
+    for(int i = 0; i <= 200; ++i){
+        double y = w95_curve_eval(&c, .01 * i);
+        assert(y >= previous && y <= 2);
+        previous = y;
+    }
+
+    c.snap = (s_w95_point){.25, .25};
+    c.y_limits = (s_w95_range){0, 1.75};
+    assert(w95_curve_edit(&c, 1, (s_w95_knot){.point = {1.33, 3}}));
+    assert(knots[1].point.x == 1.25 && knots[1].point.y == 1.75 && edits == 1);
+    knots[1].lock_x = true;
+    c.read_only = true;
+    assert(!w95_curve_edit(&c, 1, (s_w95_knot){.point = {.5, 1}}));
+    c.read_only = false;
+    assert(w95_curve_edit(&c, 1, (s_w95_knot){.point = {.5, 1}}));
+    assert(knots[1].point.x == 1.25 && knots[1].point.y == 1 && edits == 2);
+    c.interpolation = W95_CURVE_LINEAR;
+    int x = 0;
+    int y = 0;
+
+    for(int i = 0; i < 6; ++i){
+        s_w95_input input = {.mx = x, .my = y + (i >= 3 ? 36 : 0), .pressed = {i == 2}, .down = {i == 2 || i == 3}, .released = {i == 4}};
+        w95_begin_frame(ctx, 600, 400, &input);
+        test_layout_fixture(ctx, (s_w95_rect){0, 0, 600, 400});
+        assert(w95_plot_begin(ctx, "Curve", W95_PLOT_NO_LEGEND));
+        s_w95_axis axis = {.range = {0, 2}, .flags = W95_AXIS_MANUAL};
+        w95_plot_axis(ctx, false, 0, axis);
+        w95_plot_axis(ctx, true, 0, axis);
+        assert(w95_plot_curve(ctx, (s_w95_series){.label = "C"}, &c));
+        w95_plot_end(ctx);
+
+        if(i == 1){
+            double px, py;
+            assert(w95_plot_pixels(ctx, knots[1].point, &px, &py));
+            x = (int)round(px);
+            y = (int)round(py);
+        }
+
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    assert(c.selected == 1 && knots[1].point.x == 1.25 && knots[1].point.y < 1 && edits == 3);
+    knots[1].point.x = 0;
+    assert(!w95_curve_valid(&c) && isnan(w95_curve_eval(&c, NAN)));
+}
+
+/*========================================================================*/
+
+static unsigned submit_timeline(s_w95 *ctx, s_w95_timeline *view, s_w95_time_track *tracks, s_w95_input input){
+    w95_begin_frame(ctx, 700, 400, &input);
+    test_layout_fixture(ctx, (s_w95_rect){0, 0, 600, 240});
+    unsigned result = w95_timeline(ctx, "Motion", view, tracks, 2);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx));
+
+    return result;
+}
+
+/*========================================================================*/
+
+static void test_timeline(s_w95 *ctx){
+    uint64_t ids[4];
+    s_w95_selection selection = {.ids = ids, .capacity = 4};
+    s_w95_timeline view = {.visible = {0, 10}, .range = {2, 5}, .snap = .5, .hierarchy = true, .header_width = 100, .selection = &selection};
+    s_w95_time_item items[] = {
+        {.id = 4, .start = 1, .end = 3, .kind = W95_TIMELINE_CLIP},
+        {.id = 5, .start = 5, .kind = W95_TIMELINE_KEY}
+    };
+    s_w95_time_track tracks[] = {
+        {.label = "Root", .items = items, .count = 2, .ordered = true},
+        {.label = "Child", .depth = 1}
+    };
+    int y = w95_control_height(ctx) * 3 / 2;
+    assert(!submit_timeline(ctx, &view, tracks, (s_w95_input){0}));
+    unsigned action = submit_timeline(ctx, &view, tracks, (s_w95_input){.mx = 200, .my = y, .pressed = {true}, .down = {true}});
+    assert(action & W95_TIMELINE_SELECTION);
+    assert(view.selected == 4 && w95_selection_has(&selection, 4));
+    action = submit_timeline(ctx, &view, tracks, (s_w95_input){.mx = 250, .my = y, .released = {true}});
+    assert((action & W95_TIMELINE_EDIT) && items[0].start == 2 && items[0].end == 4);
+    view.read_only = true;
+    submit_timeline(ctx, &view, tracks, (s_w95_input){.mx = 250, .my = y, .pressed = {true}, .down = {true}});
+    action = submit_timeline(ctx, &view, tracks, (s_w95_input){.mx = 200, .my = y, .released = {true}});
+    assert(!(action & W95_TIMELINE_EDIT) && items[0].start == 2);
+    submit_timeline(ctx, &view, tracks, (s_w95_input){.mx = 350, .my = y, .ctrl = true, .pressed = {true}, .down = {true}});
+    submit_timeline(ctx, &view, tracks, (s_w95_input){.mx = 350, .my = y, .released = {true}});
+    assert(selection.count == 2);
+    action = submit_timeline(ctx, &view, tracks, (s_w95_input){.mx = 350, .my = y, .wheel_y = 1, .ctrl = true});
+    assert((action & W95_TIMELINE_VIEW) && view.visible.min > 0 && view.visible.max < 10);
+    view.playing = true;
+    view.loop = true;
+    view.playhead = 4.5;
+    assert(w95_timeline_advance(&view, 7) && view.playhead == 2.5);
+    assert(w95_timeline_advance(&view, -1) && view.playhead == 4.5);
+    assert(!w95_timeline_advance(&view, NAN));
+}
+
+/*========================================================================*/
+
 int main(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
     test_transitions(ctx);
     test_wizard(ctx);
     test_modern(ctx);
+    test_curves(ctx);
+    test_timeline(ctx);
     w95_destroy(ctx);
     puts("studio tests passed");
 
