@@ -1,6 +1,7 @@
 # Rendering performance and zoom
 
 This page describes the earlier renderer work already present in `f02dbc3`. See the [framework review](framework-review.md) for a separate comparison against that revision.
+
 The largest 3D gain was on the edged mesh at 32×. A fresh CPU redraw fell from **70.786 to 25.837 ms**. On the lit surface at 100,000× it fell from **18.283 to 13.506 ms**. Both cases used the same viewport, triangles, color scale, lighting and depth precision as the baseline.
 
 [Reproduce the measurements](#reproduction) · [3D](#fresh-3d-renders) · [2D](#plots-and-canvas) · [Images and layers](#images-and-layers) · [Widgets and themes](#widgets-and-themes) · [Validation](#validation-and-limits)
