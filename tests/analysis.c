@@ -545,6 +545,7 @@ typedef struct{
     size_t bytes;
     size_t allocations;
     size_t outstanding;
+    size_t fail;
     uint8_t rgba[256 * 128 * 4];
 } s_waterfall_bench;
 
@@ -552,10 +553,15 @@ typedef struct{
 
 static void *bench_allocate(void *user, size_t bytes){
     s_waterfall_bench *bench = user;
+    ++bench->allocations;
+
+    if(bench->fail == bench->allocations){
+        return NULL;
+    }
+
     void *p = malloc(bytes);
 
     if(p){
-        ++bench->allocations;
         ++bench->outstanding;
     }
 
@@ -570,6 +576,48 @@ static void bench_release(void *user, void *p){
     if(p){
         --bench->outstanding;
         free(p);
+    }
+}
+
+/*========================================================================*/
+
+static void test_isosurface_storage(void){
+    enum{
+        SIDE = 6,
+        COUNT = SIDE * SIDE * SIDE
+    };
+
+    static s_waterfall_bench pool;
+    float samples[COUNT];
+    s_w95_volume volume = {.samples = {.data = samples, .count = COUNT, .type = W95_F32}, .nx = SIDE, .ny = SIDE, .nz = SIDE,
+        .origin = {-.5, -.5, -.5}, .spacing = {1, 2, 3}, .revision = 1};
+
+    for(size_t i = 0; i < COUNT; ++i){
+        samples[i] = (float)sin(i * 12.764);
+    }
+
+    for(size_t fail = 1; fail <= 12; ++fail){
+        pool.fail = fail;
+        pool.allocations = 0;
+        s_w95_isosurface surface = {.allocator = {&pool, bench_allocate, bench_release}};
+
+        if(!w95_isosurface(&surface, &volume, .25)){
+            assert(w95_isosurface(&surface, &volume, .25));
+        }
+
+        size_t allocations = pool.allocations;
+        assert(w95_isosurface(&surface, &volume, .25) && surface.reused);
+        assert(pool.allocations == allocations && surface.data.count && surface.data.count % 3 == 0);
+
+        for(size_t i = 0; i < surface.data.count; ++i){
+            s_w95_point3 p = surface.data.points[i];
+            s_w95_point3 normal = surface.normals[i];
+            assert(p.x >= -.5 && p.x <= 4.5 && p.y >= -.5 && p.y <= 9.5 && p.z >= -.5 && p.z <= 14.5);
+            assert(fabs(hypot(hypot(normal.x, normal.y), normal.z) - 1) < 1e-10);
+        }
+
+        w95_isosurface_free(&surface);
+        assert(!pool.outstanding);
     }
 }
 
@@ -653,6 +701,7 @@ int main(int argc, char **argv){
     test_statistics();
     test_history();
     test_volume();
+    test_isosurface_storage();
     test_registration();
     test_measurement();
     test_flow_and_contours();
