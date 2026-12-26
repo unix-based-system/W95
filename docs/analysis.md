@@ -1,0 +1,48 @@
+# Scientific analysis
+
+Define `W95_NO_ANALYSIS` consistently in all translation units to omit the new analysis functions. They use caller-owned data and workspace. Do not overlap inputs and writable outputs. An unsuccessful calculation can leave partial results in output arrays. Use results only on success.
+
+## Process control
+
+```c
+double means[25], ranges[25];
+s_w95_spc chart;
+s_w95_spc_config config = {.kind = W95_SPC_XBAR_R, .subgroup = 4, .baseline = 20};
+
+if(w95_spc(w95_values(readings, 100), config, means, ranges, 25, &chart)){
+    if(w95_plot_begin(ctx, "Bath temperature", W95_PLOT_NEAREST)){
+        w95_plot_control(ctx, (s_w95_series){.label = "Mean"}, w95_xy(NULL, means, chart.count),
+                         chart.location.center, chart.location.limits, (s_w95_range){NAN, NAN});
+        w95_plot_end(ctx);
+    }
+}
+```
+
+Submit a second plot with `ranges` and `chart.spread` to check dispersion. The first 20 groups estimate control limits in this example. All 25 appear on the chart. Set `baseline` to zero to estimate from all groups. Require at least two complete baseline groups. Use more for reliable inference. All observations must be finite. Missing observations or incomplete groups reject the calculation so observations never silently shift into a different subgroup. Output capacity is measured in groups.
+
+| Kind | Input and subgroup | Estimates |
+| --- | --- | --- |
+| `W95_SPC_INDIVIDUALS` | One value per group, subgroup 0 or 1 | X and absolute two-point moving range. The first range is NaN. Within-process sigma is mean moving range divided by 1.128. |
+| `W95_SPC_XBAR_R` | Consecutive groups of 2–10 readings | Mean and range. Sigma uses mean range divided by d2. Dispersion limits use d3 times sigma. Normal range factors are rounded to three decimals. |
+| `W95_SPC_XBAR_S` | Consecutive groups of at least two readings | Mean and sample standard deviation. Sigma uses mean deviation divided by c4, calculated from the gamma ratio with an asymptotic expansion above 1001 readings. |
+| `W95_SPC_P`, `W95_SPC_NP` | One nonnegative integer count of defective units per group of `subgroup` units | Fraction defective or count defective, using binomial variation. Counts cannot exceed group size. |
+| `W95_SPC_C`, `W95_SPC_U` | One nonnegative integer count of defects per equal exposure. For C set subgroup to 0 or 1. For U supply units per group. | Count or count per unit, using Poisson variation. |
+
+For attributes, pass NULL for spread. Varying exposure is unsupported. Subgroup and exposure are limited to one billion. The default `multiplier` is three standard errors on each side of the center. Attribute and dispersion limits respect their physical lower bound of zero. Binomial upper limits respect the group size or fraction bound. Attribute limits use a normal approximation that can be poor with rare events or small groups. Verify independence, rational subgrouping and an appropriate distribution. Check dispersion and special causes before fixing the baseline. Control limits estimate routine variation. Supply engineering specification limits separately to the plot when they apply to the statistic shown.
+
+`w95_spc_signals` accepts calculated or manual limits and fills one byte per value. Bits identify a value strictly outside limits, a run strictly on one side of center, and a strictly increasing or decreasing trend. Lengths count observations. Zero disables a run or trend test. A nonfinite value resets sequences and cannot signal. The bit marks each observation completing a rule. Combining rules increases the false alarm rate.
+
+`w95_spc_capability` requires a variable chart with at least 50 baseline observations, positive finite within and overall standard deviations, ordered two-sided specifications, and explicit caller confirmation that stability, independence, subgroup selection, sample size and normality are appropriate. The library cannot establish those assumptions. Cp and Cpk use within-process sigma. Pp and Ppk use overall baseline sample deviation. Cp and Pp compare specification width with six standard deviations. Cpk and Ppk use the nearer signed margin divided by three standard deviations. Negative values indicate a mean outside specification.
+
+See the NIST engineering handbook on [subgroup charts](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc321.htm), [individuals](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc322.htm), [attributes](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc33.htm) and [capability](https://www.itl.nist.gov/div898/handbook/pmc/section1/pmc16.htm).
+
+## Distributions and association
+
+- `w95_summarize` skips nonfinite values. `w95_mean_interval` takes its result with at least two observations and a caller-supplied positive critical value. Use the Student t quantile at 1 − α/2 with n − 1 degrees of freedom for independent normal observations. The half-width is critical value times sample standard deviation divided by √n.
+- `w95_quantile` interpolates sorted data at fraction × (n − 1), including the median at 0.5. As with ROI percentiles the caller guarantees sorted finite input.
+- `w95_qq` checks ascending finite arrays and writes XY pairs for `W95_SCATTER`. Equal-sized inputs use order statistics directly when the point count matches. Otherwise the fractions are (i + 0.5) / points. Pass NULL and zero for the reference to generate normal probability coordinates by bisection of the standard normal CDF.
+- `w95_regression` uses centered online sums for ordinary least squares with intercept and Pearson correlation. At least two finite pairs with nonconstant X are required. Constant Y gives a constant line and undefined correlation (NaN). Use the correlation for each column pair in a heatmap. A linear fit does not establish a causal relationship.
+
+## Rolling plots
+
+Initialize an `s_w95_history_buffer` with `data` pointing to rows × channels doubles, and set `rows` and `channels` to their capacities. Each successful `w95_history_append` copies one complete row, overwriting the oldest when full. A paused buffer rejects appends. A channel from `w95_history_view` is an ordinary chronological numeric view, usable with time-series reduction and statistics. `w95_plot_waterfall` uses the ring directly as a heatmap with oldest samples at the top. Pass time and frequency bounds as the low and high corners and format axes with the usual plot API. Supply an explicit color range for predictable scale or zero for a fresh scan. Presentation still draws visible cells each frame. Keep the ring unchanged through plot end. The application handles synchronization and acquisition timing. Run `make bench-history` to time append operations independently of rendering.

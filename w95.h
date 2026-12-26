@@ -3653,6 +3653,84 @@ typedef struct{
 s_w95_summary w95_summarize(s_w95_values values);
 int w95_hist_bin(double value, s_w95_range domain, int bins);
 
+#ifndef W95_NO_ANALYSIS
+
+typedef enum{
+    W95_SPC_INDIVIDUALS,
+    W95_SPC_XBAR_R,
+    W95_SPC_XBAR_S,
+    W95_SPC_P,
+    W95_SPC_NP,
+    W95_SPC_C,
+    W95_SPC_U
+} e_w95_spc;
+
+typedef struct{
+    e_w95_spc kind;
+    size_t subgroup;
+    size_t baseline;
+    double multiplier;
+} s_w95_spc_config;
+
+typedef struct{
+    double center;
+    s_w95_range limits;
+} s_w95_control_limits;
+
+typedef struct{
+    size_t count;
+    s_w95_control_limits location;
+    s_w95_control_limits spread;
+    double within;
+    s_w95_summary baseline;
+} s_w95_spc;
+
+typedef struct{
+    double cp;
+    double cpk;
+    double pp;
+    double ppk;
+} s_w95_capability;
+
+enum{
+    W95_SPC_OUTSIDE = 1u,
+    W95_SPC_RUN = 2u,
+    W95_SPC_TREND = 4u
+};
+
+//<----- supply one output per subgroup. attribute charts use one count per equal exposure.
+bool w95_spc(s_w95_values samples, s_w95_spc_config config, double *location, double *spread, size_t capacity, s_w95_spc *out);
+bool w95_spc_signals(s_w95_values values, s_w95_control_limits control, size_t run, size_t trend, uint8_t *signals, size_t capacity);
+bool w95_spc_capability(const s_w95_spc *chart, s_w95_range specification, bool assumptions_verified, s_w95_capability *out);
+
+typedef struct{
+    size_t count;
+    double slope;
+    double intercept;
+    double correlation;
+} s_w95_regression;
+
+bool w95_regression(s_w95_xy data, s_w95_regression *out);
+bool w95_mean_interval(s_w95_summary sample, double critical, s_w95_range *interval);
+double w95_quantile(const double *sorted, size_t count, double fraction);
+//<----- pass an empty reference for standard normal quantiles. both inputs must be sorted.
+bool w95_qq(const double *samples, size_t count, const double *reference, size_t reference_count, double *x, double *y, size_t points);
+
+typedef struct{
+    double *data;
+    size_t rows;
+    size_t channels;
+    size_t count;
+    size_t first;
+    bool paused;
+} s_w95_history_buffer;
+
+bool w95_history_append(s_w95_history_buffer *history, const double *row, size_t channels);
+s_w95_values w95_history_view(const s_w95_history_buffer *history, size_t channel);
+bool w95_plot_waterfall(s_w95 *ctx, s_w95_series series, const s_w95_history_buffer *history, s_w95_point low, s_w95_point high, s_w95_range colors);
+
+#endif
+
 #ifndef W95_NO_RESAMPLE
 
 //<----- scientific images borrow native data. the origin is the upper left edge.
@@ -38168,6 +38246,407 @@ int w95_hist_bin(double value, s_w95_range r, int bins){
     return w95_min(bins - 1, (int)(fraction * bins));
 }
 
+#if !defined(W95_NO_ANALYSIS) || !defined(W95_NO_RESAMPLE)
+
+/*========================================================================*/
+
+static double w95_sorted_quantile(const double *sorted, size_t count, double fraction){
+    if(!sorted || !count || count > SIZE_MAX / sizeof(double) || !(fraction >= 0 && fraction <= 1)){
+        return NAN;
+    }
+
+    double position = fraction * (count - 1);
+    size_t i = (size_t)position;
+
+    return i >= count - 1 ? sorted[count - 1] : w95_data_lerp(sorted[i], sorted[i + 1], position - i);
+}
+
+#endif
+
+#ifndef W95_NO_ANALYSIS
+
+/*========================================================================*/
+
+static bool w95_spc_limits(s_w95_control_limits *out, double center, double radius, double low, double high){
+    if(!isfinite(center) || !isfinite(radius) || radius < 0 || !isfinite(center - radius) || !isfinite(center + radius)){
+        return false;
+    }
+
+    *out = (s_w95_control_limits){center, {fmax(low, center - radius), fmin(high, center + radius)}};
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_spc(s_w95_values samples, s_w95_spc_config config, double *location, double *spread, size_t capacity, s_w95_spc *out){
+    bool individual = config.kind == W95_SPC_INDIVIDUALS;
+    bool attribute = config.kind >= W95_SPC_P;
+    bool fraction = config.kind == W95_SPC_P || config.kind == W95_SPC_U;
+    bool binomial = config.kind == W95_SPC_P || config.kind == W95_SPC_NP;
+    size_t n = config.subgroup;
+    size_t width = individual || attribute ? 1 : n;
+    double k = config.multiplier ? config.multiplier : 3.0;
+
+    if(!out || !location || (!attribute && !spread) || (unsigned)config.kind > W95_SPC_U || !(k > 0) || !isfinite(k)){
+        return false;
+    }
+    if(samples.capacity && samples.count > samples.capacity){
+        return false;
+    }
+    if(!width || (!individual && !attribute && n < 2) || (config.kind == W95_SPC_XBAR_R && n > 10) || n > 1000000000u){
+        return false;
+    }
+    if((individual || config.kind == W95_SPC_C) ? n > 1 : !n){
+        return false;
+    }
+
+    size_t groups = samples.count / width;
+    size_t base = config.baseline ? config.baseline : groups;
+
+    if(samples.count % width || base < 2 || base > groups || groups > capacity || groups > SIZE_MAX / sizeof(double)){
+        return false;
+    }
+
+    s_w95_spc chart = {.count = groups, .within = NAN, .spread = {NAN, {NAN, NAN}}};
+    s_w95_values baseline = samples;
+    baseline.count = width * base;
+    baseline.capacity = samples.capacity ? samples.capacity : samples.count;
+    chart.baseline = w95_summarize(baseline);
+
+    if(chart.baseline.count != baseline.count || !isfinite(chart.baseline.deviation)){
+        return false;
+    }
+
+    long double total = 0;
+
+    for(size_t i = 0; i < groups; ++i){
+        if(individual || attribute){
+            double value = w95_value_at(samples, i);
+
+            if(!isfinite(value) || (attribute && (value < 0 || value != floor(value) || (binomial && value > n)))){
+                return false;
+            }
+
+            location[i] = fraction ? value / n : value;
+
+            if(attribute){
+                continue;
+            }
+
+            spread[i] = i ? fabs(value - location[i - 1]) : NAN;
+
+            if(!i){
+                continue;
+            }
+        }else{
+            s_w95_values group = baseline;
+            group.count = width;
+            size_t start = samples.offset % group.capacity;
+            size_t delta = i * width;
+            group.offset = delta < group.capacity - start ? delta + start : delta - (group.capacity - start);
+            s_w95_summary summary = w95_summarize(group);
+
+            if(summary.count != width){
+                return false;
+            }
+
+            location[i] = summary.mean;
+            spread[i] = config.kind == W95_SPC_XBAR_R ? summary.max - summary.min : summary.deviation;
+        }
+
+        if(!isfinite(spread[i])){
+            return false;
+        }
+
+        if(i < base){
+            total += spread[i];
+        }
+    }
+
+    double center = chart.baseline.mean;
+    double radius;
+    double high = INFINITY;
+
+    if(attribute){
+        double variance = binomial ? center * fmax(0, 1 - center / n) : center;
+        radius = k * sqrt(variance);
+
+        if(fraction){
+            center /= n;
+            radius /= n;
+        }
+
+        if(binomial){
+            high = fraction ? 1 : (double)n;
+        }
+    }else{
+        double average = (double)(total / (base - (size_t)individual));
+        double spread_radius;
+
+        if(config.kind == W95_SPC_XBAR_S){
+            //<----- c4 via the log gamma ratio. use the asymptotic series for large groups.
+            double m = (double)n - 1;
+            double c4 = m > 1000 ? 1 - .25 / m + .03125 / (m * m) + .0390625 / (m * m * m) :
+                        sqrt(2 / m) * exp(lgamma(.5 * n) - lgamma(.5 * m));
+            chart.within = average / c4;
+            spread_radius = k * chart.within * sqrt(1 - c4 * c4);
+        }else{
+            //<----- normal range mean and standard deviation in units of sigma, n = 2..10.
+            static const double d2[] = {1.128, 1.693, 2.059, 2.326, 2.534, 2.704, 2.847, 2.970, 3.078};
+            static const double d3[] = {.853, .888, .880, .864, .848, .833, .820, .808, .797};
+            size_t index = individual ? 0 : n - 2;
+            chart.within = average / d2[index];
+            spread_radius = k * chart.within * d3[index];
+        }
+
+        if(!w95_spc_limits(&chart.spread, average, spread_radius, 0, INFINITY)){
+            return false;
+        }
+
+        radius = k * chart.within / sqrt((double)width);
+    }
+
+    if(!w95_spc_limits(&chart.location, center, radius, attribute ? 0 : -INFINITY, high)){
+        return false;
+    }
+
+    *out = chart;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_spc_signals(s_w95_values values, s_w95_control_limits control, size_t run, size_t trend, uint8_t *signals, size_t capacity){
+    if(!signals || !values.count || values.count > capacity || run == 1 || trend == 1 ||
+       !(control.limits.min <= control.center && control.center <= control.limits.max) || !isfinite(control.center)){
+        return false;
+    }
+
+    size_t above = 0, below = 0, rising = 0, falling = 0;
+    double previous = NAN;
+
+    for(size_t i = 0; i < values.count; ++i){
+        double v = w95_value_at(values, i);
+        signals[i] = 0;
+
+        if(!isfinite(v)){
+            above = below = rising = falling = 0;
+            previous = NAN;
+            continue;
+        }
+
+        above = v > control.center ? above + 1 : 0;
+        below = v < control.center ? below + 1 : 0;
+        rising = v > previous ? rising + 1 : 1;
+        falling = v < previous ? falling + 1 : 1;
+        previous = v;
+
+        if(v < control.limits.min || v > control.limits.max){
+            signals[i] |= W95_SPC_OUTSIDE;
+        }
+
+        if(run && (above >= run || below >= run)){
+            signals[i] |= W95_SPC_RUN;
+        }
+
+        if(trend && (rising >= trend || falling >= trend)){
+            signals[i] |= W95_SPC_TREND;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_spc_capability(const s_w95_spc *chart, s_w95_range specification, bool assumptions_verified, s_w95_capability *out){
+    if(!out || !chart || !assumptions_verified || chart->baseline.count < 50 || !w95_range_valid(specification)){
+        return false;
+    }
+
+    double within = chart->within;
+    double overall = chart->baseline.deviation;
+    double mean = chart->baseline.mean;
+
+    if(!(within > 0 && overall > 0) || !isfinite(within) || !isfinite(overall) || !isfinite(mean)){
+        return false;
+    }
+
+    double half = specification.max * .5 - specification.min * .5;
+    double margin = fmin(mean - specification.min, specification.max - mean);
+    s_w95_capability c = {half / within / 3, margin / within / 3, half / overall / 3, margin / overall / 3};
+
+    if(!isfinite(c.cp) || !isfinite(c.cpk) || !isfinite(c.pp) || !isfinite(c.ppk)){
+        return false;
+    }
+
+    *out = c;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_regression(s_w95_xy data, s_w95_regression *out){
+    if(!out || data.y.count < 2 || ((data.x.data || data.x.get) && data.x.count != data.y.count)){
+        return false;
+    }
+
+    long double x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+
+    for(size_t i = 0; i < data.y.count; ++i){
+        s_w95_point p = w95_xy_at(data, i);
+
+        if(!isfinite(p.x) || !isfinite(p.y)){
+            return false;
+        }
+
+        long double dx = p.x - x;
+        long double dy = p.y - y;
+        x += dx / (i + 1);
+        y += dy / (i + 1);
+        xx += dx * (p.x - x);
+        yy += dy * (p.y - y);
+        xy += dx * (p.y - y);
+    }
+
+    if(!(xx > 0) || !isfinite(xx) || !isfinite(yy)){
+        return false;
+    }
+
+    long double slope = xy / xx;
+    double intercept = (double)(y - slope * x);
+    double r = yy > 0 ? (double)(xy / sqrtl(xx) / sqrtl(yy)) : NAN;
+
+    if(!isfinite((double)slope) || !isfinite(intercept)){
+        return false;
+    }
+
+    *out = (s_w95_regression){data.y.count, (double)slope, intercept, yy > 0 ? fmin(1, fmax(-1, r)) : NAN};
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_mean_interval(s_w95_summary sample, double critical, s_w95_range *interval){
+    if(!interval || sample.count < 2 || !(sample.deviation >= 0 && critical > 0) || !isfinite(critical)){
+        return false;
+    }
+
+    double half = critical * (sample.deviation / sqrt((double)sample.count));
+
+    if(!isfinite(sample.mean - half) || !isfinite(sample.mean + half)){
+        return false;
+    }
+
+    *interval = (s_w95_range){sample.mean - half, sample.mean + half};
+
+    return true;
+}
+
+/*========================================================================*/
+
+double w95_quantile(const double *sorted, size_t count, double fraction){
+    return w95_sorted_quantile(sorted, count, fraction);
+}
+
+/*========================================================================*/
+
+bool w95_qq(const double *samples, size_t count, const double *reference, size_t reference_count, double *x, double *y, size_t points){
+    if(!samples || !count || !x || !y || !points || (reference_count && !reference) ||
+       points > SIZE_MAX / sizeof(double) || count > SIZE_MAX / sizeof(double) || reference_count > SIZE_MAX / sizeof(double)){
+        return false;
+    }
+
+    for(int j = 0; j < 2; ++j){
+        const double *a = j ? reference : samples;
+        size_t n = j ? reference_count : count;
+
+        for(size_t i = 0; i < n; ++i){
+            if(!isfinite(a[i]) || (i && a[i] < a[i - 1])){
+                return false;
+            }
+        }
+    }
+
+    for(size_t i = 0; i < points; ++i){
+        double p = (i + .5) / points;
+        y[i] = points == count ? samples[i] : w95_quantile(samples, count, p);
+
+        if(reference_count){
+            x[i] = points == reference_count ? reference[i] : w95_quantile(reference, reference_count, p);
+        }else{
+            double lo = -10, hi = 10;
+
+            for(int j = 0; j < 56; ++j){
+                double mid = .5 * (lo + hi);
+
+                if(.5 * erfc(-mid / sqrt(2.0)) < p){
+                    lo = mid;
+                }else{
+                    hi = mid;
+                }
+            }
+
+            x[i] = .5 * (lo + hi);
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_history_valid(const s_w95_history_buffer *h){
+    return h && h->data && h->channels && h->rows && h->rows <= SIZE_MAX / sizeof(double) / h->channels && h->first < h->rows && h->count <= h->rows;
+}
+
+/*========================================================================*/
+
+bool w95_history_append(s_w95_history_buffer *h, const double *row, size_t channels){
+    if(!row || !w95_history_valid(h) || h->paused || channels != h->channels){
+        return false;
+    }
+
+    size_t index = (h->first + h->count) % h->rows;
+    memmove(h->data + index * channels, row, channels * sizeof(double));
+
+    if(h->count == h->rows){
+        h->first = (h->first + 1) % h->rows;
+    }else{
+        ++h->count;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+s_w95_values w95_history_view(const s_w95_history_buffer *h, size_t channel){
+    if(!w95_history_valid(h) || channel >= h->channels){
+        return (s_w95_values){0};
+    }
+
+    return (s_w95_values){.data = h->data + channel, .count = h->count, .stride = h->channels * sizeof(double), .capacity = h->rows, .offset = h->first};
+}
+
+/*========================================================================*/
+
+bool w95_plot_waterfall(s_w95 *ctx, s_w95_series series, const s_w95_history_buffer *h, s_w95_point low, s_w95_point high, s_w95_range colors){
+    if(!w95_history_valid(h) || !h->count){
+        return false;
+    }
+
+    s_w95_values cells = {.data = h->data, .count = h->count * h->channels, .offset = h->first * h->channels, .capacity = h->rows * h->channels};
+
+    return w95_plot_heatmap(ctx, series, cells, h->count, h->channels, low, high, colors, false);
+}
+
+#endif
+
 typedef struct{
     e_w95_plot_kind kind;
     s_w95_xy data;
@@ -50742,14 +51221,7 @@ static bool w95_roi_contains(const s_w95_roi *roi, s_w95_point lo, s_w95_point h
 /*========================================================================*/
 
 double w95_roi_percentile(const double *sorted, size_t count, double percentile){
-    if(!sorted || !count || count > SIZE_MAX / sizeof(double) || !(percentile >= 0 && percentile <= 100)){
-        return NAN;
-    }
-
-    double pos = (percentile / 100) * (count - 1);
-    size_t i = (size_t)pos;
-
-    return i >= count - 1 ? sorted[count - 1] : w95_data_lerp(sorted[i], sorted[i + 1], pos - i);
+    return percentile >= 0 && percentile <= 100 ? w95_sorted_quantile(sorted, count, percentile / 100) : NAN;
 }
 
 /*========================================================================*/
