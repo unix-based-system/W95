@@ -461,6 +461,44 @@ static void test_assets(s_w95 *ctx){
 
 /*========================================================================*/
 
+static bool demo_row_begin(s_w95 *ctx, const char *label){
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y = {.preferred = w95_control_height(ctx), .policy = W95_SIZE_FIXED}});
+
+    if(!w95_panel_begin(ctx, label, 0)){
+        return false;
+    }
+
+    w95_layout_box(ctx, W95_LAYOUT_HBOX);
+
+    return true;
+}
+
+#include "../demos/demo_studio.h"
+
+/*========================================================================*/
+
+static void test_showcase(s_w95 *ctx){
+    for(int theme = 0; theme < W95_THEME_CUSTOM; ++theme){
+        assert(w95_theme_apply(ctx, theme));
+
+        for(int page = 0; page < 7; ++page){
+            demo_studio_state.page = page;
+
+            for(int i = 0; i < 6; ++i){
+                w95_begin_frame(ctx, 800, 500, &(s_w95_input){.time = i * .1});
+                demo_studio(ctx);
+                w95_end_frame(ctx);
+                assert(!w95_error(ctx));
+                assert(w95_draw_data(ctx).vertex_count);
+            }
+        }
+    }
+
+    demo_studio_destroy();
+}
+
+/*========================================================================*/
+
 int main(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
@@ -472,6 +510,7 @@ int main(void){
     test_diff(ctx);
     test_console(ctx);
     test_assets(ctx);
+    test_showcase(ctx);
     w95_destroy(ctx);
     puts("studio tests passed");
 
