@@ -146,10 +146,120 @@ static void test_bindings(void){
 
 /*========================================================================*/
 
+static void command_run(s_w95 *ctx, int command, void *user){
+    (void)ctx;
+    *(int *)user = command;
+}
+
+/*========================================================================*/
+
+static void test_commands(void){
+    int command = 0;
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_shortcut shortcut = {.assigned = true, .ctrl = true, .key = W95_KEY_P};
+    s_w95_action_def entries[] = {
+        {.command = 1, .name = "Undo", .execute = command_run, .user = &command, .checked = true, .shortcut = shortcut},
+        {.command = 2, .name = "Export image", .execute = command_run, .user = &command},
+        {.command = 3, .name = "Local", .execute = command_run, .user = &command, .shortcut = shortcut, .window = w95_window_id("Editor")}
+    };
+    s_w95_actions registry;
+    assert(w95_actions_init(&registry, entries, 3));
+    entries[1].command = 1;
+    assert(!w95_actions_init(&registry, entries, 3));
+    entries[1].command = 2;
+    assert(w95_action_conflict(&registry, 2, 0, shortcut) == 1);
+    s_w95_tool tool;
+    char hint[32];
+    assert(w95_action_tool(&registry, 1, &tool, hint, sizeof(hint)));
+    assert(tool.action.flags == W95_MENU_CHECKED && !strcmp(hint, "Ctrl+P"));
+    s_w95_input key = {.ctrl = true, .key = {[W95_KEY_P] = true}};
+    s_w95_input inputs[] = {key, {.text = "xpi"}, {.key = {[W95_KEY_ENTER] = true}}};
+
+    for(size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i){
+        w95_begin_frame(ctx, 600, 400, inputs + i);
+        int chosen = w95_command_palette(ctx, "Actions", &registry, shortcut, false);
+        assert(!w95_action_shortcuts(ctx, &registry));
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+        assert(chosen == (i == 2 ? 2 : 0));
+    }
+
+    assert(command == 2 && registry.recent[0] == 2);
+    entries[1].disabled = true;
+    assert(!w95_action_execute(ctx, &registry, 2));
+
+    for(int i = 0; i < 2; ++i){
+        w95_begin_frame(ctx, 600, 400, i ? &key : NULL);
+        assert(w95_begin_window(ctx, "Editor", (s_w95_rect){0, 0, 300, 240}, NULL, W95_WINDOW_DEFAULT));
+
+        if(i){
+            assert(w95_action_shortcuts(ctx, &registry) == 3 && command == 3);
+            assert(!w95_action_shortcuts(ctx, &registry));
+        }
+
+        w95_end_window(ctx);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
+static void test_payload(void){
+    s_w95 *ctx = w95_create(NULL);
+    int value = 99;
+    s_w95_input frames[] = {
+        {.mx = 10, .my = 10, .pressed = {true}, .down = {true}},
+        {.mx = 120, .my = 10, .down = {true}},
+        {.mx = 120, .my = 10, .released = {true}, .ctrl = true}
+    };
+
+    for(int cancel = 0; cancel < 2; ++cancel){
+        frames[1].key[W95_KEY_ESCAPE] = cancel != 0;
+
+        for(int i = 0; i < 3; ++i){
+            w95_begin_frame(ctx, 300, 160, frames + i);
+            s_w95_payload drop;
+            s_w95_rect target = {100, 0, 50, 50};
+            assert(!w95_drop_target(ctx, target, 8, W95_DROP_COPY, &drop));
+            assert(w95_push_clip(ctx, (s_w95_rect){0, 0, 100, 100}));
+            assert(!w95_drop_target(ctx, target, 7, W95_DROP_COPY, &drop));
+            w95_pop_clip(ctx);
+            unsigned op = w95_drop_target(ctx, target, 7, W95_DROP_COPY | W95_DROP_MOVE, &drop);
+            assert(op == (!cancel && i == 2 ? W95_DROP_COPY : 0));
+
+            if(op){
+                assert(drop.bytes == sizeof(int) && *(const int *)drop.data == value);
+                assert(!w95_drop_target(ctx, target, 7, W95_DROP_COPY, &drop));
+            }
+
+            s_w95_id id = w95_id(ctx, "drag");
+            s_w95_action a = w95_interact(ctx, id, (s_w95_rect){0, 0, 50, 50}, true);
+
+            if(!i){
+                assert(a.pressed && w95_drag_start(ctx, id, (s_w95_payload){7, &value, sizeof(value), W95_DROP_COPY | W95_DROP_MOVE}));
+            }
+
+            w95_drag_preview(ctx, "Preview");
+            w95_end_frame(ctx);
+            assert(!w95_error(ctx));
+        }
+    }
+
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 int main(void){
     test_history();
 
     test_bindings();
+
+    test_commands();
+    test_payload();
 
     return 0;
 }

@@ -2602,6 +2602,58 @@ bool w95_property_write(const s_w95_binding *binding, const u_w95_property *valu
 bool w95_inspector(s_w95 *ctx, const char *label, const s_w95_binding *bindings, int count, int *name_width, const char *filter, s_w95_history *history);
 #endif
 
+#ifndef W95_NO_APPLICATION
+typedef void (*w95_execute_fn)(s_w95 *ctx, int command, void *user);
+
+typedef struct{
+    int command;
+    const char *name;
+    const char *description;
+    const char *category;
+    s_w95_image icon;
+    s_w95_shortcut shortcut;
+    s_w95_id window;
+    bool disabled;
+    bool checked;
+    bool hidden;
+    w95_execute_fn execute;
+    void *user;
+} s_w95_action_def;
+
+typedef struct{
+    s_w95_action_def *items;
+    int count;
+    int recent[8];
+} s_w95_actions;
+
+//<----- actions and their strings remain caller-owned. refresh predicates before submitting commands.
+bool w95_actions_init(s_w95_actions *actions, s_w95_action_def *items, int count);
+int w95_action_conflict(const s_w95_actions *actions, int except, s_w95_id window, s_w95_shortcut shortcut);
+bool w95_action_execute(s_w95 *ctx, s_w95_actions *actions, int command);
+bool w95_action_tool(const s_w95_actions *actions, int command, s_w95_tool *tool, char *shortcut, size_t capacity);
+int w95_action_shortcuts(s_w95 *ctx, s_w95_actions *actions);
+int w95_command_palette(s_w95 *ctx, const char *label, s_w95_actions *actions, s_w95_shortcut shortcut, bool open);
+
+enum{
+    W95_DROP_COPY = 1u,
+    W95_DROP_MOVE = 2u
+};
+
+typedef struct{
+    s_w95_id type;
+    const void *data;
+    size_t bytes;
+    unsigned operations;
+} s_w95_payload;
+
+//<----- start from a captured left button. borrow data until release or cancellation.
+bool w95_drag_start(s_w95 *ctx, s_w95_id source, s_w95_payload payload);
+const s_w95_payload *w95_drag_payload(const s_w95 *ctx);
+void w95_drag_cancel(s_w95 *ctx);
+void w95_drag_preview(s_w95 *ctx, const char *caption);
+unsigned w95_drop_target(s_w95 *ctx, s_w95_rect rect, s_w95_id type, unsigned operations, s_w95_payload *out);
+#endif
+
 /*========================================================================*/
 
 //<----- plot axes, series submission and interaction
@@ -5926,6 +5978,12 @@ struct s_w95{
     size_t focus_cap;
     s_w95_tree_gap *tree_gaps;
     size_t tree_gap_cap;
+#ifndef W95_NO_APPLICATION
+    s_w95_payload payload;
+    s_w95_id drag_surface;
+    const char **action_names;
+    size_t action_capacity;
+#endif
     int *combo_rows;
     s_w95_menu *toolbar_menu;
     const char **path_names;
@@ -10728,6 +10786,9 @@ void w95_destroy(s_w95 *ctx){
     w95_release(ctx, ctx->focus_list, ctx->focus_cap * sizeof(*ctx->focus_list));
     w95_release(ctx, ctx->tree_gaps, ctx->tree_gap_cap * sizeof(*ctx->tree_gaps));
     w95_release(ctx, ctx->combo_query, ctx->combo_query_cap);
+#ifndef W95_NO_APPLICATION
+    w95_release(ctx, ctx->action_names, ctx->action_capacity * sizeof(*ctx->action_names));
+#endif
     w95_release(ctx, ctx->combo_rows, ctx->combo_row_cap * sizeof(*ctx->combo_rows));
     w95_release(ctx, ctx->toolbar_menu, ctx->toolbar_menu_cap * sizeof(*ctx->toolbar_menu));
     w95_release(ctx, ctx->path_names, ctx->path_names_cap * sizeof(*ctx->path_names));
@@ -14840,6 +14901,12 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
     ctx->previous_window = ctx->completed_window;
     ctx->input = input ? *input : (s_w95_input){0};
     w95_presentations_begin(ctx);
+#ifndef W95_NO_APPLICATION
+    if(ctx->payload.type && (ctx->input.unfocused || ctx->input.key[W95_KEY_ESCAPE] || !ctx->active || ctx->drag_surface != (ctx->focused_viewport ? ctx->focused_viewport->surface.id : 0))){
+        w95_drag_cancel(ctx);
+        ctx->input.key[W95_KEY_ESCAPE] = false;
+    }
+#endif
 
     if(ctx->input.unfocused){
         //<----- cancellation is distinct from a release, which could commit a drag or click.
@@ -15015,6 +15082,12 @@ void w95_end_frame(s_w95 *ctx){
     if(!ctx->active_seen || !active_input->down[ctx->active_button]){
         ctx->active = 0;
     }
+
+#ifndef W95_NO_APPLICATION
+    if(!ctx->active){
+        ctx->payload = (s_w95_payload){0};
+    }
+#endif
 
     if(ctx->draw.unordered){
         w95_sort_commands(ctx);
@@ -33626,6 +33699,366 @@ bool w95_inspector(s_w95 *ctx, const char *label, const s_w95_binding *bindings,
     s_w95_inspector_view view = {.bindings = bindings, .filter = filter, .history = history};
 
     return w95_property_rows(ctx, label, NULL, count, name_width, w95_inspector_edit, &view, w95_inspector_query);
+}
+#endif
+
+#ifndef W95_NO_APPLICATION
+/*========================================================================*/
+
+static s_w95_action_def *w95_action_find(const s_w95_actions *actions, int command){
+    for(int i = 0; actions && i < actions->count; ++i){
+        if(actions->items[i].command == command){
+            return actions->items + i;
+        }
+    }
+
+    return NULL;
+}
+
+/*========================================================================*/
+
+bool w95_actions_init(s_w95_actions *actions, s_w95_action_def *items, int count){
+    if(!actions || count < 0 || (count && !items)){
+        return false;
+    }
+
+    s_w95_actions next = {.items = items};
+
+    for(int i = 0; i < count; ++i){
+        if(items[i].command <= 0 || !items[i].name || !items[i].execute || w95_action_find(&next, items[i].command)){
+            return false;
+        }
+
+        ++next.count;
+    }
+
+    *actions = next;
+
+    return true;
+}
+
+/*========================================================================*/
+
+int w95_action_conflict(const s_w95_actions *actions, int except, s_w95_id window, s_w95_shortcut shortcut){
+    for(int i = 0; shortcut.assigned && actions && i < actions->count; ++i){
+        const s_w95_action_def *a = actions->items + i;
+        s_w95_shortcut s = a->shortcut;
+
+        if(a->command != except && a->window == window && s.assigned && s.key == shortcut.key && s.ctrl == shortcut.ctrl && s.alt == shortcut.alt && s.shift == shortcut.shift){
+            return a->command;
+        }
+    }
+
+    return 0;
+}
+
+/*========================================================================*/
+
+static bool w95_action_available(s_w95 *ctx, const s_w95_action_def *a){
+    return ctx && a && !ctx->disabled && !a->hidden && !a->disabled && a->execute && (!a->window || a->window == w95_focused_window(ctx));
+}
+
+/*========================================================================*/
+
+bool w95_action_execute(s_w95 *ctx, s_w95_actions *actions, int command){
+    s_w95_action_def *a = w95_action_find(actions, command);
+
+    if(!w95_action_available(ctx, a)){
+        return false;
+    }
+
+    int carry = command;
+
+    for(size_t i = 0; i < sizeof(actions->recent) / sizeof(actions->recent[0]); ++i){
+        int next = actions->recent[i];
+        actions->recent[i] = carry;
+
+        if(!next || next == command){
+            break;
+        }
+
+        carry = next;
+    }
+
+    a->execute(ctx, command, a->user);
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_action_tool(const s_w95_actions *actions, int command, s_w95_tool *tool, char *shortcut, size_t capacity){
+    const s_w95_action_def *a = w95_action_find(actions, command);
+
+    if(!tool || !a || a->hidden){
+        return false;
+    }
+
+    bool hint = shortcut && capacity && a->shortcut.assigned;
+
+    if(hint){
+        w95_shortcut_format(a->shortcut, shortcut, capacity);
+    }
+
+    unsigned flags = (a->disabled ? W95_MENU_DISABLED : 0u) | (a->checked ? W95_MENU_CHECKED : 0u);
+    *tool = (s_w95_tool){
+        .action = {.label = a->name, .shortcut = hint ? shortcut : NULL, .command = command, .flags = flags},
+        .image = a->icon, .tooltip = a->description
+    };
+
+    return true;
+}
+
+/*========================================================================*/
+
+int w95_action_shortcuts(s_w95 *ctx, s_w95_actions *actions){
+    if(!ctx || !actions || ctx->wm.popup || !w95_wm_keys(ctx)){
+        return 0;
+    }
+
+    //<----- focused controls consume their own keys first. then try the window before the global scope.
+    for(int local = 1; local >= 0; --local){
+        for(int i = 0; i < actions->count; ++i){
+            const s_w95_action_def *a = actions->items + i;
+
+            if((a->window != 0) == local && w95_action_available(ctx, a) && w95_accelerator(ctx, a->shortcut)){
+                int command = a->command;
+                w95_action_execute(ctx, actions, command);
+
+                return command;
+            }
+        }
+    }
+
+    return 0;
+}
+
+/*========================================================================*/
+
+static bool w95_action_fuzzy(const char *text, const char *query, size_t *offset, size_t *length, void *user){
+    (void)user;
+    size_t i = 0;
+    size_t j = 0;
+    size_t n = strlen(text);
+    size_t m = strlen(query);
+
+    while(i < n && j < m){
+        size_t next = w95_widget_next(text, n, i);
+        size_t end = w95_widget_next(query, m, j);
+
+        if(next - i == end - j && w95_text_prefix_equal(text + i, query + j, next - i, false)){
+            j = end;
+        }
+
+        i = next;
+    }
+
+    *offset = 0;
+    *length = i;
+
+    return j == m;
+}
+
+typedef struct{
+    s_w95_list_view list;
+    char query[128];
+} s_w95_command_view;
+
+/*========================================================================*/
+
+static int w95_command_rows(s_w95 *ctx, const s_w95_actions *actions, const char *query){
+    size_t n = (size_t)actions->count;
+    ctx->combo_rows_owner = 0;
+    ctx->combo_rows = w95_grow(ctx, ctx->combo_rows, n, &ctx->combo_row_cap, sizeof(*ctx->combo_rows));
+    ctx->action_names = w95_grow(ctx, ctx->action_names, n, &ctx->action_capacity, sizeof(*ctx->action_names));
+
+    if(n > ctx->combo_row_cap || n > ctx->action_capacity){
+        return 0;
+    }
+
+    int count = 0;
+    s_w95_completion match = {.match = w95_action_fuzzy};
+
+    for(int i = 0; i < actions->count; ++i){
+        const s_w95_action_def *a = actions->items + i;
+        ctx->action_names[i] = a->name;
+
+        if(!w95_action_available(ctx, a)){
+            continue;
+        }
+        if(!w95_match_text(a->name, query, &match, NULL, NULL) && !w95_match_text(a->category, query, &match, NULL, NULL) && !w95_match_text(a->description, query, &match, NULL, NULL)){
+            continue;
+        }
+
+        ctx->combo_rows[count++] = i;
+    }
+
+    int top = 0;
+
+    for(size_t k = 0; k < sizeof(actions->recent) / sizeof(actions->recent[0]) && actions->recent[k]; ++k){
+        for(int i = top; i < count; ++i){
+            int index = ctx->combo_rows[i];
+
+            if(actions->items[index].command == actions->recent[k]){
+                memmove(ctx->combo_rows + top + 1, ctx->combo_rows + top, (size_t)(i - top) * sizeof(int));
+                ctx->combo_rows[top++] = index;
+                break;
+            }
+        }
+    }
+
+    return count;
+}
+
+/*========================================================================*/
+
+int w95_command_palette(s_w95 *ctx, const char *label, s_w95_actions *actions, s_w95_shortcut shortcut, bool open){
+    if(!ctx || !ctx->in_frame || !actions || !label || ctx->disabled){
+        return 0;
+    }
+
+    s_w95_id id = w95_id(ctx, label);
+    bool opened = !ctx->wm.popup && (open || w95_accelerator(ctx, shortcut));
+
+    if(opened){
+        w95_popup_open(ctx, id);
+    }
+    if(!w95_popup_is_open(ctx, id)){
+        return 0;
+    }
+
+    s_w95_command_view *view = w95_state(ctx, id, sizeof(*view));
+    int h = w95_control_height(ctx);
+    int pad = ctx->style.padding;
+    int width = w95_min(ctx->width, 24 * h);
+    s_w95_rect anchor = {(ctx->width - width) / 2, ctx->height / 6, 0, 0};
+    s_w95_rect popup;
+
+    if(!view || !w95_popup_begin(ctx, id, anchor, width, h + 2 * pad + w95_list_popup_height(ctx, 8), &popup)){
+        return 0;
+    }
+
+    if(opened){
+        *view = (s_w95_command_view){0};
+        w95_focus_next(ctx);
+    }
+
+    w95_popup_frame(ctx, popup, ctx->style.face, false);
+    s_w95_rect inner = w95_inset(popup, pad);
+    bool focused = false;
+    s_w95_rect input = {inner.x, inner.y, inner.w, w95_min(h, inner.h)};
+    bool typed = w95_widget_edit(ctx, w95_id(ctx, "query"), input, view->query, sizeof(view->query), false, false, &focused);
+    int count = w95_command_rows(ctx, actions, view->query);
+
+    if(typed){
+        view->list.first = view->list.candidate = 0;
+    }
+
+    view->list.candidate = w95_clamp(view->list.candidate, 0, w95_max(0, count - 1));
+    inner.y += input.h;
+    inner.h -= input.h;
+    bool space = ctx->input.key[W95_KEY_SPACE];
+    ctx->input.key[W95_KEY_SPACE] = false;
+    bool commit = w95_widget_list(ctx, inner, w95_id(ctx, "commands"), ctx->action_names, ctx->combo_rows, count, &view->list.candidate, &view->list, NULL, true, opened, NULL, NULL);
+    ctx->input.key[W95_KEY_SPACE] = space;
+
+    if(!count){
+        w95_widget_caption(ctx, inner, "No matching commands", W95_CENTER, true);
+    }
+
+    w95_popup_end(ctx);
+
+    if(commit && count && view->list.candidate >= 0 && view->list.candidate < count){
+        int command = actions->items[ctx->combo_rows[view->list.candidate]].command;
+        ctx->input.key[W95_KEY_ENTER] = false;
+        w95_popup_close(ctx);
+
+        return w95_action_execute(ctx, actions, command) ? command : 0;
+    }
+
+    return 0;
+}
+
+/*========================================================================*/
+
+bool w95_drag_start(s_w95 *ctx, s_w95_id source, s_w95_payload payload){
+    if(!ctx || !ctx->in_frame || !source || ctx->active != source || ctx->active_owner != ctx->owner || ctx->active_button != W95_MOUSE_LEFT || !ctx->input.down[W95_MOUSE_LEFT]){
+        return false;
+    }
+    if(ctx->disabled || ctx->wm.popup || ctx->payload.type || !payload.type || !payload.data || !payload.bytes || !(payload.operations & (W95_DROP_COPY | W95_DROP_MOVE))){
+        return false;
+    }
+
+    ctx->payload = payload;
+    ctx->drag_surface = ctx->current_viewport ? ctx->current_viewport->surface.id : 0;
+
+    return true;
+}
+
+/*========================================================================*/
+
+const s_w95_payload *w95_drag_payload(const s_w95 *ctx){
+    if(!ctx || !ctx->in_frame || !ctx->payload.type || ctx->input.unfocused || ctx->drag_surface != (ctx->current_viewport ? ctx->current_viewport->surface.id : 0)){
+        return NULL;
+    }
+
+    return &ctx->payload;
+}
+
+/*========================================================================*/
+
+void w95_drag_cancel(s_w95 *ctx){
+    if(ctx && ctx->payload.type){
+        ctx->payload = (s_w95_payload){0};
+        ctx->active = 0;
+        ctx->wm.discard_mouse = true;
+    }
+}
+
+/*========================================================================*/
+
+void w95_drag_preview(s_w95 *ctx, const char *caption){
+    if(!caption || !w95_drag_payload(ctx)){
+        return;
+    }
+
+    int pad = ctx->style.padding;
+    int w = w95_min(ctx->width, w95_coord((int64_t)w95_text_width(ctx, caption) + 2LL * pad));
+    int h = w95_control_height(ctx);
+    int x = w95_clamp(w95_coord((int64_t)ctx->input.mx + pad), 0, ctx->width - w);
+    int y = w95_clamp(w95_coord((int64_t)ctx->input.my + pad), 0, ctx->height - h);
+    s_w95_rect box = {x, y, w, h};
+    w95_overlay_begin(ctx, box);
+    w95_popup_frame(ctx, box, ctx->style.tip, false);
+    w95_widget_caption(ctx, box, caption, W95_CENTER, false);
+    w95_overlay_end(ctx);
+}
+
+/*========================================================================*/
+
+unsigned w95_drop_target(s_w95 *ctx, s_w95_rect rect, s_w95_id type, unsigned operations, s_w95_payload *out){
+    const s_w95_payload *payload = w95_drag_payload(ctx);
+
+    if(!payload || payload->type != type || ctx->disabled || ctx->wm.popup || ctx->wm.hit != ctx->owner || (ctx->wm.modal && ctx->wm.modal != ctx->owner)){
+        return 0;
+    }
+
+    unsigned allowed = operations & payload->operations & (W95_DROP_COPY | W95_DROP_MOVE);
+
+    if(!allowed || !w95_contains(w95_intersection(ctx->clip, rect), ctx->input.mx, ctx->input.my)){
+        return 0;
+    }
+
+    w95_outline(ctx, rect, ctx->style.accent);
+
+    if(!ctx->input.released[W95_MOUSE_LEFT] || !out){
+        return 0;
+    }
+
+    *out = *payload;
+    w95_drag_cancel(ctx);
+
+    return allowed == (W95_DROP_COPY | W95_DROP_MOVE) ? (ctx->input.ctrl ? W95_DROP_COPY : W95_DROP_MOVE) : allowed;
 }
 #endif
 
