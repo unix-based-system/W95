@@ -233,3 +233,51 @@ suggestion. With the popup closed, Enter or Send publishes a command.
 Ctrl+Up and Ctrl+Down recall history. The result is a borrowed pointer to
 the saved command. Copy it before further submissions. The host chooses how
 to interpret it.
+
+## Asset browser
+
+`w95_asset_browser` takes the same `w95_files_fn` directory provider as
+`w95_file_dialog`. It returns whether a listing was displayed. Directory
+changes are confirmed by the provider. Initial selection is -1.
+Zero-initialize each browser once. Release its retained index with
+`w95_assets_free`. Do not copy an initialized browser by value. Optional
+allocator callbacks must remain valid until release.
+
+```c
+static const char *const types[] = {"All", ".png", ".csv"};
+static s_w95_assets browser = {.selected = -1, .extensions = types, .extension_count = 3};
+
+if(w95_asset_browser(ctx, "Resources", &browser, get_listing, project) && browser.activated >= 0){
+    open_resource(project, browser.directory, browser.activated);
+}
+```
+
+- The provider publishes lightweight snapshots. Return an empty or partial
+  listing while scanning, and publish thumbnails as they become available.
+  The UI thread performs all provider calls synchronously. Keep I/O,
+  decoding and expensive preview work outside the callbacks. The browser
+  neither creates threads nor assumes filesystem access.
+- `mode` selects virtual list, detail rows, icon grid or thumbnail grid.
+  Optional `details` and `thumbnail` callbacks receive visible source indices
+  and return an icon and label. A null thumbnail image uses the file or
+  folder icon. The optional preview callback can submit widgets for the
+  selected source. Supply an optional context menu. Its command acts on
+  the current selection. The host can pair the browser with a hierarchy
+  or column view by setting `directory` to the chosen folder ID.
+- Query matching uses the standard text matcher. Extension index zero is
+  unrestricted. Other entries match a complete dot-prefixed suffix without
+  case sensitivity. Folders bypass the suffix check. Name sorting is a
+  stable bytewise merge sort. Sorting and filtering leave provider arrays
+  untouched. A zero revision rebuilds the index each frame. Change a nonzero
+  revision when names, extensions or folder metadata change. Visible
+  rendering then skips reindexing on unchanged frames.
+- Selection bits are keyed by provider source index. Preserve those indices
+  when updating in place. `w95_asset_selected` includes filtered-out selections.
+  `w95_asset_source` maps a displayed row back to its source or returns -1.
+  `selected` is the current visible source and `activated` reports a file
+  opened with Enter or double-click. The browser publishes its list
+  interaction ID in `source` and rectangle in `bounds` for drag integration.
+  Copy a stable resource identifier to host-owned storage when a drag begins.
+- The browser retains eight pinned and eight recent folder IDs, with display
+  names of up to 95 UTF-8 bytes. Pinning another entry evicts the oldest.
+  Provider-owned labels and textures stay with the host.

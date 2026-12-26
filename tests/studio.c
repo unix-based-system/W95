@@ -408,6 +408,59 @@ static void test_console(s_w95 *ctx){
 
 /*========================================================================*/
 
+static bool test_files(void *user, int directory, s_w95_file_listing *listing){
+    (void)user;
+    static const char *const names[] = {"z.png", "a.txt", "subfolder", "b.PNG"};
+    static const int dirs[] = {-1, -1, 1, -1};
+
+    if(directory == 0){
+        *listing = (s_w95_file_listing){.names = names, .directories = dirs, .count = 4, .parent = -1, .location = "Root"};
+
+        return true;
+    }
+
+    return directory == 1;
+}
+
+/*========================================================================*/
+
+static void test_assets(s_w95 *ctx){
+    static const char *const extensions[] = {"All", ".png"};
+    s_w95_assets view = {.selected = 3, .revision = 1, .extensions = extensions, .extension_count = 2, .type = 1, .order = W95_ASSET_ASCENDING};
+
+    for(int i = 0; i < 4; ++i){
+        view.mode = i;
+        w95_begin_frame(ctx, 600, 400, NULL);
+        assert(w95_asset_browser(ctx, "Device", &view, test_files, NULL));
+        assert(view.source && view.selected == 3 && w95_asset_selected(&view, 3));
+        assert(w95_asset_source(&view, 0) == 3 && w95_asset_source(&view, 1) == 2 && w95_asset_source(&view, 2) == 0);
+        assert(w95_asset_source(&view, 3) == -1);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    view.order = W95_ASSET_DESCENDING;
+    memcpy(view.query, ".png", 5);
+    w95_begin_frame(ctx, 600, 400, NULL);
+    assert(w95_asset_browser(ctx, "Device", &view, test_files, NULL));
+    assert(w95_asset_source(&view, 0) == 0 && w95_asset_source(&view, 1) == 3 && w95_asset_source(&view, 2) == -1);
+    assert(w95_asset_selected(&view, 3));
+    w95_end_frame(ctx);
+    view.directory = 1;
+    w95_begin_frame(ctx, 600, 400, NULL);
+    assert(w95_asset_browser(ctx, "Device", &view, test_files, NULL));
+    assert(!w95_asset_selected(&view, 3) && view.selected == -1);
+    w95_end_frame(ctx);
+    view.directory = 2;
+    w95_begin_frame(ctx, 600, 400, NULL);
+    assert(!w95_asset_browser(ctx, "Device", &view, test_files, NULL));
+    w95_end_frame(ctx);
+    w95_assets_free(&view);
+    assert(!view.index);
+}
+
+/*========================================================================*/
+
 int main(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
@@ -418,6 +471,7 @@ int main(void){
     test_timeline(ctx);
     test_diff(ctx);
     test_console(ctx);
+    test_assets(ctx);
     w95_destroy(ctx);
     puts("studio tests passed");
 

@@ -2446,6 +2446,54 @@ const char *w95_console_prompt(s_w95 *ctx, const char *label, s_w95_console *con
 
 #endif
 
+#ifndef W95_NO_STUDIO
+
+typedef enum{
+    W95_ASSET_LIST,
+    W95_ASSET_DETAILS,
+    W95_ASSET_ICONS,
+    W95_ASSET_THUMBNAILS
+} e_w95_asset_mode;
+
+typedef enum{
+    W95_ASSET_PROVIDER,
+    W95_ASSET_ASCENDING,
+    W95_ASSET_DESCENDING
+} e_w95_asset_order;
+
+typedef struct s_w95_asset_index s_w95_asset_index;
+
+typedef struct{
+    int directory;
+    int selected;
+    int activated;
+    int command;
+    int mode;
+    int order;
+    int type;
+    const char *const *extensions;
+    int extension_count;
+    char query[128];
+    uint64_t revision;
+    w95_icon_fn details;
+    w95_icon_fn thumbnail;
+    w95_section_fn preview;
+    const s_w95_menu *menu;
+    int menu_count;
+    s_w95_id source;
+    s_w95_rect bounds;
+    s_w95_allocator allocator;
+    s_w95_asset_index *index;
+} s_w95_assets;
+
+//<----- zero-initialize, set selected to -1. source indices refer to the current directory.
+bool w95_asset_browser(s_w95 *ctx, const char *label, s_w95_assets *view, w95_files_fn files, void *user);
+bool w95_asset_selected(const s_w95_assets *view, int source);
+int w95_asset_source(const s_w95_assets *view, int row);
+void w95_assets_free(s_w95_assets *view);
+
+#endif
+
 typedef struct s_w95_sheet s_w95_sheet;
 
 typedef enum{
@@ -38032,6 +38080,491 @@ const char *w95_console_prompt(s_w95 *ctx, const char *label, s_w95_console *con
     ctx->input.key[W95_KEY_ENTER] = false;
 
     return saved;
+}
+
+#endif
+
+#ifndef W95_NO_STUDIO
+
+typedef struct{
+    char name[96];
+    int directory;
+} s_w95_asset_place;
+
+struct s_w95_asset_index{
+    s_w95_allocator allocator;
+    int *rows;
+    int *work;
+    uint8_t *selected;
+    uint8_t *visible;
+    size_t capacity;
+    int count;
+    int matches;
+    int directory;
+    int order;
+    int type;
+    int current;
+    uint64_t revision;
+    char query[128];
+    s_w95_asset_place favorites[8];
+    s_w95_asset_place recent[8];
+    int favorite_count;
+    int recent_count;
+};
+
+/*========================================================================*/
+
+void w95_assets_free(s_w95_assets *view){
+    if(!view || !view->index){
+        return;
+    }
+
+    s_w95_asset_index *idx = view->index;
+    s_w95_allocator a = idx->allocator;
+
+    if(idx->rows){
+        a.free(a.user, idx->rows);
+    }
+
+    a.free(a.user, idx);
+    view->index = NULL;
+}
+
+/*========================================================================*/
+
+bool w95_asset_selected(const s_w95_assets *view, int source){
+    const s_w95_asset_index *idx = view ? view->index : NULL;
+
+    return idx && idx->directory == view->directory && source >= 0 && source < idx->count && (idx->selected[source / 8] & (1u << (source % 8)));
+}
+
+/*========================================================================*/
+
+int w95_asset_source(const s_w95_assets *view, int row){
+    const s_w95_asset_index *idx = view ? view->index : NULL;
+
+    return idx && idx->directory == view->directory && row >= 0 && row < idx->matches ? idx->rows[row] : -1;
+}
+
+/*========================================================================*/
+
+static bool w95_asset_init(s_w95_assets *view){
+    if(view->index){
+        return true;
+    }
+
+    s_w95_allocator a = view->allocator;
+
+    if(!a.alloc && !a.free){
+        a = (s_w95_allocator){NULL, w95_default_alloc, w95_default_free};
+    }
+    if(!a.alloc || !a.free){
+        return false;
+    }
+
+    view->index = a.alloc(a.user, sizeof(*view->index));
+
+    if(!view->index){
+        return false;
+    }
+
+    *view->index = (s_w95_asset_index){.allocator = a, .directory = -1, .current = -1};
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_asset_storage(s_w95_asset_index *idx, size_t count){
+    if(count <= idx->capacity){
+        return true;
+    }
+    if(count > SIZE_MAX / (2 * sizeof(int) + 2)){
+        return false;
+    }
+
+    size_t cap = idx->capacity;
+
+    if(cap <= SIZE_MAX / (4 * sizeof(int) + 4) && cap * 2 > count){
+        count = cap * 2;
+    }
+
+    size_t bytes = (count + 7) / 8;
+    s_w95_allocator a = idx->allocator;
+    int *rows = a.alloc(a.user, 2 * (count * sizeof(*rows) + bytes));
+
+    if(!rows){
+        return false;
+    }
+
+    uint8_t *bits = (uint8_t *)(rows + 2 * count);
+    memset(bits, 0, bytes);
+
+    if(idx->rows){
+        memcpy(bits, idx->selected, (cap + 7) / 8);
+        a.free(a.user, idx->rows);
+    }
+
+    idx->capacity = count;
+    idx->rows = rows;
+    idx->work = rows + count;
+    idx->selected = bits;
+    idx->visible = bits + bytes;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_asset_sort(s_w95_asset_index *idx, const char *const *names, int start, int end){
+    if(end - start < 2){
+        return;
+    }
+
+    int mid = start + (end - start) / 2;
+    w95_asset_sort(idx, names, start, mid);
+    w95_asset_sort(idx, names, mid, end);
+    int left = start;
+    int right = mid;
+
+    for(int i = start; i < end; ++i){
+        bool first = right == end;
+
+        if(!first && left < mid){
+            int cmp = strcmp(names[idx->rows[left]], names[idx->rows[right]]);
+            first = idx->order == W95_ASSET_ASCENDING ? cmp <= 0 : cmp >= 0;
+        }
+
+        idx->work[i] = idx->rows[first ? left++ : right++];
+    }
+
+    memcpy(idx->rows + start, idx->work + start, (size_t)(end - start) * sizeof(*idx->rows));
+}
+
+/*========================================================================*/
+
+static bool w95_asset_filter(s_w95_assets *view, const s_w95_file_listing *listing){
+    s_w95_asset_index *idx = view->index;
+    int count = listing->count;
+    bool same = view->directory == idx->directory;
+    bool cached = same && view->revision && idx->revision == view->revision && idx->count == count && idx->type == view->type && idx->order == view->order && !strcmp(view->query, idx->query);
+
+    if(!cached){
+        if(!w95_asset_storage(idx, (size_t)count)){
+            return false;
+        }
+
+        if(!same && idx->selected){
+            memset(idx->selected, 0, (idx->capacity + 7) / 8);
+        }else if(count < idx->count){
+            for(int i = count; i < idx->count; ++i){
+                w95_item_bit(idx->selected, i, false);
+            }
+        }
+
+        if(!same && view->selected >= 0 && view->selected < count){
+            w95_item_bit(idx->selected, view->selected, true);
+        }
+
+        idx->directory = view->directory;
+        idx->count = count;
+        idx->type = view->type;
+        idx->order = view->order;
+        idx->revision = view->revision;
+        idx->matches = 0;
+        memcpy(idx->query, view->query, strlen(view->query) + 1);
+        const char *suffix = view->type > 0 ? view->extensions[view->type] : NULL;
+
+        for(int i = 0; i < count; ++i){
+            const char *name = listing->names[i];
+            bool folder = listing->directories && listing->directories[i] >= 0;
+            idx->work[i] = -1;
+
+            if(!name || !w95_match_text(name, view->query, NULL, NULL, NULL)){
+                continue;
+            }
+
+            if(!folder && suffix && *suffix){
+                const char *extension = strrchr(name, '.');
+
+                if(!extension || !w95_match_text(extension, suffix, &(s_w95_completion){.mode = W95_MATCH_EXACT}, NULL, NULL)){
+                    continue;
+                }
+            }
+
+            idx->rows[idx->matches++] = i;
+        }
+
+        if(idx->order != W95_ASSET_PROVIDER){
+            w95_asset_sort(idx, listing->names, 0, idx->matches);
+
+            for(int i = 0; i < idx->matches; ++i){
+                idx->work[i] = -1;
+            }
+        }
+
+        if(idx->matches){
+            memset(idx->visible, 0, ((size_t)idx->matches + 7) / 8);
+        }
+
+        for(int i = 0; i < idx->matches; ++i){
+            int source = idx->rows[i];
+            idx->work[source] = i;
+            w95_item_bit(idx->visible, i, w95_asset_selected(view, source));
+        }
+    }
+
+    idx->current = view->selected >= 0 && view->selected < count ? idx->work[view->selected] : -1;
+
+    return true;
+}
+
+typedef struct{
+    s_w95_assets *view;
+    s_w95_file_listing *listing;
+    void *user;
+    char detail[512];
+} s_w95_asset_rows;
+
+/*========================================================================*/
+
+static s_w95_icon w95_asset_icon(int row, void *user){
+    s_w95_asset_rows *data = user;
+    const s_w95_assets *view = data->view;
+    int source = view->index->rows[row];
+    s_w95_icon item = w95_file_icon(source, data->listing);
+
+    if(view->mode == W95_ASSET_THUMBNAILS && view->thumbnail){
+        s_w95_icon thumb = view->thumbnail(source, data->user);
+
+        if(thumb.image.texture){
+            item.image = thumb.image;
+        }
+
+        if(thumb.label){
+            item.label = thumb.label;
+        }
+    }else if(view->mode == W95_ASSET_DETAILS){
+        if(view->details){
+            return view->details(source, data->user);
+        }
+
+        bool folder = data->listing->directories && data->listing->directories[source] >= 0;
+        snprintf(data->detail, sizeof(data->detail), "%s     %s", folder ? "Folder" : "File", item.label);
+        item.label = data->detail;
+    }
+
+    return item;
+}
+
+/*========================================================================*/
+
+static int w95_asset_place_find(const s_w95_asset_place *places, int count, int directory){
+    for(int i = 0; i < count; ++i){
+        if(places[i].directory == directory){
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+/*========================================================================*/
+
+static void w95_asset_place_add(s_w95_asset_place *places, int *count, int capacity, int directory, const char *location){
+    int at = w95_asset_place_find(places, *count, directory);
+
+    if(at < 0){
+        *count = w95_min(capacity, *count + 1);
+        at = *count - 1;
+    }
+
+    memmove(places + 1, places, (size_t)at * sizeof(*places));
+    places[0].directory = directory;
+    size_t len = strlen(location);
+
+    if(len >= sizeof(places[0].name)){
+        len = sizeof(places[0].name) - 1;
+
+        while(len && ((unsigned char)location[len] & 0xc0u) == 0x80u){
+            --len;
+        }
+    }
+
+    memcpy(places[0].name, location, len);
+    places[0].name[len] = 0;
+}
+
+/*========================================================================*/
+
+static int w95_asset_navigation(s_w95 *ctx, s_w95_assets *view, const s_w95_file_listing *listing){
+    s_w95_asset_index *idx = view->index;
+    int next = -1;
+    const char *location = listing->location ? listing->location : "Directory";
+
+    if(!idx->recent_count || idx->recent[0].directory != view->directory){
+        w95_asset_place_add(idx->recent, &idx->recent_count, (int)(sizeof(idx->recent) / sizeof(*idx->recent)), view->directory, location);
+    }
+
+    if(w95_studio_row(ctx, "places")){
+        if(listing->parent >= 0 && w95_button(ctx, "Up")){
+            next = listing->parent;
+        }
+
+        if(listing->breadcrumb_count > 0 && listing->breadcrumbs){
+            int chosen = w95_breadcrumb_bar(ctx, "directory", listing->breadcrumbs, listing->breadcrumb_count);
+
+            if(chosen >= 0){
+                next = chosen;
+            }
+        }else{
+            w95_label(ctx, location);
+        }
+
+        int at = w95_asset_place_find(idx->favorites, idx->favorite_count, view->directory);
+
+        if(w95_button(ctx, at >= 0 ? "Unpin" : "Pin")){
+            if(at < 0){
+                w95_asset_place_add(idx->favorites, &idx->favorite_count, (int)(sizeof(idx->favorites) / sizeof(*idx->favorites)), view->directory, location);
+            }else{
+                --idx->favorite_count;
+                memmove(idx->favorites + at, idx->favorites + at + 1, (size_t)(idx->favorite_count - at) * sizeof(*idx->favorites));
+            }
+        }
+
+        for(int i = 0; i < 2; ++i){
+            const s_w95_asset_place *places = i ? idx->recent : idx->favorites;
+            int count = i ? idx->recent_count : idx->favorite_count;
+            int chosen = 0;
+            const char *options[1 + sizeof(idx->recent) / sizeof(*idx->recent)];
+            options[0] = i ? "Recent" : "Pinned";
+
+            for(int j = 0; j < count; ++j){
+                options[j + 1] = places[j].name;
+            }
+
+            if(w95_combo(ctx, options[0], options, count + 1, &chosen) && chosen > 0){
+                next = places[chosen - 1].directory;
+            }
+        }
+
+        w95_end_container(ctx);
+    }
+
+    return next;
+}
+
+/*========================================================================*/
+
+bool w95_asset_browser(s_w95 *ctx, const char *label, s_w95_assets *view, w95_files_fn files, void *user){
+    if(!ctx || !label || !view || !files || view->directory < 0 || view->extension_count < 0 || (view->extension_count && !view->extensions)){
+        return false;
+    }
+
+    view->source = 0;
+    view->activated = -1;
+    view->command = 0;
+    view->bounds = (s_w95_rect){0};
+
+    if(!w95_asset_init(view) || !w95_panel_begin(ctx, label, 0)){
+        return false;
+    }
+
+    s_w95_file_listing listing;
+
+    if(!w95_file_listing(files, user, view->directory, &listing)){
+        w95_label(ctx, "Directory unavailable");
+        w95_end_container(ctx);
+
+        return false;
+    }
+
+    int next = w95_asset_navigation(ctx, view, &listing);
+    view->query[sizeof(view->query) - 1] = 0;
+    view->type = w95_clamp(view->type, 0, view->extension_count - 1);
+    view->mode = w95_clamp(view->mode, W95_ASSET_LIST, W95_ASSET_THUMBNAILS);
+    view->order = w95_clamp(view->order, W95_ASSET_PROVIDER, W95_ASSET_DESCENDING);
+
+    if(w95_studio_row(ctx, "filter")){
+        static const char *const modes[] = {"List", "Details", "Icons", "Thumbnails"};
+        static const char *const orders[] = {"Provider", "Name A-Z", "Name Z-A"};
+        int suggestion = -1;
+        s_w95_completion options = {.clear_button = true, .placeholder = "Filter assets"};
+        w95_search_field(ctx, "search", view->query, sizeof(view->query), NULL, 0, &suggestion, &options);
+
+        if(view->extension_count){
+            w95_combo(ctx, "extension", view->extensions, view->extension_count, &view->type);
+        }
+
+        w95_combo(ctx, "sort", orders, 3, &view->order);
+        w95_combo(ctx, "mode", modes, 4, &view->mode);
+        w95_end_container(ctx);
+    }
+
+    s_w95_asset_index *idx = view->index;
+
+    if(idx->directory >= 0 && idx->directory != view->directory){
+        view->selected = -1;
+    }
+
+    if(!w95_asset_filter(view, &listing)){
+        w95_end_container(ctx);
+
+        return false;
+    }
+
+    int open = -1;
+    s_w95_asset_rows rows = {.view = view, .listing = &listing, .user = user};
+    bool changed;
+
+    if(view->mode >= W95_ASSET_ICONS){
+        int unit = w95_control_height(ctx);
+        int height = view->mode == W95_ASSET_ICONS ? unit * 3 : unit * 5;
+        changed = w95_icon_view(ctx, "tiles", idx->matches, unit * 5, height, &idx->current, idx->visible, &open, w95_asset_icon, &rows);
+    }else{
+        changed = w95_virtual_list(ctx, "entries", idx->matches, w95_row_height(ctx), &idx->current, idx->visible, w95_asset_icon, NULL, &rows);
+
+        if(!ctx->disabled && w95_focus_matches(ctx, w95_last_widget_id(ctx)) && w95_wm_keys(ctx)){
+            if(ctx->input.key[W95_KEY_ENTER] || (ctx->double_click && ctx->input.pressed[W95_MOUSE_LEFT] && ctx->active == w95_last_widget_id(ctx))){
+                open = idx->current;
+            }
+        }
+    }
+
+    view->source = w95_last_widget_id(ctx);
+    view->bounds = w95_last_rect(ctx);
+    view->selected = w95_asset_source(view, idx->current);
+
+    if(changed){
+        for(int i = 0; i < idx->matches; ++i){
+            w95_item_bit(idx->selected, idx->rows[i], (idx->visible[i / 8] & (1u << (i % 8))) != 0);
+        }
+    }
+
+    view->command = w95_context_menu(ctx, "asset menu", view->bounds, view->menu, view->menu_count);
+    int source = w95_asset_source(view, open);
+
+    if(source >= 0 && listing.directories && listing.directories[source] >= 0){
+        next = listing.directories[source];
+    }else{
+        view->activated = source;
+    }
+
+    if(next >= 0 && next != view->directory){
+        s_w95_file_listing destination;
+
+        if(w95_file_listing(files, user, next, &destination)){
+            view->directory = next;
+            view->selected = view->activated = -1;
+            view->query[0] = 0;
+        }
+    }else if(view->preview && view->selected >= 0){
+        view->preview(ctx, view->selected, user);
+    }
+
+    w95_end_container(ctx);
+
+    return true;
 }
 
 #endif
