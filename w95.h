@@ -2425,6 +2425,27 @@ e_w95_wizard_result w95_wizard(s_w95 *ctx, const char *label, const s_w95_wizard
 
 #endif
 
+#ifndef W95_NO_STUDIO
+
+typedef struct s_w95_console s_w95_console;
+
+typedef bool (*w95_console_write_fn)(double timestamp, s_w95_log_entry entry, void *user);
+
+typedef void (*w95_console_draw_fn)(s_w95 *ctx, s_w95_rect line, double timestamp, s_w95_log_entry entry, bool selected, bool focused, void *user);
+
+//<----- storage and command history are bounded rings. bytes includes the string terminator.
+s_w95_console *w95_console_create(int lines, size_t bytes, int history, const s_w95_allocator *allocator);
+void w95_console_destroy(s_w95_console *console);
+void w95_console_clear(s_w95_console *console);
+bool w95_console_append(s_w95_console *console, double timestamp, e_w95_log_level level, const char *text);
+int w95_console_count(const s_w95_console *console);
+bool w95_console_get(const s_w95_console *console, int index, double *timestamp, s_w95_log_entry *out);
+bool w95_console_export(const s_w95_console *console, w95_console_write_fn write, void *user);
+bool w95_console_view(s_w95 *ctx, const char *label, s_w95_console *console, s_w95_log_filter filter, w95_console_draw_fn draw, void *user);
+const char *w95_console_prompt(s_w95 *ctx, const char *label, s_w95_console *console, const char *const *items, int count);
+
+#endif
+
 typedef struct s_w95_sheet s_w95_sheet;
 
 typedef enum{
@@ -24550,15 +24571,23 @@ static int w95_log_find_row(const int *rows, int count, int source){
 
 /*========================================================================*/
 
-static void w95_log_draw_row(s_w95 *ctx, s_w95_rect line, s_w95_log_entry row, bool selected, bool focused){
+static const char *w95_log_level_name(e_w95_log_level kind){
     const char *level = "Info";
 
-    switch(row.level){
+    switch(kind){
         case W95_LOG_DEBUG: level = "Debug"; break;
         case W95_LOG_WARNING: level = "Warning"; break;
         case W95_LOG_ERROR: level = "Error"; break;
         default: break;
     }
+
+    return level;
+}
+
+/*========================================================================*/
+
+static void w95_log_draw_row(s_w95 *ctx, s_w95_rect line, s_w95_log_entry row, bool selected, bool focused){
+    const char *level = w95_log_level_name(row.level);
 
     if(selected){
         w95_fill(ctx, line, ctx->style.selection);
@@ -24579,9 +24608,11 @@ static void w95_log_draw_row(s_w95 *ctx, s_w95_rect line, s_w95_log_entry row, b
     w95_widget_text(ctx, line, message, SIZE_MAX, W95_LEFT, ink, ctx->disabled, W95_TEXT_FIRST_LINE);
 }
 
+typedef void (*w95_log_paint_fn)(s_w95 *ctx, s_w95_rect line, int index, s_w95_log_entry entry, bool selected, bool focused, void *user);
+
 /*========================================================================*/
 
-bool w95_log_view(s_w95 *ctx, const char *label, int count, s_w95_log_filter filter, int *selected, w95_log_fn entry, void *user){
+static bool w95_log_rows(s_w95 *ctx, const char *label, int count, s_w95_log_filter filter, int *selected, w95_log_fn entry, void *user, w95_log_paint_fn paint, void *paint_user){
     if(!ctx || !label || count < 0 || !selected || (!entry && count) || !w95_push_id(ctx, label)){
         return false;
     }
@@ -24672,7 +24703,15 @@ bool w95_log_view(s_w95 *ctx, const char *label, int count, s_w95_log_filter fil
                 break;
             }
 
-            w95_log_draw_row(ctx, (s_w95_rect){area.x, (int)y, area.w, row_h}, entry(rows ? rows[i] : i, user), i == next, action.focused);
+            s_w95_rect line = {area.x, (int)y, area.w, row_h};
+            int index = rows ? rows[i] : i;
+            s_w95_log_entry row = entry(index, user);
+
+            if(paint){
+                paint(ctx, line, index, row, i == next, action.focused, paint_user);
+            }else{
+                w95_log_draw_row(ctx, line, row, i == next, action.focused);
+            }
         }
 
         if(action.focused && (next < cache->first || next - cache->first >= page)){
@@ -24685,6 +24724,12 @@ bool w95_log_view(s_w95 *ctx, const char *label, int count, s_w95_log_filter fil
     w95_pop_id(ctx);
 
     return *selected != old;
+}
+
+/*========================================================================*/
+
+bool w95_log_view(s_w95 *ctx, const char *label, int count, s_w95_log_filter filter, int *selected, w95_log_fn entry, void *user){
+    return w95_log_rows(ctx, label, count, filter, selected, entry, user, NULL, NULL);
 }
 
 /*========================================================================*/
@@ -37546,6 +37591,404 @@ e_w95_wizard_result w95_wizard(s_w95 *ctx, const char *label, const s_w95_wizard
     w95_end_container(ctx);
 
     return w95_wizard_move(steps, count, current, result, user);
+}
+
+#endif
+
+#ifndef W95_NO_STUDIO
+
+typedef struct{
+    e_w95_log_level level;
+    double timestamp;
+} s_w95_console_row;
+
+struct s_w95_console{
+    s_w95_allocator allocator;
+    s_w95_console_row *rows;
+    char *text;
+    uint8_t *colors;
+    char *prompt;
+    size_t bytes;
+    int capacity;
+    int count;
+    int first;
+    int history;
+    int used;
+    int next;
+    int recall;
+    int selected;
+    int completion;
+    uint64_t revision;
+};
+
+/*========================================================================*/
+
+s_w95_console *w95_console_create(int lines, size_t bytes, int history, const s_w95_allocator *allocator){
+    s_w95_allocator a = allocator ? *allocator : (s_w95_allocator){NULL, w95_default_alloc, w95_default_free};
+
+    if(!a.alloc || !a.free || lines < 1 || history < 1 || bytes < 2 || bytes >= INT_MAX){
+        return NULL;
+    }
+    if((size_t)lines > SIZE_MAX / sizeof(s_w95_console_row) || (size_t)lines > SIZE_MAX / bytes || (size_t)history + 1 > SIZE_MAX / bytes){
+        return NULL;
+    }
+
+    s_w95_console *console = a.alloc(a.user, sizeof(*console));
+
+    if(!console){
+        return NULL;
+    }
+
+    *console = (s_w95_console){.allocator = a, .capacity = lines, .bytes = bytes, .history = history, .selected = -1, .completion = -1};
+    console->rows = a.alloc(a.user, (size_t)lines * sizeof(*console->rows));
+    console->text = a.alloc(a.user, (size_t)lines * bytes);
+    console->colors = a.alloc(a.user, (size_t)lines * bytes);
+    console->prompt = a.alloc(a.user, ((size_t)history + 1) * bytes);
+
+    if(!console->rows || !console->text || !console->colors || !console->prompt){
+        w95_console_destroy(console);
+
+        return NULL;
+    }
+
+    console->prompt[0] = 0;
+
+    return console;
+}
+
+/*========================================================================*/
+
+void w95_console_destroy(s_w95_console *console){
+    if(!console){
+        return;
+    }
+
+    s_w95_allocator a = console->allocator;
+
+    if(console->rows){
+        a.free(a.user, console->rows);
+    }
+
+    if(console->text){
+        a.free(a.user, console->text);
+    }
+
+    if(console->colors){
+        a.free(a.user, console->colors);
+    }
+
+    if(console->prompt){
+        a.free(a.user, console->prompt);
+    }
+
+    a.free(a.user, console);
+}
+
+/*========================================================================*/
+
+void w95_console_clear(s_w95_console *console){
+    if(console){
+        console->count = console->first = 0;
+        console->selected = -1;
+        ++console->revision;
+    }
+}
+
+/*========================================================================*/
+
+static int w95_console_slot(const s_w95_console *console, int index){
+    return (int)(((int64_t)console->first + index) % console->capacity);
+}
+
+/*========================================================================*/
+
+static size_t w95_console_escape(const char *text, uint8_t *color){
+    if(text[0] != '\x1b' || text[1] != '['){
+        return 0;
+    }
+
+    size_t n = 2;
+    uint8_t current = *color;
+
+    for(;;){
+        int value = 0;
+
+        while(text[n] >= '0' && text[n] <= '9'){
+            value = w95_min(1000, value * 10 + text[n] - '0');
+            ++n;
+        }
+
+        if(value == 0 || value == 39){
+            current = 0;
+        }else if(value >= 30 && value <= 37){
+            current = (uint8_t)(value - 29);
+        }else if(value >= 90 && value <= 97){
+            current = (uint8_t)(value - 81);
+        }
+
+        if(text[n] == 'm'){
+            *color = current;
+
+            return n + 1;
+        }
+        if(text[n] != ';'){
+            return 0;
+        }
+
+        ++n;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_console_append(s_w95_console *console, double timestamp, e_w95_log_level level, const char *text){
+    if(!console || !text || !isfinite(timestamp) || !(level & W95_LOG_ALL) || ((unsigned)level & ((unsigned)level - 1u))){
+        return false;
+    }
+
+    size_t length;
+    int breaks;
+
+    if(!w95_code_source(text, NULL, &length, &breaks) || breaks || length >= console->bytes){
+        return false;
+    }
+
+    int slot = w95_console_slot(console, console->count);
+    size_t at = console->bytes * (size_t)slot;
+    uint8_t color = 0;
+    size_t used = 0;
+
+    for(size_t i = 0; i < length;){
+        size_t escape = w95_console_escape(text + i, &color);
+
+        if(escape){
+            i += escape;
+        }else{
+            console->colors[at + used] = color;
+            console->text[at + used++] = text[i++];
+        }
+    }
+
+    console->text[at + used] = 0;
+    console->rows[slot] = (s_w95_console_row){level, timestamp};
+
+    if(console->count == console->capacity){
+        console->first = w95_console_slot(console, 1);
+        console->selected = w95_max(-1, console->selected - 1);
+        ++console->revision;
+    }else{
+        ++console->count;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+int w95_console_count(const s_w95_console *console){
+    return console ? console->count : 0;
+}
+
+/*========================================================================*/
+
+bool w95_console_get(const s_w95_console *console, int index, double *timestamp, s_w95_log_entry *out){
+    if(!console || !out || index < 0 || index >= console->count){
+        return false;
+    }
+
+    int slot = w95_console_slot(console, index);
+
+    if(timestamp){
+        *timestamp = console->rows[slot].timestamp;
+    }
+
+    *out = (s_w95_log_entry){console->rows[slot].level, console->text + slot * console->bytes};
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_console_export(const s_w95_console *console, w95_console_write_fn write, void *user){
+    if(!console || !write){
+        return false;
+    }
+
+    for(int i = 0; i < console->count; ++i){
+        double timestamp;
+        s_w95_log_entry entry;
+        w95_console_get(console, i, &timestamp, &entry);
+
+        if(!write(timestamp, entry, user)){
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static s_w95_log_entry w95_console_message(int index, void *user){
+    s_w95_log_entry entry = {0};
+    w95_console_get(user, index, NULL, &entry);
+
+    return entry;
+}
+
+typedef struct{
+    s_w95_console *console;
+    w95_console_draw_fn draw;
+    void *user;
+} s_w95_console_painter;
+
+/*========================================================================*/
+
+static void w95_console_draw(s_w95 *ctx, s_w95_rect r, int index, s_w95_log_entry entry, bool selected, bool focused, void *user){
+    s_w95_console_painter *p = user;
+    s_w95_console *console = p->console;
+    int slot = w95_console_slot(console, index);
+    double timestamp = console->rows[slot].timestamp;
+
+    if(p->draw){
+        if(w95_push_clip(ctx, r)){
+            p->draw(ctx, r, timestamp, entry, selected, focused, p->user);
+            w95_pop_clip(ctx);
+        }
+
+        return;
+    }
+
+    const s_w95_style *style = &ctx->style;
+    const s_w95_color palette[] = {style->text, style->text, style->error, style->success, style->warning, style->link, style->code_directive, style->info, style->text};
+    char caption[64];
+    snprintf(caption, sizeof(caption), "%10.3f %-7s  ", timestamp, w95_log_level_name(entry.level));
+
+    if(selected){
+        w95_fill(ctx, r, style->selection);
+
+        if(focused){
+            w95_focus_ring(ctx, r);
+        }
+    }
+
+    const uint8_t *colors = console->colors + console->bytes * (size_t)slot;
+    bool mono = w95_font_current(ctx) == W95_FONT_EMBEDDED;
+    int line = w95_font_line(ctx);
+    int height = mono ? (int)ceilf(w95_font_size(ctx)) : line;
+    int cell = w95_max(1, mono ? (8 * height + W95_FONT_LINE / 2) / W95_FONT_LINE + ctx->tracking : w95_text_width(ctx, "M"));
+    int x = r.x + style->spacing;
+    s_w95_rect box = {x, r.y + (r.h - height) / 2, cell, height};
+    s_w95_code_quad batch[32];
+    unsigned used = 0;
+
+    for(int part = 0; part < 2; ++part){
+        const char *text = part ? entry.text : caption;
+        size_t bytes = strlen(text);
+
+        for(size_t i = 0; i < bytes && x < (int64_t)r.x + r.w; ){
+            uint32_t cp;
+            size_t n = w95_decode(text + i, bytes - i, &cp);
+            uint8_t code = part ? colors[i] : entry.level == W95_LOG_ERROR ? 2 : entry.level == W95_LOG_WARNING ? 4 : 0;
+            s_w95_color ink = w95_ink(palette[code > 8 ? code - 8 : code], style->text);
+
+            if(code > 8){
+                ink = w95_tint_mix(ink, style->highlight, .25f);
+            }
+
+            ink = ctx->disabled ? style->disabled : selected ? style->selection_text : ink;
+
+            if(cp == '\t'){
+                x = w95_coord((int64_t)x + 4LL * cell);
+            }else{
+                if(mono){
+                    batch[used++] = (s_w95_code_quad){x, w95_font_index(cp), ink};
+
+                    if(used == sizeof(batch) / sizeof(*batch)){
+                        w95_code_quads(ctx, box, batch, used);
+                        used = 0;
+                    }
+                }else{
+                    w95_text_n(ctx, x, box.y, text + i, n, ink);
+                }
+
+                x = w95_coord((int64_t)x + cell);
+            }
+
+            i += n;
+        }
+    }
+
+    if(used){
+        w95_code_quads(ctx, box, batch, used);
+    }
+}
+
+/*========================================================================*/
+
+bool w95_console_view(s_w95 *ctx, const char *label, s_w95_console *console, s_w95_log_filter filter, w95_console_draw_fn draw, void *user){
+    if(!ctx || !console){
+        return false;
+    }
+
+    e_w95_type_role saved = w95_type_set(ctx, W95_TYPE_CODE);
+    s_w95_console_painter painter = {console, draw, user};
+    filter.revision = console->revision;
+    bool changed = w95_log_rows(ctx, label, console->count, filter, &console->selected, w95_console_message, console, w95_console_draw, &painter);
+    w95_type_set(ctx, saved);
+
+    return changed;
+}
+
+/*========================================================================*/
+
+const char *w95_console_prompt(s_w95 *ctx, const char *label, s_w95_console *console, const char *const *items, int count){
+    if(!ctx || !console || !label || count < 0 || (count && !items) || !w95_studio_row(ctx, label)){
+        return NULL;
+    }
+
+    bool recall = ctx->input.ctrl && (ctx->input.key[W95_KEY_UP] || ctx->input.key[W95_KEY_DOWN]);
+    bool popup = ctx->wm.popup != 0;
+    s_w95_completion options = {.mode = W95_MATCH_PREFIX, .highlight = true, .placeholder = "Command"};
+    w95_autocomplete(ctx, "command", console->prompt, console->bytes, items, recall && !popup ? 0 : count, &console->completion, &options);
+    s_w95_id id = w95_last_widget_id(ctx);
+    bool focus = !ctx->disabled && !popup && !ctx->wm.popup && w95_focus_matches(ctx, id) && w95_wm_keys(ctx);
+    bool submit = focus && ctx->input.key[W95_KEY_ENTER];
+
+    if(focus && recall){
+        int direction = ctx->input.key[W95_KEY_UP] ? 1 : -1;
+        console->recall = w95_clamp(w95_coord((int64_t)console->recall + direction), 0, console->used);
+        size_t slot = ((size_t)console->next + console->history - console->recall) % console->history;
+        const char *text = console->recall ? console->prompt + (slot + 1) * console->bytes : "";
+        memcpy(console->prompt, text, strlen(text) + 1);
+        s_w95_edit_view *cursor = w95_state(ctx, id, sizeof(*cursor));
+
+        if(cursor){
+            cursor->anchor = cursor->caret = strlen(text);
+        }
+    }
+
+    submit |= w95_button(ctx, "Send");
+    w95_end_container(ctx);
+
+    if(!submit || !*console->prompt){
+        return NULL;
+    }
+
+    char *saved = console->prompt + ((size_t)console->next + 1) * console->bytes;
+    memcpy(saved, console->prompt, strlen(console->prompt) + 1);
+    console->next = (console->next + 1) % console->history;
+
+    if(console->used < console->history){
+        ++console->used;
+    }
+
+    console->recall = 0;
+    console->completion = -1;
+    console->prompt[0] = 0;
+    ctx->input.key[W95_KEY_ENTER] = false;
+
+    return saved;
 }
 
 #endif

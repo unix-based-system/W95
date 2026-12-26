@@ -193,3 +193,43 @@ changes on one line produce one marked span. Check choices before applying,
 particularly when merging generated files or repeated blocks. Processing
 and storage use source data and line indices plus the change list, without
 a quadratic matrix.
+
+## Bounded logging console
+
+Create a console with `w95_console_create(lines, bytes, history, allocator)`.
+All limits must be positive, with at least two bytes per line. The console
+allocates two byte arrays of `lines * bytes`, one row descriptor per line,
+and `(history + 1) * bytes` for the prompt and recall ring. It never grows.
+Destroy it with `w95_console_destroy`. Serialize access to the console on the
+UI thread or protect it externally.
+
+```c
+w95_console_append(log, timestamp, W95_LOG_WARNING, "\x1b[33mSensor disconnected\x1b[0m");
+w95_console_view(ctx, "Device", log, (s_w95_log_filter){.levels = W95_LOG_ALL, .follow = true}, NULL, NULL);
+const char *command = w95_console_prompt(ctx, "Command", log, commands, command_count);
+```
+
+Append accepts one UTF-8 message without CR or LF. The size limit includes
+the terminator and ANSI bytes. Invalid input returns false without evicting
+a row. Each successful append evicts the oldest row if necessary.
+`w95_console_clear` drops messages and preserves command history.
+`w95_console_count`, `w95_console_get` and `w95_console_export` expose
+oldest-first plain text, severity and the host's numeric timestamp. Any
+append or clear can invalidate returned pointers and row indices. Export
+stops on the first false callback result. Avoid mutation during callbacks.
+
+The view shares clipping, scrolling, filtering, whole-row selection and
+Ctrl+C with `w95_log_view`. Set the level mask explicitly. A custom draw
+callback receives the clipped visible row and owns its contents, selection
+fill and focus indicator. Default rendering uses the source font and theme
+colors for ANSI SGR foreground codes 30–37, 90–97, 0 and 39. Other simple
+numeric SGR attributes are discarded. This is a log console without terminal
+cursor emulation or process management. Unfiltered display visits visible
+rows only. Filtering is incremental on append until the ring wraps. Eviction
+or a changed query invalidates the filtered index.
+
+The prompt uses the shared prefix completion popup. Down and Enter select a
+suggestion. With the popup closed, Enter or Send publishes a command.
+Ctrl+Up and Ctrl+Down recall history. The result is a borrowed pointer to
+the saved command. Copy it before further submissions. The host chooses how
+to interpret it.

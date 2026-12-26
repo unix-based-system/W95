@@ -328,6 +328,86 @@ static void test_diff(s_w95 *ctx){
 
 /*========================================================================*/
 
+static bool test_console_export(double timestamp, s_w95_log_entry entry, void *user){
+    int *count = user;
+    ++*count;
+    assert(timestamp == *count + 1);
+    assert(entry.text && *entry.text && !strchr(entry.text, '\x1b'));
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void test_console_paint(s_w95 *ctx, s_w95_rect line, double timestamp, s_w95_log_entry entry, bool selected, bool focused, void *user){
+    (void)selected;
+    (void)focused;
+    assert(line.w && timestamp == 2 && entry.level == W95_LOG_WARNING && !strcmp(entry.text, "Hello"));
+    assert(w95_clip_rect(ctx).w <= line.w);
+    ++*(int *)user;
+}
+
+/*========================================================================*/
+
+static void test_console(s_w95 *ctx){
+    for(int i = 1; i < 7; ++i){
+        s_test_allocator state = {.until = i};
+        s_w95_allocator a = {&state, test_diff_alloc, test_diff_free};
+        s_w95_console *trial = w95_console_create(10, 64, 4, &a);
+        w95_console_destroy(trial);
+        assert(!state.live);
+    }
+
+    s_w95_console *c = w95_console_create(2, 32, 4, NULL);
+    assert(c);
+    assert(!w95_console_append(c, NAN, W95_LOG_INFO, ""));
+    assert(!w95_console_append(c, 1, W95_LOG_INFO, "\xff"));
+    assert(!w95_console_append(c, 1, W95_LOG_INFO, "bad\nline"));
+    assert(!w95_console_append(c, 1, W95_LOG_INFO, "01234567890123456789012345678901"));
+    assert(w95_console_append(c, 1, W95_LOG_INFO, "old"));
+    assert(w95_console_append(c, 2, W95_LOG_WARNING, "\x1b[1;31mHello\x1b[0m"));
+    assert(w95_console_append(c, 3, W95_LOG_INFO, "new"));
+    assert(w95_console_count(c) == 2);
+    int count = 0;
+    assert(w95_console_export(c, test_console_export, &count) && count == 2);
+    w95_begin_frame(ctx, 600, 400, NULL);
+    count = 0;
+    w95_console_view(ctx, "Device", c, (s_w95_log_filter){.levels = W95_LOG_ALL, .search = "hello"}, test_console_paint, &count);
+    w95_end_frame(ctx);
+    assert(count == 1 && !w95_error(ctx));
+
+    for(int i = 0; i < 9; ++i){
+        s_w95_input input = {.mx = 10, .my = 10, .pressed = {i == 2}, .down = {i == 2}, .released = {i == 3}};
+
+        if(i == 4){
+            memcpy(input.text, "test", 5);
+        }else if(i == 5 || i == 8){
+            input.key[W95_KEY_ENTER] = true;
+        }else if(i == 7){
+            input.ctrl = input.key[W95_KEY_UP] = true;
+        }
+
+        w95_begin_frame(ctx, 600, 400, &input);
+        const char *cmd = w95_console_prompt(ctx, "console", c, NULL, 0);
+
+        if(i == 5 || i == 8){
+            assert(cmd && !strcmp(cmd, "test"));
+        }else{
+            assert(!cmd);
+        }
+
+        w95_console_view(ctx, "Device", c, (s_w95_log_filter){.levels = W95_LOG_ALL}, NULL, NULL);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    w95_console_clear(c);
+    assert(!w95_console_count(c));
+    w95_console_destroy(c);
+}
+
+/*========================================================================*/
+
 int main(void){
     s_w95 *ctx = w95_create(NULL);
     assert(ctx);
@@ -337,6 +417,7 @@ int main(void){
     test_curves(ctx);
     test_timeline(ctx);
     test_diff(ctx);
+    test_console(ctx);
     w95_destroy(ctx);
     puts("studio tests passed");
 
