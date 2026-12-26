@@ -2701,9 +2701,7 @@ bool w95_history_redo(s_w95_history *history);
 size_t w95_history_count(const s_w95_history *history);
 size_t w95_history_position(const s_w95_history *history);
 const char *w95_history_description(const s_w95_history *history, size_t index);
-#endif
 
-#ifndef W95_NO_APPLICATION
 typedef enum{
     W95_PROP_GROUP,
     W95_PROP_BOOL,
@@ -2771,9 +2769,7 @@ bool w95_property_read(const s_w95_binding *binding, u_w95_property *value, bool
 bool w95_property_write(const s_w95_binding *binding, const u_w95_property *value, s_w95_history *history);
 bool w95_property_flags(const s_w95_binding *binding, unsigned mask, unsigned value, s_w95_history *history);
 bool w95_inspector(s_w95 *ctx, const char *label, const s_w95_binding *bindings, int count, int *name_width, const char *filter, s_w95_history *history);
-#endif
 
-#ifndef W95_NO_APPLICATION
 typedef void (*w95_execute_fn)(s_w95 *ctx, int command, void *user);
 
 typedef struct{
@@ -2823,9 +2819,7 @@ const s_w95_payload *w95_drag_payload(const s_w95 *ctx);
 void w95_drag_cancel(s_w95 *ctx);
 void w95_drag_preview(s_w95 *ctx, const char *caption);
 unsigned w95_drop_target(s_w95 *ctx, s_w95_rect rect, s_w95_id type, unsigned operations, s_w95_payload *out);
-#endif
 
-#ifndef W95_NO_APPLICATION
 typedef struct{
     const uint8_t *data;
     uint8_t *output;
@@ -2841,9 +2835,7 @@ bool w95_workspace_shortcut(s_w95_workspace *preset, const char *key, s_w95_shor
 bool w95_workspace_window(s_w95_workspace *preset, s_w95 *ctx, const char *title);
 bool w95_workspace_dock(s_w95_workspace *preset, const char *key, const s_w95_dock_panel *panels, int count, s_w95_dock_layout *layout);
 bool w95_workspace_integers(s_w95_workspace *preset, const char *key, int *values, size_t count, int minimum, int maximum);
-#endif
 
-#ifndef W95_NO_APPLICATION
 typedef struct{
     const char *key;
     const char *value;
@@ -34873,9 +34865,7 @@ size_t w95_history_position(const s_w95_history *history){
 const char *w95_history_description(const s_w95_history *h, size_t index){
     return h && index < h->count ? h->entries[index].description : NULL;
 }
-#endif
 
-#ifndef W95_NO_APPLICATION
 /*========================================================================*/
 
 static bool w95_property_string(e_w95_property_type type){
@@ -35509,9 +35499,7 @@ bool w95_inspector(s_w95 *ctx, const char *label, const s_w95_binding *bindings,
 
     return w95_property_rows(ctx, label, NULL, count, name_width, w95_inspector_edit, &view, w95_inspector_query);
 }
-#endif
 
-#ifndef W95_NO_APPLICATION
 /*========================================================================*/
 
 static s_w95_action_def *w95_action_find(const s_w95_actions *actions, int command){
@@ -35869,9 +35857,7 @@ unsigned w95_drop_target(s_w95 *ctx, s_w95_rect rect, s_w95_id type, unsigned op
 
     return allowed == (W95_DROP_COPY | W95_DROP_MOVE) ? (ctx->input.ctrl ? W95_DROP_COPY : W95_DROP_MOVE) : allowed;
 }
-#endif
 
-#ifndef W95_NO_APPLICATION
 /*========================================================================*/
 
 static void w95_record_put(uint8_t *p, uint64_t value, size_t bytes){
@@ -36212,9 +36198,7 @@ bool w95_workspace_dock(s_w95_workspace *p, const char *key, const s_w95_dock_pa
 
     return p->output ? w95_workspace_record(p, key, 4, record, bytes) : w95_dock_restore(layout, &next, count);
 }
-#endif
 
-#ifndef W95_NO_APPLICATION
 /*========================================================================*/
 
 bool w95_set_locale(s_w95 *ctx, const s_w95_locale *locale){
@@ -36452,8 +36436,8 @@ bool w95_file_dropped(s_w95 *ctx, const char *path){
         return false;
     }
 
-    ctx->drop_file(ctx->drop_user, path);
     w95_request_frame(ctx, 0);
+    ctx->drop_file(ctx->drop_user, path);
 
     return true;
 }

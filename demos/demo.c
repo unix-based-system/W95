@@ -2143,7 +2143,17 @@ static int demo_run(int argc, char **argv){
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
 #endif
 #endif
-    GLFWwindow *window = glfwCreateWindow(960, 652, "Desktop Explorer", NULL, NULL);
+    int window_width = 960;
+    int window_height = 652;
+
+#if defined(DEMO_LAB) && !defined(__EMSCRIPTEN__)
+    if(lab_page >= 0){
+        window_width = 1120;
+        window_height = 812;
+    }
+#endif
+
+    GLFWwindow *window = glfwCreateWindow(window_width, window_height, "Desktop Explorer", NULL, NULL);
 
     if(!window){
         glfwTerminate();
@@ -2307,9 +2317,6 @@ static int demo_run(int argc, char **argv){
     if(lab_page >= 0){
         app->lab.open = true;
         app->lab.page = lab_page;
-#ifndef __EMSCRIPTEN__
-        glfwSetWindowSize(window, 1120, 812);
-#endif
     }
 #endif
     demo_surfaces_init(app, surfaces_open);

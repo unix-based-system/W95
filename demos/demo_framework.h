@@ -234,12 +234,13 @@ static void demo_lab_order(s_w95 *ctx, s_demo_lab *lab){
 
     w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_FIXED});
     w95_label(ctx, "Drag to reorder");
+    int target = -1;
 
     for(int i = 0; i < 3; ++i){
         w95_button(ctx, names[lab->order[i]]);
         s_w95_id id = w95_last_widget_id(ctx);
 
-        if(w95_mouse_capture(ctx) == id && !w95_drag_payload(ctx)){
+        if(id && w95_mouse_capture(ctx) == id && !w95_drag_payload(ctx)){
             lab->dragging = i;
             w95_drag_start(ctx, id, (s_w95_payload){type, &lab->dragging, sizeof(int), W95_DROP_MOVE});
         }
@@ -247,20 +248,24 @@ static void demo_lab_order(s_w95 *ctx, s_demo_lab *lab){
         s_w95_payload payload;
 
         if(w95_drop_target(ctx, w95_last_rect(ctx), type, W95_DROP_MOVE, &payload) && payload.data == &lab->dragging){
-            int order[3];
-            memcpy(order, lab->order, sizeof(order));
-            int from = lab->dragging;
-            int item = order[from];
-
-            if(from < i){
-                memmove(order + from, order + from + 1, (size_t)(i - from) * sizeof(int));
-            }else if(from > i){
-                memmove(order + i + 1, order + i, (size_t)(from - i) * sizeof(int));
-            }
-
-            order[i] = item;
-            w95_history_set(lab->history, "Reorder processing", lab->order, order, sizeof(order));
+            target = i;
         }
+    }
+
+    if(target >= 0 && target != lab->dragging){
+        int order[3];
+        memcpy(order, lab->order, sizeof(order));
+        int from = lab->dragging;
+        int item = order[from];
+
+        if(from < target){
+            memmove(order + from, order + from + 1, (size_t)(target - from) * sizeof(int));
+        }else{
+            memmove(order + target + 1, order + target, (size_t)(from - target) * sizeof(int));
+        }
+
+        order[target] = item;
+        w95_history_set(lab->history, "Reorder processing", lab->order, order, sizeof(order));
     }
 
     w95_drag_preview(ctx, names[lab->order[lab->dragging]]);
@@ -303,6 +308,7 @@ static void demo_lab_settings(s_w95 *ctx, s_demo_lab *lab){
     char summary[256];
     char number[64];
 
+    position = w95_history_position(lab->history);
     w95_format_number(ctx, lab->probes[lab->selection == 1].rate, 1, number, sizeof(number));
     snprintf(summary, sizeof(summary), "%s    %s     |     %d updates     |     Undo    %s", w95_translate(ctx, "Samples per second"), number,
              lab->changes, position ? w95_history_description(lab->history, position - 1) : "Empty");
