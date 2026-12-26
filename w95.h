@@ -2654,6 +2654,24 @@ void w95_drag_preview(s_w95 *ctx, const char *caption);
 unsigned w95_drop_target(s_w95 *ctx, s_w95_rect rect, s_w95_id type, unsigned operations, s_w95_payload *out);
 #endif
 
+#ifndef W95_NO_APPLICATION
+typedef struct{
+    const uint8_t *data;
+    uint8_t *output;
+    size_t bytes;
+    size_t capacity;
+} s_w95_workspace;
+
+//<----- begin a new preset or open immutable bytes. records in a preset have distinct, stable keys.
+bool w95_workspace_begin(s_w95_workspace *preset, void *memory, size_t capacity);
+bool w95_workspace_open(s_w95_workspace *preset, const void *memory, size_t bytes);
+bool w95_workspace_property(s_w95_workspace *preset, const s_w95_binding *binding, s_w95_history *history);
+bool w95_workspace_shortcut(s_w95_workspace *preset, const char *key, s_w95_shortcut *shortcut);
+bool w95_workspace_window(s_w95_workspace *preset, s_w95 *ctx, const char *title);
+bool w95_workspace_dock(s_w95_workspace *preset, const char *key, const s_w95_dock_panel *panels, int count, s_w95_dock_layout *layout);
+bool w95_workspace_integers(s_w95_workspace *preset, const char *key, int *values, size_t count, int minimum, int maximum);
+#endif
+
 /*========================================================================*/
 
 //<----- plot axes, series submission and interaction
@@ -33587,6 +33605,7 @@ typedef struct{
     char text[512];
     bool invalid;
     s_w95_id editor;
+    int current;
 } s_w95_property_draft;
 
 /*========================================================================*/
@@ -33682,6 +33701,25 @@ static bool w95_inspector_edit(s_w95 *ctx, int index, bool reset, void *user){
         int choice = mixed ? -1 : v.integer;
         edit = w95_combo(ctx, "##value", b->choices, b->count, &choice);
         v.integer = choice;
+#ifndef W95_NO_STUDIO
+    }else if(b->type == W95_PROP_FLAGS && b->choices && b->count > 0 && (size_t)b->count <= CHAR_BIT * sizeof(unsigned)){
+        s_w95_check_item items[CHAR_BIT * sizeof(unsigned)];
+
+        for(int i = 0; i < b->count; ++i){
+            items[i] = (s_w95_check_item){.label = b->choices[i], .check = (v.natural >> i) & 1u};
+        }
+
+        w95_multi_combo(ctx, "##value", items, b->count, &draft->current);
+
+        for(int i = 0; i < b->count; ++i){
+            unsigned mask = 1u << i;
+
+            if((items[i].check != 0) != ((v.natural & mask) != 0)){
+                v.natural ^= mask;
+                edit = true;
+            }
+        }
+#endif
     }else if(b->type == W95_PROP_COLOR){
         edit = w95_color_picker(ctx, "##value", &v.color, true);
     }else if(b->type == W95_PROP_CUSTOM){
@@ -34090,6 +34128,349 @@ unsigned w95_drop_target(s_w95 *ctx, s_w95_rect rect, s_w95_id type, unsigned op
     w95_drag_cancel(ctx);
 
     return allowed == (W95_DROP_COPY | W95_DROP_MOVE) ? (ctx->input.ctrl ? W95_DROP_COPY : W95_DROP_MOVE) : allowed;
+}
+#endif
+
+#ifndef W95_NO_APPLICATION
+/*========================================================================*/
+
+static void w95_record_put(uint8_t *p, uint64_t value, size_t bytes){
+    for(size_t i = 0; i < bytes; ++i){
+        p[i] = (uint8_t)(value >> (8 * i));
+    }
+}
+
+/*========================================================================*/
+
+static uint64_t w95_record_get(const uint8_t *p, size_t bytes){
+    uint64_t value = 0;
+
+    for(size_t i = 0; i < bytes; ++i){
+        value |= (uint64_t)p[i] << (8 * i);
+    }
+
+    return value;
+}
+
+/*========================================================================*/
+
+bool w95_workspace_begin(s_w95_workspace *preset, void *memory, size_t capacity){
+    if(!preset || !memory || capacity < 8){
+        return false;
+    }
+
+    *preset = (s_w95_workspace){.data = memory, .output = memory, .bytes = 8, .capacity = capacity};
+    memcpy(memory, "W95\1", 4);
+    w95_record_put(preset->output + 4, 8, 4);
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_workspace_open(s_w95_workspace *preset, const void *memory, size_t bytes){
+    const uint8_t *data = memory;
+
+    if(!preset || !data || bytes < 8 || memcmp(data, "W95\1", 4) || w95_record_get(data + 4, 4) != bytes){
+        return false;
+    }
+
+    for(size_t i = 8; i < bytes; ){
+        if(bytes - i < 16){
+            return false;
+        }
+
+        size_t length = (size_t)w95_record_get(data + i + 12, 4);
+        i += 16;
+
+        if(length > bytes - i){
+            return false;
+        }
+
+        i += length;
+    }
+
+    *preset = (s_w95_workspace){.data = data, .bytes = bytes, .capacity = bytes};
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- lookup is independent of registration order. reject ambiguous keys and mismatched types.
+static bool w95_workspace_record(s_w95_workspace *p, const char *key, unsigned kind, void *value, size_t bytes){
+    if(!p || !p->data || !key || !*key || p->bytes < 8 || p->bytes > p->capacity || bytes > UINT32_MAX - 16u){
+        return false;
+    }
+
+    s_w95_id id = w95_hash(0, key);
+    const uint8_t *found = NULL;
+
+    for(size_t i = 8; i < p->bytes; ){
+        const uint8_t *r = p->data + i;
+
+        if(p->bytes - i < 16){
+            return false;
+        }
+
+        size_t length = (size_t)w95_record_get(r + 12, 4);
+
+        if(length > p->bytes - i - 16){
+            return false;
+        }
+
+        if(w95_record_get(r, 8) == id){
+            if(p->output || found || length != bytes || w95_record_get(r + 8, 4) != kind){
+                return false;
+            }
+
+            found = r + 16;
+        }
+
+        i += length + 16;
+    }
+
+    if(!p->output){
+        if(!found){
+            return false;
+        }
+
+        memcpy(value, found, bytes);
+
+        return true;
+    }
+
+    if(bytes + 16 > p->capacity - p->bytes || p->bytes > UINT32_MAX - 16 - bytes){
+        return false;
+    }
+
+    uint8_t *r = p->output + p->bytes;
+    w95_record_put(r, id, 8);
+    w95_record_put(r + 8, kind, 4);
+    w95_record_put(r + 12, bytes, 4);
+    memcpy(r + 16, value, bytes);
+    p->bytes += bytes + 16;
+    w95_record_put(p->output + 4, p->bytes, 4);
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_workspace_window(s_w95_workspace *p, s_w95 *ctx, const char *title){
+    uint8_t record[W95_WINDOW_RECORD_SIZE];
+
+    if(!p || !ctx || !title || (p->output && !w95_window_export(ctx, title, record, sizeof(record)))){
+        return false;
+    }
+
+    return w95_workspace_record(p, title, 1, record, sizeof(record)) && (p->output || w95_window_import(ctx, title, record, sizeof(record)));
+}
+
+/*========================================================================*/
+
+bool w95_workspace_shortcut(s_w95_workspace *p, const char *key, s_w95_shortcut *s){
+    if(!p || !s || (p->output && s->assigned && (unsigned)s->key >= W95_KEY_COUNT)){
+        return false;
+    }
+
+    uint8_t record[2] = {0};
+
+    if(p->output && s->assigned){
+        record[0] = (uint8_t)s->key;
+        record[1] = (uint8_t)(1 | (s->ctrl << 1) | (s->alt << 2) | (s->shift << 3));
+    }
+
+    if(!w95_workspace_record(p, key, 2, record, sizeof(record)) || record[0] >= W95_KEY_COUNT || record[1] > 15){
+        return false;
+    }
+
+    if(!p->output){
+        *s = (s_w95_shortcut){(e_w95_key)record[0], (record[1] & 1) != 0, (record[1] & 2) != 0, (record[1] & 4) != 0, (record[1] & 8) != 0};
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_workspace_integers(s_w95_workspace *p, const char *key, int *values, size_t count, int minimum, int maximum){
+    uint8_t record[4096];
+
+    if(!p || !values || !count || count > sizeof(record) / 4 || minimum > maximum){
+        return false;
+    }
+
+    if(p->output){
+        for(size_t i = 0; i < count; ++i){
+            if(values[i] < minimum || values[i] > maximum){
+                return false;
+            }
+
+            w95_record_put(record + 4 * i, (uint32_t)values[i], 4);
+        }
+    }
+
+    if(!w95_workspace_record(p, key, 3, record, 4 * count)){
+        return false;
+    }
+
+    if(!p->output){
+        for(size_t i = 0; i < count; ++i){
+            int n = w95_window_origin((uint32_t)w95_record_get(record + 4 * i, 4));
+
+            if(n < minimum || n > maximum){
+                return false;
+            }
+        }
+
+        for(size_t i = 0; i < count; ++i){
+            values[i] = w95_window_origin((uint32_t)w95_record_get(record + 4 * i, 4));
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_workspace_property(s_w95_workspace *p, const s_w95_binding *b, s_w95_history *history){
+    size_t bytes = w95_property_bytes(b);
+    u_w95_property v;
+    bool mixed;
+
+    if(!p || !bytes || !b->key || b->type == W95_PROP_CUSTOM || !w95_property_read(b, &v, &mixed)){
+        return false;
+    }
+    if(p->output && (mixed || !w95_property_valid(b, &v, bytes))){
+        return false;
+    }
+
+    uint8_t record[sizeof(v)] = {0};
+    bool string = w95_property_string(b->type);
+    size_t element = b->type == W95_PROP_VECTOR || b->type == W95_PROP_MATRIX ? sizeof(double) : bytes;
+    uint16_t one = 1;
+    bool little = *(const unsigned char *)&one == 1;
+
+    if(p->output && string){
+        memcpy(record, v.text, strlen(v.text) + 1);
+    }else if(p->output){
+        for(size_t i = 0; i < bytes; ++i){
+            record[i] = v.bytes[little ? i : i - i % element + element - 1 - i % element];
+        }
+    }
+
+    if(!w95_workspace_record(p, b->key, 32u + (unsigned)b->type, record, bytes)){
+        return false;
+    }
+    if(p->output){
+        return true;
+    }
+    if(b->type == W95_PROP_BOOL && (bytes != 1 || record[0] > 1)){
+        return false;
+    }
+
+    u_w95_property restored = {0};
+
+    for(size_t i = 0; i < bytes; ++i){
+        restored.bytes[string || little ? i : i - i % element + element - 1 - i % element] = record[i];
+    }
+
+    if(!w95_property_valid(b, &restored, bytes)){
+        return false;
+    }
+
+    return (!mixed && w95_binding_equal(b, &v, &restored, bytes)) || w95_property_write(b, &restored, history);
+}
+
+/*========================================================================*/
+
+bool w95_workspace_dock(s_w95_workspace *p, const char *key, const s_w95_dock_panel *panels, int count, s_w95_dock_layout *layout){
+    uint8_t record[W95_DOCK_CAPACITY * 28 + W95_DOCK_FLOAT * 8] = {0};
+
+    if(!p || !layout || !w95_dock_specs(panels, count) || (p->output && !w95_dock_valid(layout, count))){
+        return false;
+    }
+
+    size_t bytes = (size_t)count * 28 + W95_DOCK_FLOAT * 8;
+
+    if(!p->output && !w95_workspace_record(p, key, 4, record, bytes)){
+        return false;
+    }
+
+    s_w95_dock_layout next = {.count = count};
+
+    for(int i = 0; i < count; ++i){
+        uint8_t *r = record + i * 28;
+
+        if(p->output){
+            int k = layout->order[i];
+            s_w95_window_placement f = layout->floating[k];
+            w95_record_put(r, w95_window_id(panels[k].title), 8);
+            r[8] = (uint8_t)layout->region[k];
+            r[9] = (uint8_t)(layout->hidden[k] | (f.minimized << 1) | (f.maximized << 2));
+
+            if(layout->region[k] < W95_DOCK_FLOAT && layout->selected[layout->region[k]] == k){
+                r[9] |= 8;
+            }
+
+            w95_record_put(r + 12, (uint32_t)f.bounds.x, 4);
+            w95_record_put(r + 16, (uint32_t)f.bounds.y, 4);
+            w95_record_put(r + 20, (unsigned)f.bounds.w, 4);
+            w95_record_put(r + 24, (unsigned)f.bounds.h, 4);
+        }else{
+            int k = 0;
+
+            while(k < count && w95_window_id(panels[k].title) != w95_record_get(r, 8)){
+                ++k;
+            }
+
+            if(k == count || r[8] > W95_DOCK_FLOAT || r[9] > 15 || w95_record_get(r + 20, 4) > INT_MAX || w95_record_get(r + 24, 4) > INT_MAX){
+                return false;
+            }
+            if(panels[k].initial != (e_w95_dock_region)r[8] && !w95_dock_can_drop(panels + k, panels[k].initial, (e_w95_dock_region)r[8])){
+                return false;
+            }
+
+            next.order[i] = k;
+            next.region[k] = (e_w95_dock_region)r[8];
+            next.hidden[k] = (r[9] & 1) != 0;
+            next.floating[k] = (s_w95_window_placement){
+                .bounds = {w95_window_origin((uint32_t)w95_record_get(r + 12, 4)), w95_window_origin((uint32_t)w95_record_get(r + 16, 4)),
+                           (int)w95_record_get(r + 20, 4), (int)w95_record_get(r + 24, 4)},
+                .minimized = (r[9] & 2) != 0, .maximized = (r[9] & 4) != 0
+            };
+        }
+    }
+
+    for(int g = 0; g < W95_DOCK_FLOAT; ++g){
+        uint8_t *r = record + count * 28 + g * 8;
+
+        if(p->output){
+            w95_record_put(r, (unsigned)layout->edge[g].pixels, 4);
+            r[4] = layout->edge[g].set;
+        }else{
+            if(w95_record_get(r, 4) > INT_MAX || r[4] > 1){
+                return false;
+            }
+
+            next.edge[g].pixels = (int)w95_record_get(r, 4);
+            next.edge[g].set = r[4] != 0;
+            next.selected[g] = -1;
+
+            for(int i = 0; i < count; ++i){
+                if(record[i * 28 + 8] == g && (record[i * 28 + 9] & 8)){
+                    if(next.selected[g] >= 0){
+                        return false;
+                    }
+
+                    next.selected[g] = next.order[i];
+                }
+            }
+        }
+    }
+
+    return p->output ? w95_workspace_record(p, key, 4, record, bytes) : w95_dock_restore(layout, &next, count);
 }
 #endif
 

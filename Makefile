@@ -253,8 +253,10 @@ $(BUILD)/test-application: tests/application.c w95.h | $(BUILD)
 test-application: $(BUILD)/test-application
 	$<
 
-test: test-application
+include tests/studio.mk tests/drawing.mk tests/analysis.mk
+
+test: test-application test-studio test-drawing test-analysis
 clean: clean-application
 .PHONY: clean-application
 clean-application:
-	$(RM) $(BUILD)/test-application
+	$(RM) $(BUILD)/test-application $(BUILD)/test-studio $(BUILD)/test-drawing $(BUILD)/test-analysis

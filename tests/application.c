@@ -253,6 +253,50 @@ static void test_payload(void){
 
 /*========================================================================*/
 
+static void test_presets(void){
+    s_w95 *ctx = w95_create(NULL);
+    uint8_t bytes[1024];
+    s_w95_workspace p;
+    s_w95_dock_panel panels[] = {{.title = "Plot", .initial = W95_DOCK_CENTER}, {.title = "Table", .initial = W95_DOCK_LEFT}};
+    s_w95_dock_layout layout;
+    assert(w95_dock_init(&layout, panels, 2));
+    layout.hidden[1] = true;
+    layout.edge[W95_DOCK_LEFT].pixels = 213;
+    layout.edge[W95_DOCK_LEFT].set = true;
+    s_w95_shortcut shortcut = {.assigned = true, .key = W95_KEY_F2, .ctrl = true};
+    int columns[] = {101, 202, 303};
+    double range[] = {-4.25, 30};
+    s_w95_binding limits = {.key = "axis.x", .data = range, .type = W95_PROP_VECTOR, .count = 2};
+    assert(w95_window_set_placement(ctx, "Chart", (s_w95_window_placement){.bounds = {-30, 42, 300, 180}}));
+    assert(w95_workspace_begin(&p, bytes, sizeof(bytes)));
+    assert(w95_workspace_shortcut(&p, "save", &shortcut));
+    assert(!w95_workspace_shortcut(&p, "save", &shortcut));
+    assert(w95_workspace_window(&p, ctx, "Chart"));
+    assert(w95_workspace_dock(&p, "layout", panels, 2, &layout));
+    assert(w95_workspace_integers(&p, "columns", columns, 3, 0, 400));
+    assert(w95_workspace_property(&p, &limits, NULL));
+    assert(!w95_workspace_open(&p, bytes, p.bytes - 1));
+    assert(w95_workspace_open(&p, bytes, p.bytes));
+    range[0] = 0;
+    assert(w95_workspace_property(&p, &limits, NULL) && range[0] == -4.25);
+    shortcut.assigned = false;
+    assert(w95_workspace_shortcut(&p, "save", &shortcut) && shortcut.assigned && shortcut.ctrl);
+    columns[0] = 55;
+    assert(!w95_workspace_integers(&p, "columns", columns, 3, 0, 250) && columns[0] == 55);
+    assert(w95_workspace_integers(&p, "columns", columns, 3, 0, 400) && columns[0] == 101);
+    s_w95_dock_panel reversed[] = {panels[1], panels[0]};
+    assert(w95_workspace_dock(&p, "layout", reversed, 2, &layout));
+    assert(layout.hidden[0] && layout.order[0] == 1 && layout.edge[W95_DOCK_LEFT].pixels == 213);
+    assert(w95_workspace_window(&p, ctx, "Chart"));
+    assert(!w95_workspace_window(&p, ctx, "Missing"));
+    bytes[20] = 255;
+    bytes[21] = 255;
+    assert(!w95_workspace_open(&p, bytes, p.bytes));
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 int main(void){
     test_history();
 
@@ -260,6 +304,8 @@ int main(void){
 
     test_commands();
     test_payload();
+
+    test_presets();
 
     return 0;
 }
