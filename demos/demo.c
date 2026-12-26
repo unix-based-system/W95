@@ -120,6 +120,7 @@ static bool demo_row_begin(s_w95 *ctx, const char *label){
 #if !defined(W95_NO_APPLICATION) && !defined(W95_NO_STUDIO) && !defined(W95_NO_ANALYSIS)
 #define DEMO_LAB
 #include "demo_analysis.h"
+#include "demo_drawing.h"
 #include "demo_framework.h"
 #endif
 #include "demo_style.h"
@@ -1531,7 +1532,7 @@ static bool demo_step(s_demo_loop *loop){
 #ifdef DEMO_LAB
     if(loop->lab_smoke){
         int frame = loop->frames / 4;
-        int n = LAB_COUNT + 4;
+        int n = LAB_COUNT + 5;
 
         if(frame == n * W95_THEME_CUSTOM * 2){
             puts("Rendered Framework Lab across themes and scales.");
@@ -1799,6 +1800,7 @@ static void demo_cleanup(s_demo_loop *loop){
         w95_file_drop_callback(loop->ctx, NULL, NULL);
         w95_history_destroy(app->lab.history);
         demo_analysis_free();
+        demo_drawing_close();
 #endif
 #ifndef W95_NO_IMAGES
         demo_images_destroy(&app->widgets.images);
@@ -2020,6 +2022,8 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--lab-smoke")){
             lab_page = LAB_SETTINGS;
             loop.lab_smoke = loop.smoke = true;
+        }else if(!strcmp(argv[i], "--report")){
+            lab_page = LAB_REPORT;
         }else if(!strcmp(argv[i], "--inspect")){
             lab_page = LAB_INSPECT;
         }else if(!strcmp(argv[i], "--analysis") || !strcmp(argv[i], "--volume")){
@@ -2090,7 +2094,7 @@ static int demo_run(int argc, char **argv){
                 return EXIT_FAILURE;
             }
         }else{
-            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..%d] [--lab|--analysis|--volume|--inspect|--lab-smoke] [--capture PNG] [--styles] [--surfaces] [--surfaces-smoke] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0], W95_THEME_CUSTOM - 1);
+            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..%d] [--lab|--analysis|--volume|--report|--inspect|--lab-smoke] [--capture PNG] [--styles] [--surfaces] [--surfaces-smoke] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0], W95_THEME_CUSTOM - 1);
             return EXIT_FAILURE;
         }
     }

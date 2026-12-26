@@ -11,23 +11,23 @@ typedef struct{
     bool dashed;
     char name[96];
     char status[192];
-} s_demo_drawing;
+} s_demo_report;
 
-static s_demo_drawing GLOB_DEMO_DRAWING;
+static s_demo_report GLOB_DEMO_DRAWING;
 
 /*========================================================================*/
 
 static void demo_drawing_close(void){
-    s_demo_drawing *d = &GLOB_DEMO_DRAWING;
+    s_demo_report *d = &GLOB_DEMO_DRAWING;
     w95_software_destroy(d->paper);
     w95_destroy(d->page);
-    *d = (s_demo_drawing){0};
+    *d = (s_demo_report){0};
 }
 
 /*========================================================================*/
 
 static bool demo_drawing_compose(s_w95 *page, int index, s_w95_rect body, void *user){
-    s_demo_drawing *d = user;
+    s_demo_report *d = user;
     const s_w95_style *style = w95_style(page);
     const char *heading = index ? "Calibration log" : "Response at the sensor";
     int x = body.x;
@@ -97,7 +97,7 @@ static bool demo_drawing_compose(s_w95 *page, int index, s_w95_rect body, void *
 
 /*========================================================================*/
 
-static void demo_drawing_save(s_demo_drawing *d, const s_w95_report *report, bool pdf){
+static void demo_drawing_save(s_demo_report *d, const s_w95_report *report, bool pdf){
     char path[128];
     snprintf(path, sizeof(path), "%s.%s", d->name, pdf ? "pdf" : "svg");
     FILE *existing = fopen(path, "rb");
@@ -133,10 +133,10 @@ static bool demo_drawing_row(s_w95 *ctx, const char *name){
 /*========================================================================*/
 
 static void demo_drawing(s_w95 *ctx){
-    s_demo_drawing *d = &GLOB_DEMO_DRAWING;
+    s_demo_report *d = &GLOB_DEMO_DRAWING;
 
     if(!d->page){
-        *d = (s_demo_drawing){.page = w95_create(NULL), .theme = -1, .gain = 2, .name = "sensor-report"};
+        *d = (s_demo_report){.page = w95_create(NULL), .theme = -1, .gain = 2, .name = "sensor-report"};
         d->paper = w95_software_create(d->page);
 
         if(!d->paper){
