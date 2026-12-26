@@ -7,6 +7,29 @@
 /*========================================================================*/
 
 static void test_scales(void){
+    //<----- exercise every channel through the public scale, including alpha and reversed ramps.
+    s_w95_color ramp[2];
+    s_w95_color_scale gradient = {.map = {ramp, 2, false}, .range = {0, 512}};
+
+    for(unsigned i = 0; i < 256; ++i){
+        ramp[0] = W95_RGBA(i, 255 - i, i / 2, 1);
+        ramp[1] = W95_RGBA(255 - i, i, 255, 254);
+
+        for(unsigned j = 0; j <= 512; ++j){
+            s_w95_color expected = 0;
+            gradient.reversed = (i & 1u) != 0;
+            unsigned step = gradient.reversed ? 512 - j : j;
+
+            for(int shift = 0; shift < 32; shift += 8){
+                unsigned a = (ramp[0] >> shift) & 255u;
+                unsigned b = (ramp[1] >> shift) & 255u;
+                expected |= ((a * (512 - step) + b * step + 256) / 512) << shift;
+            }
+
+            assert(w95_color_value(&gradient, j) == expected);
+        }
+    }
+
     for(int i = 0; i < W95_MAP_COUNT; ++i){
         s_w95_color_scale scale = {.map = w95_colormap(i), .range = {0, 100}};
         assert(scale.map.colors && scale.map.count > 1);

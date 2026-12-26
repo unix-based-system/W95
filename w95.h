@@ -36687,6 +36687,35 @@ s_w95_plot_style *w95_plot_style(s_w95 *ctx){
     return &ctx->plot_style;
 }
 
+#if defined(__SSE2__) && !defined(W95_NO_SIMD)
+#include <emmintrin.h>
+
+/*========================================================================*/
+
+//<----- interpolate two pairs of byte channels with the scalar double rounding rule.
+static inline __m128i w95_map_pair(__m128i a, __m128i delta, __m128d t){
+    __m128d value = _mm_add_pd(_mm_cvtepi32_pd(a), _mm_mul_pd(_mm_cvtepi32_pd(delta), t));
+
+    return _mm_cvttpd_epi32(_mm_add_pd(value, _mm_set1_pd(0.5)));
+}
+
+/*========================================================================*/
+
+static inline s_w95_color w95_map_blend(s_w95_color a, s_w95_color b, double fraction){
+    __m128i zero = _mm_setzero_si128();
+    __m128i low = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)a), zero);
+    __m128i high = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)b), zero);
+    __m128i start = _mm_unpacklo_epi16(low, zero);
+    __m128i delta = _mm_sub_epi32(_mm_unpacklo_epi16(high, zero), start);
+    __m128d t = _mm_set1_pd(fraction);
+    __m128i first = w95_map_pair(start, delta, t);
+    __m128i second = w95_map_pair(_mm_srli_si128(start, 8), _mm_srli_si128(delta, 8), t);
+    __m128i channels = _mm_packs_epi32(_mm_unpacklo_epi64(first, second), zero);
+
+    return (s_w95_color)_mm_cvtsi128_si32(_mm_packus_epi16(channels, zero));
+}
+#else
+
 /*========================================================================*/
 
 static inline unsigned w95_map_channel(unsigned a, unsigned b, double fraction){
@@ -36695,6 +36724,14 @@ static inline unsigned w95_map_channel(unsigned a, unsigned b, double fraction){
 
     return (unsigned)(start + (end - start) * fraction + 0.5);
 }
+
+/*========================================================================*/
+
+static inline s_w95_color w95_map_blend(s_w95_color a, s_w95_color b, double fraction){
+    return W95_RGBA(w95_map_channel(a >> 24, b >> 24, fraction), w95_map_channel(a >> 16, b >> 16, fraction),
+                    w95_map_channel(a >> 8, b >> 8, fraction), w95_map_channel(a, b, fraction));
+}
+#endif
 
 /*========================================================================*/
 
@@ -36720,8 +36757,7 @@ static s_w95_color w95_map_sample(s_w95_colormap map, double t){
     s_w95_color a = map.colors[i];
     s_w95_color b = map.colors[i + 1];
 
-    return W95_RGBA(w95_map_channel(a >> 24, b >> 24, fraction), w95_map_channel(a >> 16, b >> 16, fraction),
-                    w95_map_channel(a >> 8, b >> 8, fraction), w95_map_channel(a, b, fraction));
+    return w95_map_blend(a, b, fraction);
 }
 
 /*========================================================================*/
