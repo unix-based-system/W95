@@ -2467,6 +2467,75 @@ size_t w95_history_position(const s_w95_history *history);
 const char *w95_history_description(const s_w95_history *history, size_t index);
 #endif
 
+#ifndef W95_NO_APPLICATION
+typedef enum{
+    W95_PROP_GROUP,
+    W95_PROP_BOOL,
+    W95_PROP_INT,
+    W95_PROP_UINT,
+    W95_PROP_I64,
+    W95_PROP_U64,
+    W95_PROP_FLOAT,
+    W95_PROP_DOUBLE,
+    W95_PROP_TEXT,
+    W95_PROP_MULTILINE,
+    W95_PROP_FILE,
+    W95_PROP_DIRECTORY,
+    W95_PROP_ENUM,
+    W95_PROP_FLAGS,
+    W95_PROP_COLOR,
+    W95_PROP_VECTOR,
+    W95_PROP_MATRIX,
+    W95_PROP_CUSTOM
+} e_w95_property_type;
+
+typedef union{
+    bool boolean;
+    int integer;
+    unsigned natural;
+    int64_t i64;
+    uint64_t u64;
+    float real;
+    double number;
+    s_w95_color color;
+    double elements[16];
+    char text[512];
+    uint8_t bytes[512];
+} u_w95_property;
+
+typedef struct s_w95_binding{
+    const char *key;
+    const char *label;
+    const char *description;
+    const char *unit;
+    e_w95_property_type type;
+    void *data;
+    size_t stride;
+    size_t objects;
+    size_t capacity;
+    const char *const *choices;
+    int count;
+    int depth;
+    bool *expanded;
+    bool read_only;
+    bool bounded;
+    double minimum;
+    double maximum;
+    const u_w95_property *initial;
+    void *user;
+    void (*get)(void *user, size_t index, u_w95_property *out);
+    void (*set)(void *user, size_t index, const u_w95_property *value);
+    bool (*validate)(void *user, size_t index, const u_w95_property *value);
+    void (*changed)(void *user, size_t index);
+    bool (*edit)(s_w95 *ctx, void *user, u_w95_property *value, bool mixed);
+} s_w95_binding;
+
+//<----- zero objects means one. data points at the first member, stride at the next object's member.
+bool w95_property_read(const s_w95_binding *binding, u_w95_property *value, bool *mixed);
+bool w95_property_write(const s_w95_binding *binding, const u_w95_property *value, s_w95_history *history);
+bool w95_inspector(s_w95 *ctx, const char *label, const s_w95_binding *bindings, int count, int *name_width, const char *filter, s_w95_history *history);
+#endif
+
 /*========================================================================*/
 
 //<----- plot axes, series submission and interaction
@@ -32471,8 +32540,12 @@ static bool w95_property_category(s_w95 *ctx, s_w95_rect row, const s_w95_proper
 
 /*========================================================================*/
 
-bool w95_property_inspector(s_w95 *ctx, const char *label, const s_w95_property *rows, int count, int *name_width, w95_property_fn edit, void *user){
-    if(!ctx || !label || !name_width || !edit || count < 0 || (count && !rows)){
+typedef int (*w95_property_query_fn)(void *user, int index, s_w95_property *row, const char **key, int *depth);
+
+/*========================================================================*/
+
+static bool w95_property_rows(s_w95 *ctx, const char *label, const s_w95_property *rows, int count, int *name_width, w95_property_fn edit, void *user, w95_property_query_fn query){
+    if(!ctx || !label || !name_width || !edit || count < 0 || (count && !rows && !query)){
         return false;
     }
 
@@ -32502,7 +32575,9 @@ bool w95_property_inspector(s_w95 *ctx, const char *label, const s_w95_property 
     int visible = 0;
 
     for(int i = 0; i < count; ++i){
-        if(rows[i].expanded){
+        if(query){
+            visible = w95_coord((int64_t)visible + query(user, i, NULL, NULL, NULL));
+        }else if(rows[i].expanded){
             expanded = *rows[i].expanded;
             ++visible;
         }else if(expanded){
@@ -32512,40 +32587,53 @@ bool w95_property_inspector(s_w95 *ctx, const char *label, const s_w95_property 
 
     if(offset && w95_scroll_panel_begin(ctx, "properties", 0, w95_coord((int64_t)visible * row_h), offset)){
         s_w95_rect canvas = w95_client_rect(ctx);
-        int row_index = 0;
+        int64_t row_index = 0;
         expanded = true;
 
         for(int i = 0; i < count; ++i){
-            const s_w95_property *p = &rows[i];
+            s_w95_property item = {0};
+            const char *identity = NULL;
+            int depth = 0;
+            int lines = query ? query(user, i, &item, &identity, &depth) : 1;
+            const s_w95_property *p = query ? &item : &rows[i];
 
-            if(p->expanded){
+            if(query){
+                if(!lines){
+                    continue;
+                }
+            }else if(p->expanded){
                 expanded = *p->expanded;
             }else if(!expanded){
                 continue;
             }
 
-            int64_t y = canvas.y + (int64_t)row_index++ * row_h;
+            int64_t y = canvas.y + row_index * row_h;
+            int height = w95_coord((int64_t)lines * row_h);
+            row_index += lines;
 
             if(y >= (int64_t)ctx->clip.y + ctx->clip.h){
                 break;
             }
-            if(y + row_h <= ctx->clip.y){
+            if(y + height <= ctx->clip.y){
                 continue;
             }
 
             char key[24];
             snprintf(key, sizeof(key), "%d", i);
 
-            if(!w95_push_id(ctx, key)){
+            if(!w95_push_id(ctx, identity ? identity : key)){
                 break;
             }
 
-            s_w95_rect row = {canvas.x, (int)y, canvas.w, row_h};
+            s_w95_rect row = {canvas.x, (int)y, canvas.w, height};
+            int indent = w95_min(row.w / 4, w95_coord((int64_t)depth * ctx->style.check_size));
+            row.x += indent;
+            row.w -= indent;
 
             if(p->expanded){
                 expanded = w95_property_category(ctx, row, p);
             }else{
-                int split = w95_min(*name_width, row.w);
+                int split = w95_clamp(*name_width - indent, 0, row.w);
                 s_w95_rect caption = {row.x + 2, row.y, w95_max(0, split - 2), row.h};
                 w95_widget_caption(ctx, caption, p->label ? p->label : "", W95_LEFT, ctx->disabled);
                 w95_fill(ctx, (s_w95_rect){row.x + split, row.y, 1, row.h}, ctx->style.light);
@@ -32565,7 +32653,7 @@ bool w95_property_inspector(s_w95 *ctx, const char *label, const s_w95_property 
                     }
                 }
 
-                if(w95_region_begin(ctx, p->label ? p->label : "editor", field, 0)){
+                if(w95_region_begin(ctx, query ? "editor" : p->label ? p->label : "editor", field, 0)){
                     w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y.policy = W95_SIZE_EXPANDING});
                     changed |= edit(ctx, i, reset, user);
                     w95_end_container(ctx);
@@ -32583,6 +32671,12 @@ bool w95_property_inspector(s_w95 *ctx, const char *label, const s_w95_property 
     w95_end_container(ctx);
 
     return changed;
+}
+
+/*========================================================================*/
+
+bool w95_property_inspector(s_w95 *ctx, const char *label, const s_w95_property *rows, int count, int *name_width, w95_property_fn edit, void *user){
+    return w95_property_rows(ctx, label, rows, count, name_width, edit, user, NULL);
 }
 
 #ifndef W95_NO_APPLICATION
@@ -32866,6 +32960,521 @@ size_t w95_history_position(const s_w95_history *history){
 
 const char *w95_history_description(const s_w95_history *h, size_t index){
     return h && index < h->count ? h->entries[index].description : NULL;
+}
+#endif
+
+#ifndef W95_NO_APPLICATION
+/*========================================================================*/
+
+static bool w95_property_string(e_w95_property_type type){
+    return type >= W95_PROP_TEXT && type <= W95_PROP_DIRECTORY;
+}
+
+/*========================================================================*/
+
+static size_t w95_property_bytes(const s_w95_binding *b){
+    if(!b || (!b->data && !b->get)){
+        return 0;
+    }
+
+    switch(b->type){
+        case W95_PROP_BOOL:
+            return sizeof(bool);
+        case W95_PROP_ENUM:
+            if(!b->choices || b->count <= 0){
+                return 0;
+            }
+
+            return sizeof(int);
+        case W95_PROP_INT:
+            return sizeof(int);
+        case W95_PROP_UINT:
+        case W95_PROP_FLAGS:
+            return sizeof(unsigned);
+        case W95_PROP_I64:
+        case W95_PROP_U64:
+            return sizeof(uint64_t);
+        case W95_PROP_FLOAT:
+            return sizeof(float);
+        case W95_PROP_DOUBLE:
+            return sizeof(double);
+        case W95_PROP_COLOR:
+            return sizeof(s_w95_color);
+        case W95_PROP_VECTOR:
+        case W95_PROP_MATRIX:
+            return b->count > 0 && b->count <= 16 ? sizeof(double) * (size_t)b->count : 0;
+        case W95_PROP_CUSTOM:
+        case W95_PROP_TEXT:
+        case W95_PROP_MULTILINE:
+        case W95_PROP_FILE:
+        case W95_PROP_DIRECTORY:
+            return b->capacity <= sizeof(u_w95_property) ? b->capacity : 0;
+        default:
+            return 0;
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_property_valid(const s_w95_binding *b, const u_w95_property *v, size_t bytes){
+    long double number;
+
+    switch(b->type){
+        case W95_PROP_ENUM:
+            return v->integer >= 0 && v->integer < b->count;
+        case W95_PROP_INT:
+            number = v->integer;
+            break;
+        case W95_PROP_UINT:
+            number = v->natural;
+            break;
+        case W95_PROP_I64:
+            number = v->i64;
+            break;
+        case W95_PROP_U64:
+            number = v->u64;
+            break;
+        case W95_PROP_FLOAT:
+            number = v->real;
+            break;
+        case W95_PROP_DOUBLE:
+            number = v->number;
+            break;
+        case W95_PROP_VECTOR:
+        case W95_PROP_MATRIX:
+            for(int i = 0; i < b->count; ++i){
+                double x = v->elements[i];
+
+                if(!isfinite(x) || (b->bounded && !(x >= b->minimum && x <= b->maximum))){
+                    return false;
+                }
+            }
+
+            return true;
+        default:
+            return !w95_property_string(b->type) || memchr(v->text, 0, bytes);
+    }
+
+    return isfinite(number) && (!b->bounded || (number >= b->minimum && number <= b->maximum));
+}
+
+/*========================================================================*/
+
+static void w95_binding_get(const s_w95_binding *b, size_t index, u_w95_property *v, size_t bytes){
+    *v = (u_w95_property){0};
+
+    if(b->get){
+        b->get(b->user, index, v);
+    }else{
+        memcpy(v, (uint8_t *)b->data + index * (b->stride ? b->stride : bytes), bytes);
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_binding_equal(const s_w95_binding *b, const u_w95_property *a, const u_w95_property *v, size_t bytes){
+    return w95_property_string(b->type) ? !strncmp(a->text, v->text, bytes) : !memcmp(a, v, bytes);
+}
+
+/*========================================================================*/
+
+bool w95_property_read(const s_w95_binding *b, u_w95_property *value, bool *mixed){
+    size_t bytes = w95_property_bytes(b);
+
+    if(!bytes || !value || (b->objects > 1 && (b->stride ? b->stride : bytes) > (SIZE_MAX - bytes) / (b->objects - 1))){
+        return false;
+    }
+
+    w95_binding_get(b, 0, value, bytes);
+
+    if(w95_property_string(b->type) && !memchr(value->text, 0, bytes)){
+        return false;
+    }
+
+    if(mixed){
+        *mixed = false;
+
+        for(size_t i = 1; i < b->objects; ++i){
+            u_w95_property next;
+            w95_binding_get(b, i, &next, bytes);
+
+            if(w95_property_string(b->type) && !memchr(next.text, 0, bytes)){
+                return false;
+            }
+
+            *mixed |= !w95_binding_equal(b, value, &next, bytes);
+        }
+    }
+
+    return true;
+}
+
+typedef struct{
+    s_w95_binding binding;
+    s_w95_allocator allocator;
+    size_t bytes;
+    unsigned char values[];
+} s_w95_property_change;
+
+/*========================================================================*/
+
+static void w95_binding_set(const s_w95_binding *b, size_t index, const u_w95_property *v, size_t bytes){
+    if(b->set){
+        b->set(b->user, index, v);
+    }else{
+        memmove((uint8_t *)b->data + index * (b->stride ? b->stride : bytes), v, bytes);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_binding_notify(const s_w95_binding *b){
+    if(b->changed){
+        for(size_t i = 0; i < (b->objects ? b->objects : 1); ++i){
+            b->changed(b->user, i);
+        }
+    }
+}
+
+/*========================================================================*/
+
+static void w95_property_apply(void *user, bool redo){
+    s_w95_property_change *change = user;
+    const s_w95_binding *b = &change->binding;
+
+    for(size_t i = 0; i < (b->objects ? b->objects : 1); ++i){
+        u_w95_property v = {0};
+        memcpy(&v, change->values + (redo ? 0 : i + 1) * change->bytes, change->bytes);
+        w95_binding_set(b, i, &v, change->bytes);
+    }
+
+    w95_binding_notify(b);
+}
+
+/*========================================================================*/
+
+static void w95_property_release(void *user){
+    s_w95_property_change *change = user;
+    change->allocator.free(change->allocator.user, change);
+}
+
+/*========================================================================*/
+
+bool w95_property_write(const s_w95_binding *b, const u_w95_property *value, s_w95_history *history){
+    size_t bytes = w95_property_bytes(b);
+    u_w95_property first;
+    bool mixed;
+
+    if(!bytes || !value || b->read_only || (b->get && !b->set) || !w95_property_valid(b, value, bytes)){
+        return false;
+    }
+
+    size_t count = b->objects ? b->objects : 1;
+
+    if(count >= (SIZE_MAX - sizeof(s_w95_property_change)) / bytes || !w95_property_read(b, &first, &mixed)){
+        return false;
+    }
+    if(!mixed && w95_binding_equal(b, &first, value, bytes)){
+        return false;
+    }
+
+    for(size_t i = 0; b->validate && i < count; ++i){
+        if(!b->validate(b->user, i, value)){
+            return false;
+        }
+    }
+
+    if(!history){
+        for(size_t i = 0; i < count; ++i){
+            w95_binding_set(b, i, value, bytes);
+        }
+
+        w95_binding_notify(b);
+
+        return true;
+    }
+
+    s_w95_allocator a = history->allocator;
+    s_w95_property_change *change = a.alloc(a.user, sizeof(*change) + (count + 1) * bytes);
+
+    if(!change){
+        return false;
+    }
+
+    *change = (s_w95_property_change){.binding = *b, .allocator = a, .bytes = bytes};
+    memcpy(change->values, value, bytes);
+
+    for(size_t i = 0; i < count; ++i){
+        w95_binding_get(b, i, &first, bytes);
+        memcpy(change->values + (i + 1) * bytes, &first, bytes);
+    }
+
+    if(!w95_history_push(history, b->label, w95_property_apply, w95_property_release, change)){
+        w95_property_release(change);
+
+        return false;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void w95_property_format(const s_w95_binding *b, const u_w95_property *v, char *out, size_t capacity){
+    switch(b->type){
+        case W95_PROP_INT:
+            snprintf(out, capacity, "%d", v->integer);
+            break;
+        case W95_PROP_UINT:
+            snprintf(out, capacity, "%u", v->natural);
+            break;
+        case W95_PROP_I64:
+            snprintf(out, capacity, "%lld", (long long)v->i64);
+            break;
+        case W95_PROP_U64:
+            snprintf(out, capacity, "%llu", (unsigned long long)v->u64);
+            break;
+        case W95_PROP_FLAGS:
+            snprintf(out, capacity, "0x%X", v->natural);
+            break;
+        case W95_PROP_FLOAT:
+            snprintf(out, capacity, "%.9g", v->real);
+            break;
+        case W95_PROP_DOUBLE:
+            snprintf(out, capacity, "%.17g", v->number);
+            break;
+        case W95_PROP_VECTOR:
+        case W95_PROP_MATRIX:
+            out[0] = 0;
+
+            for(int i = 0; i < b->count; ++i){
+                size_t used = strlen(out);
+                snprintf(out + used, capacity - used, "%s%.17g", i ? " " : "", v->elements[i]);
+            }
+            break;
+        default:
+            snprintf(out, capacity, "%s", w95_property_string(b->type) ? v->text : "");
+            break;
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_property_parse(const s_w95_binding *b, u_w95_property *v, const char *text){
+    char *end = NULL;
+    errno = 0;
+
+    if(w95_property_string(b->type)){
+        size_t bytes = strlen(text) + 1;
+
+        if(bytes > b->capacity){
+            return false;
+        }
+
+        memset(v->text, 0, sizeof(v->text));
+        memcpy(v->text, text, bytes);
+
+        return true;
+    }
+
+    if(b->type == W95_PROP_INT || b->type == W95_PROP_I64){
+        long long n = strtoll(text, &end, 10);
+
+        if(n < INT64_MIN || n > INT64_MAX || (b->type == W95_PROP_INT && (n < INT_MIN || n > INT_MAX))){
+            return false;
+        }
+
+        if(b->type == W95_PROP_INT){
+            v->integer = (int)n;
+        }else{
+            v->i64 = n;
+        }
+    }else if(b->type == W95_PROP_UINT || b->type == W95_PROP_U64 || b->type == W95_PROP_FLAGS){
+        unsigned long long n = strtoull(text, &end, b->type == W95_PROP_FLAGS ? 0 : 10);
+
+        if(strchr(text, '-') || n > UINT64_MAX || (b->type != W95_PROP_U64 && n > UINT_MAX)){
+            return false;
+        }
+
+        if(b->type == W95_PROP_U64){
+            v->u64 = n;
+        }else{
+            v->natural = (unsigned)n;
+        }
+    }else if(b->type == W95_PROP_FLOAT){
+        v->real = strtof(text, &end);
+    }else if(b->type == W95_PROP_DOUBLE){
+        v->number = strtod(text, &end);
+    }else if(b->type == W95_PROP_VECTOR || b->type == W95_PROP_MATRIX){
+        for(int i = 0; i < b->count; ++i){
+            const char *start = i ? end : text;
+            v->elements[i] = strtod(start, &end);
+
+            if(end == start){
+                return false;
+            }
+        }
+    }
+
+    return !errno && end && end != text && !*end;
+}
+
+typedef struct{
+    const s_w95_binding *bindings;
+    const char *filter;
+    s_w95_history *history;
+    int collapsed;
+    int matching;
+    char caption[256];
+} s_w95_inspector_view;
+
+typedef struct{
+    char text[512];
+    bool invalid;
+    s_w95_id editor;
+} s_w95_property_draft;
+
+/*========================================================================*/
+
+static int w95_inspector_query(void *user, int index, s_w95_property *row, const char **key, int *depth){
+    s_w95_inspector_view *view = user;
+    const s_w95_binding *b = view->bindings + index;
+    int level = w95_clamp(b->depth, 0, 64);
+    bool group = b->type == W95_PROP_GROUP;
+    const char *name = b->label ? b->label : b->key;
+
+    if(!index){
+        view->collapsed = view->matching = INT_MAX;
+    }
+
+    if(!name || (group && !b->expanded)){
+        return 0;
+    }
+
+    if(view->filter && *view->filter){
+        if(level <= view->matching){
+            view->matching = INT_MAX;
+
+            if(!w95_match_text(name, view->filter, NULL, NULL, NULL) && !w95_match_text(b->description, view->filter, NULL, NULL, NULL)){
+                return 0;
+            }
+
+            if(group){
+                view->matching = level;
+            }
+        }
+    }else{
+        if(level > view->collapsed){
+            return 0;
+        }
+
+        view->collapsed = group && !*b->expanded ? level : INT_MAX;
+    }
+
+    int lines = b->type == W95_PROP_MULTILINE ? 3 : 1;
+
+    if(row){
+        *depth = level;
+        *key = b->key;
+        row->label = name;
+        row->expanded = group ? b->expanded : NULL;
+
+        if(!group){
+            u_w95_property v;
+            bool mixed = false;
+            bool valid = w95_property_read(b, &v, &mixed);
+            bool modified = valid && b->initial && (mixed || !w95_binding_equal(b, &v, b->initial, w95_property_bytes(b)));
+            snprintf(view->caption, sizeof(view->caption), "%s%s%s%s%s", modified ? "* " : "", name, b->unit ? "  " : "", b->unit ? b->unit : "", mixed ? "  (mixed)" : "");
+            row->label = view->caption;
+            row->modified = modified && !b->read_only && (!b->get || b->set);
+        }
+    }
+
+    return lines;
+}
+
+/*========================================================================*/
+
+static bool w95_inspector_edit(s_w95 *ctx, int index, bool reset, void *user){
+    s_w95_inspector_view *view = user;
+    const s_w95_binding *b = view->bindings + index;
+    u_w95_property v;
+    bool mixed;
+
+    if(!w95_property_read(b, &v, &mixed)){
+        w95_label(ctx, "Invalid binding");
+
+        return false;
+    }
+
+    bool disabled = ctx->disabled;
+    bool locked = disabled || b->read_only || (b->get && !b->set);
+    bool edit = false;
+    bool parsed = true;
+    s_w95_property_draft *draft = w95_state(ctx, w95_id(ctx, "draft"), sizeof(*draft));
+
+    if(!draft){
+        return false;
+    }
+
+    w95_set_disabled(ctx, locked);
+
+    if(b->edit){
+        edit = b->edit(ctx, b->user, &v, mixed);
+    }else if(b->type == W95_PROP_BOOL){
+        edit = w95_checkbox(ctx, "##value", &v.boolean);
+    }else if(b->type == W95_PROP_ENUM){
+        int choice = mixed ? -1 : v.integer;
+        edit = w95_combo(ctx, "##value", b->choices, b->count, &choice);
+        v.integer = choice;
+    }else if(b->type == W95_PROP_COLOR){
+        edit = w95_color_picker(ctx, "##value", &v.color, true);
+    }else if(b->type == W95_PROP_CUSTOM){
+        w95_label(ctx, "No editor");
+    }else{
+        if(!draft->editor || ctx->focus != draft->editor || reset || locked){
+            w95_property_format(b, &v, draft->text, sizeof(draft->text));
+            draft->invalid = false;
+        }
+
+        edit = w95_edit(ctx, "##value", draft->text, w95_property_string(b->type) ? b->capacity : sizeof(draft->text), b->type == W95_PROP_MULTILINE);
+        draft->editor = w95_last_widget_id(ctx);
+
+        if(edit){
+            parsed = w95_property_parse(b, &v, draft->text);
+        }
+    }
+
+    w95_set_disabled(ctx, disabled);
+    bool changed = false;
+
+    if((edit || reset) && !locked){
+        const u_w95_property *next = reset ? b->initial : &v;
+        changed = (reset || parsed) && w95_property_write(b, next, view->history);
+        u_w95_property actual;
+        draft->invalid = !changed && (!parsed || !w95_property_read(b, &actual, &mixed) || mixed || !w95_binding_equal(b, &actual, next, w95_property_bytes(b)));
+    }
+
+    if(draft->invalid || !w95_property_valid(b, &v, w95_property_bytes(b))){
+        w95_outline(ctx, w95_client_rect(ctx), w95_ink(ctx->style.error, ctx->style.node_error));
+        w95_tooltip(ctx, "Invalid value");
+    }else{
+        w95_tooltip(ctx, b->description);
+    }
+
+    return changed;
+}
+
+/*========================================================================*/
+
+bool w95_inspector(s_w95 *ctx, const char *label, const s_w95_binding *bindings, int count, int *name_width, const char *filter, s_w95_history *history){
+    if(count && !bindings){
+        return false;
+    }
+
+    s_w95_inspector_view view = {.bindings = bindings, .filter = filter, .history = history};
+
+    return w95_property_rows(ctx, label, NULL, count, name_width, w95_inspector_edit, &view, w95_inspector_query);
 }
 #endif
 
