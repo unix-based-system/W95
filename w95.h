@@ -4788,6 +4788,91 @@ bool w95_nodes_export(s_w95_nodes *editor, const char *path, e_w95_nodes_format 
 
 /*========================================================================*/
 
+#if defined(W95_SVG) || defined(W95_PDF)
+#ifndef W95_REPORT
+#define W95_REPORT
+#endif
+#endif
+
+#ifdef W95_REPORT
+#ifndef W95_SOFTWARE
+#define W95_SOFTWARE
+#endif
+#ifndef W95_VECTOR
+#define W95_VECTOR
+#endif
+#endif
+
+#ifdef W95_VECTOR
+typedef struct{
+    double a;
+    double b;
+    double c;
+    double d;
+    double x;
+    double y;
+} s_w95_affine;
+
+typedef struct{
+    s_w95_affine entries[32];
+    int depth;
+} s_w95_transforms;
+
+s_w95_affine w95_affine_identity(void);
+s_w95_affine w95_affine_translate(double x, double y);
+s_w95_affine w95_affine_scale(double x, double y);
+s_w95_affine w95_affine_rotate(double radians);
+s_w95_affine w95_affine_multiply(s_w95_affine parent, s_w95_affine local);
+s_w95_point w95_affine_point(s_w95_affine t, s_w95_point p);
+s_w95_affine w95_affine_current(const s_w95_transforms *stack);
+bool w95_affine_push(s_w95_transforms *stack, s_w95_affine local);
+bool w95_affine_pop(s_w95_transforms *stack);
+
+typedef enum{
+    W95_PATH_MOVE,
+    W95_PATH_LINE,
+    W95_PATH_QUADRATIC,
+    W95_PATH_CUBIC,
+    W95_PATH_CLOSE
+} e_w95_path_verb;
+
+typedef struct{
+    e_w95_path_verb verb;
+    s_w95_point end;
+    s_w95_point first;
+    s_w95_point second;
+} s_w95_path_part;
+
+typedef enum{
+    W95_CAP_BUTT,
+    W95_CAP_ROUND,
+    W95_CAP_SQUARE
+} e_w95_line_cap;
+
+typedef enum{
+    W95_JOIN_BEVEL,
+    W95_JOIN_ROUND,
+    W95_JOIN_MITER
+} e_w95_line_join;
+
+typedef struct{
+    s_w95_color fill;
+    s_w95_color stroke;
+    float width;
+    int pattern;
+    e_w95_line_cap cap;
+    e_w95_line_join join;
+    s_w95_color end;
+    s_w95_point start;
+    s_w95_point finish;
+} s_w95_brush;
+
+bool w95_path_draw(s_w95 *ctx, const s_w95_path_part *parts, size_t count, s_w95_affine transform, s_w95_brush brush);
+//<----- replay into a different draw list with shared textures. optional convex clip is in destination coordinates.
+bool w95_draw_replay(s_w95 *ctx, s_w95_draw_data draw, s_w95_affine transform, const s_w95_point *clip, int count);
+int w95_rounded_clip(s_w95_rect rect, double radius, s_w95_point points[32]);
+#endif
+
 #if defined(W95_SDL3) || defined(W95_MINIFB)
 #ifndef W95_SOFTWARE
 #define W95_SOFTWARE
@@ -66006,6 +66091,454 @@ bool w95_sdl3_attention(s_w95_sdl3 *b){
 #endif
 
 #undef W95_HOST_KEYS
+
+#ifdef W95_VECTOR
+
+/*========================================================================*/
+
+s_w95_affine w95_affine_identity(void){
+    return (s_w95_affine){.a = 1, .d = 1};
+}
+
+/*========================================================================*/
+
+s_w95_affine w95_affine_translate(double x, double y){
+    return (s_w95_affine){.a = 1, .d = 1, .x = x, .y = y};
+}
+
+/*========================================================================*/
+
+s_w95_affine w95_affine_scale(double x, double y){
+    return (s_w95_affine){.a = x, .d = y};
+}
+
+/*========================================================================*/
+
+s_w95_affine w95_affine_rotate(double radians){
+    double s = sin(radians);
+    double c = cos(radians);
+
+    return (s_w95_affine){c, s, -s, c, 0, 0};
+}
+
+/*========================================================================*/
+
+s_w95_point w95_affine_point(s_w95_affine t, s_w95_point p){
+    return (s_w95_point){t.a * p.x + t.c * p.y + t.x, t.b * p.x + t.d * p.y + t.y};
+}
+
+/*========================================================================*/
+
+s_w95_affine w95_affine_multiply(s_w95_affine t, s_w95_affine s){
+    s_w95_point p = w95_affine_point(t, (s_w95_point){s.x, s.y});
+
+    return (s_w95_affine){t.a * s.a + t.c * s.b, t.b * s.a + t.d * s.b, t.a * s.c + t.c * s.d, t.b * s.c + t.d * s.d, p.x, p.y};
+}
+
+/*========================================================================*/
+
+static bool w95_affine_finite(s_w95_affine t){
+    return isfinite(t.a) && isfinite(t.b) && isfinite(t.c) && isfinite(t.d) && isfinite(t.x) && isfinite(t.y);
+}
+
+/*========================================================================*/
+
+s_w95_affine w95_affine_current(const s_w95_transforms *stack){
+    return stack && stack->depth > 0 && stack->depth <= 32 ? stack->entries[stack->depth - 1] : w95_affine_identity();
+}
+
+/*========================================================================*/
+
+bool w95_affine_push(s_w95_transforms *stack, s_w95_affine local){
+    if(!stack || stack->depth < 0 || stack->depth >= 32){
+        return false;
+    }
+
+    s_w95_affine combined = w95_affine_multiply(w95_affine_current(stack), local);
+
+    if(!w95_affine_finite(combined)){
+        return false;
+    }
+
+    stack->entries[stack->depth++] = combined;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_affine_pop(s_w95_transforms *stack){
+    if(!stack || stack->depth <= 0 || stack->depth > 32){
+        return false;
+    }
+
+    --stack->depth;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static s_w95_point w95_path_mix(s_w95_point a, s_w95_point b, double t){
+    return (s_w95_point){a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)};
+}
+
+/*========================================================================*/
+
+//<----- subdivide until both controls lie within a quarter pixel of the linear controls.
+static bool w95_path_curve(s_w95_point *points, int *n, s_w95_point a, s_w95_point b, s_w95_point c, s_w95_point d, int depth){
+    if(*n >= 4096){
+        return false;
+    }
+
+    s_w95_point u = w95_path_mix(a, d, 1.0 / 3);
+    s_w95_point v = w95_path_mix(a, d, 2.0 / 3);
+
+    if(depth == 12 || (hypot(b.x - u.x, b.y - u.y) <= .25 && hypot(c.x - v.x, c.y - v.y) <= .25)){
+        points[(*n)++] = d;
+
+        return true;
+    }
+
+    s_w95_point ab = w95_path_mix(a, b, .5);
+    s_w95_point bc = w95_path_mix(b, c, .5);
+    s_w95_point cd = w95_path_mix(c, d, .5);
+    s_w95_point p = w95_path_mix(ab, bc, .5);
+    s_w95_point q = w95_path_mix(bc, cd, .5);
+    s_w95_point middle = w95_path_mix(p, q, .5);
+
+    return w95_path_curve(points, n, a, ab, p, middle, depth + 1) && w95_path_curve(points, n, middle, q, cd, d, depth + 1);
+}
+
+/*========================================================================*/
+
+static void w95_path_join(s_w95 *ctx, s_w95_point a, s_w95_point b, s_w95_point c, s_w95_brush brush){
+    double radius = brush.width * .5;
+
+    if(brush.join == W95_JOIN_ROUND){
+        w95_screen_marker(ctx, b, brush.stroke, (float)radius, W95_MARKER_CIRCLE);
+
+        return;
+    }
+
+    double u = hypot(a.x - b.x, a.y - b.y);
+    double v = hypot(c.x - b.x, c.y - b.y);
+
+    if(!u || !v){
+        return;
+    }
+
+    double sign = w95_data_cross(a, b, c) > 0 ? 1 : -1;
+    s_w95_point p = {sign * (b.y - a.y) / u, sign * (a.x - b.x) / u};
+    s_w95_point q = {sign * (c.y - b.y) / v, sign * (b.x - c.x) / v};
+    s_w95_point m = {b.x + radius * p.x, b.y + radius * p.y};
+    s_w95_point n = {b.x + radius * q.x, b.y + radius * q.y};
+    double denom = 1 + p.x * q.x + p.y * q.y;
+    w95_screen_triangle(ctx, b, m, n, brush.stroke);
+
+    if(brush.join == W95_JOIN_MITER && denom >= .125){
+        s_w95_point tip = {b.x + radius * (p.x + q.x) / denom, b.y + radius * (p.y + q.y) / denom};
+        w95_screen_triangle(ctx, m, tip, n, brush.stroke);
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_path_contour(s_w95 *ctx, const s_w95_point *p, int n, bool closed, s_w95_brush brush){
+    if(n > 2 && (brush.fill & 255u)){
+        size_t first = ctx->draw.vertex_count;
+
+        if(!w95_polygon(ctx, p, (size_t)n, brush.fill)){
+            return false;
+        }
+
+        double dx = brush.finish.x - brush.start.x;
+        double dy = brush.finish.y - brush.start.y;
+        double length = dx * dx + dy * dy;
+
+        if(length > 0 && isfinite(length)){
+            for(size_t i = first; i < ctx->draw.vertex_count; ++i){
+                s_w95_vertex *v = &ctx->draw.vertices[i];
+                double t = ((v->x - brush.start.x) * dx + (v->y - brush.start.y) * dy) / length;
+                s_w95_color color = w95_style_alpha(ctx, w95_tint_mix(brush.fill, brush.end, (float)fmax(0, fmin(1, t))));
+                *v = w95_plot_vertex((s_w95_point){v->x, v->y}, color);
+            }
+        }
+    }
+
+    if(n < 2 || !(brush.stroke & 255u)){
+        return true;
+    }
+
+    int edges = closed ? n : n - 1;
+
+    for(int i = 0; i < edges; ++i){
+        s_w95_point a = p[i];
+        s_w95_point b = p[(i + 1) % n];
+        double d = hypot(b.x - a.x, b.y - a.y);
+
+        if(!closed && d > 0 && brush.cap == W95_CAP_SQUARE){
+            double t = .5 * brush.width / d;
+
+            if(!i){
+                a = w95_path_mix(a, b, -t);
+            }
+
+            if(i + 1 == edges){
+                b = w95_path_mix(b, p[i], -t);
+            }
+        }
+
+        w95_screen_segment(ctx, a, b, brush.stroke, brush.width, brush.pattern);
+
+        if(!brush.pattern && (closed || i > 0)){
+            w95_path_join(ctx, p[(i + n - 1) % n], p[i], p[(i + 1) % n], brush);
+        }
+    }
+
+    if(!closed && brush.cap == W95_CAP_ROUND){
+        w95_screen_marker(ctx, p[0], brush.stroke, brush.width * .5f, W95_MARKER_CIRCLE);
+        w95_screen_marker(ctx, p[n - 1], brush.stroke, brush.width * .5f, W95_MARKER_CIRCLE);
+    }
+
+    return !ctx->error;
+}
+
+/*========================================================================*/
+
+bool w95_path_draw(s_w95 *ctx, const s_w95_path_part *parts, size_t count, s_w95_affine t, s_w95_brush brush){
+    if(!ctx || !ctx->in_frame || !parts || !count || count > SIZE_MAX / sizeof(*parts) || !w95_affine_finite(t) || !isfinite(brush.width)){
+        return false;
+    }
+
+    s_w95_point points[4096];
+    int n = 0;
+    double scale = sqrt(fabs(t.a * t.d - t.b * t.c));
+    brush.width = (float)fmin(256, fmax(.5, (brush.width > 0 ? brush.width : 1) * scale));
+    brush.start = w95_affine_point(t, brush.start);
+    brush.finish = w95_affine_point(t, brush.finish);
+
+    for(size_t i = 0; i < count; ++i){
+        const s_w95_path_part *part = &parts[i];
+
+        if(part->verb == W95_PATH_MOVE || part->verb == W95_PATH_CLOSE){
+            if(!w95_path_contour(ctx, points, n, part->verb == W95_PATH_CLOSE, brush)){
+                return false;
+            }
+
+            n = 0;
+
+            if(part->verb == W95_PATH_CLOSE){
+                continue;
+            }
+        }else if(!n){
+            return false;
+        }
+
+        s_w95_point end = w95_affine_point(t, part->end);
+
+        if(!w95_finite2(end) || n >= 4096 || fabs(end.x) > FLT_MAX || fabs(end.y) > FLT_MAX){
+            return false;
+        }
+
+        if(part->verb == W95_PATH_MOVE || part->verb == W95_PATH_LINE){
+            points[n++] = end;
+        }else if(part->verb == W95_PATH_QUADRATIC || part->verb == W95_PATH_CUBIC){
+            s_w95_point a = points[n - 1];
+            s_w95_point b = w95_affine_point(t, part->first);
+            s_w95_point c = w95_affine_point(t, part->second);
+
+            if(part->verb == W95_PATH_QUADRATIC){
+                c = w95_path_mix(end, b, 2.0 / 3);
+                b = w95_path_mix(a, b, 2.0 / 3);
+            }
+
+            if(!w95_finite2(b) || !w95_finite2(c) || fabs(b.x) > FLT_MAX || fabs(b.y) > FLT_MAX || fabs(c.x) > FLT_MAX || fabs(c.y) > FLT_MAX ||
+               !w95_path_curve(points, &n, a, b, c, end, 0)){
+                return false;
+            }
+        }else{
+            return false;
+        }
+    }
+
+    return w95_path_contour(ctx, points, n, false, brush) && !ctx->error;
+}
+
+/*========================================================================*/
+
+int w95_rounded_clip(s_w95_rect r, double radius, s_w95_point points[32]){
+    if(!points || r.w <= 0 || r.h <= 0 || !isfinite(radius)){
+        return 0;
+    }
+
+    radius = fmax(0, fmin(radius, .5 * w95_min(r.w, r.h)));
+    int steps = radius > 0 ? 8 : 1;
+
+    for(int i = 0; i < 4; ++i){
+        double x = r.x + (i == 0 || i == 3 ? radius : r.w - radius);
+        double y = r.y + (i < 2 ? radius : r.h - radius);
+
+        for(int j = 0; j < steps; ++j){
+            double angle = (i + 2 + j / 7.0) * 1.5707963267948966;
+            points[i * steps + j] = (s_w95_point){x + radius * cos(angle), y + radius * sin(angle)};
+        }
+    }
+
+    return 4 * steps;
+}
+
+/*========================================================================*/
+
+static int w95_replay_clip(s_w95_vertex *points, int n, const s_w95_point *clip, int count){
+    s_w95_vertex temp[72];
+    int direction = 0;
+
+    for(int i = 0; i < count; ++i){
+        long double cross = w95_data_cross(clip[i], clip[(i + 1) % count], clip[(i + 2) % count]);
+
+        if(cross != 0){
+            int turn = cross > 0 ? 1 : -1;
+
+            if(direction && direction != turn){
+                return -1;
+            }
+
+            direction = turn;
+        }
+    }
+
+    if(!direction){
+        return 0;
+    }
+
+    for(int i = 0; i < count && n; ++i){
+        int next = 0;
+        s_w95_point a = clip[i];
+        s_w95_point b = clip[(i + 1) % count];
+        s_w95_vertex p = points[n - 1];
+        long double before = direction * w95_data_cross(a, b, (s_w95_point){p.x, p.y});
+
+        for(int k = 0; k < n; ++k){
+            s_w95_vertex q = points[k];
+            long double after = direction * w95_data_cross(a, b, (s_w95_point){q.x, q.y});
+
+            if(next > 70){
+                return -1;
+            }
+
+            if((before < 0) != (after < 0)){
+                double t = (double)(before / (before - after));
+#define W95_REPLAY_MIX(field) (p.field + ((double)q.field - p.field) * t)
+                temp[next++] = (s_w95_vertex){
+                    (float)W95_REPLAY_MIX(x), (float)W95_REPLAY_MIX(y), (float)W95_REPLAY_MIX(u), (float)W95_REPLAY_MIX(v),
+                    (uint8_t)(W95_REPLAY_MIX(r) + .5), (uint8_t)(W95_REPLAY_MIX(g) + .5), (uint8_t)(W95_REPLAY_MIX(b) + .5), (uint8_t)(W95_REPLAY_MIX(a) + .5)
+                };
+#undef W95_REPLAY_MIX
+            }
+
+            if(after >= 0){
+                temp[next++] = q;
+            }
+
+            p = q;
+            before = after;
+        }
+
+        n = next;
+        memcpy(points, temp, (size_t)n * sizeof(*temp));
+    }
+
+    return n;
+}
+
+/*========================================================================*/
+
+bool w95_draw_replay(s_w95 *ctx, s_w95_draw_data draw, s_w95_affine transform, const s_w95_point *clip, int count){
+    if(!ctx || !ctx->in_frame || !w95_affine_finite(transform) || (draw.command_count && (!draw.commands || !draw.indices || !draw.vertices || draw.vertices == ctx->draw.vertices)) ||
+       (count && (!clip || count < 3 || count > 64))){
+        return false;
+    }
+
+    for(int i = 0; i < count; ++i){
+        if(!w95_finite2(clip[i]) || fabs(clip[i].x) > FLT_MAX || fabs(clip[i].y) > FLT_MAX){
+            return false;
+        }
+    }
+
+    if(!ctx->clip.w || !ctx->clip.h){
+        return true;
+    }
+
+    for(size_t j = 0; j < draw.command_count; ++j){
+        const s_w95_command *cmd = &draw.commands[j];
+        s_w95_point bounds[32];
+
+        if(cmd->first > draw.index_count || cmd->count > draw.index_count - cmd->first || cmd->count % 3u){
+            return false;
+        }
+
+        if(!w95_rounded_clip(cmd->clip, 0, bounds)){
+            continue;
+        }
+
+        for(size_t i = 0; i < cmd->count; i += 3){
+            s_w95_vertex p[72];
+
+            for(int k = 0; k < 3; ++k){
+                uint32_t index = draw.indices[cmd->first + i + k];
+
+                if(index >= draw.vertex_count){
+                    return false;
+                }
+
+                p[k] = draw.vertices[index];
+
+                if(!isfinite(p[k].x) || !isfinite(p[k].y) || !isfinite(p[k].u) || !isfinite(p[k].v)){
+                    return false;
+                }
+            }
+
+            int n = w95_replay_clip(p, 3, bounds, 4);
+
+            for(int k = 0; k < n; ++k){
+                s_w95_point q = w95_affine_point(transform, (s_w95_point){p[k].x, p[k].y});
+
+                if(!w95_finite2(q) || fabs(q.x) > FLT_MAX || fabs(q.y) > FLT_MAX){
+                    return false;
+                }
+
+                p[k].x = (float)q.x;
+                p[k].y = (float)q.y;
+                p[k].a = (uint8_t)w95_style_alpha(ctx, p[k].a);
+            }
+
+            if(count && n > 0){
+                n = w95_replay_clip(p, n, clip, count);
+            }
+
+            if(n < 0){
+                return false;
+            }
+
+            for(int k = 1; k + 1 < n; ++k){
+                s_w95_vertex *v = w95_mesh_filtered(ctx, cmd->texture, 0, ctx->clip, cmd->linear);
+
+                if(!v){
+                    return false;
+                }
+
+                v[0] = p[0];
+                v[1] = p[k];
+                v[2] = p[k + 1];
+            }
+        }
+    }
+
+    return true;
+}
+
+#endif
 
 /*========================================================================*/
 

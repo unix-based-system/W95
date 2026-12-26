@@ -26,3 +26,12 @@ test-sdl3: $(BUILD)/test-sdl3
 
 test-minifb: $(BUILD)/test-minifb
 	$<
+
+$(BUILD)/test-vector: tests/vector.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+.PHONY: test-vector
+test-vector: $(BUILD)/test-vector
+	$<
+
+test-drawing: test-vector
