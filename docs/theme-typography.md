@@ -78,7 +78,7 @@ Full-color images retain their source colors unless the application specifies a 
 | --- | --- |
 | `W95_SKIN_WINDOW` | Window fill and frame. The title rectangle is in `part`. |
 | `W95_SKIN_TITLE` | Title strip, image and caption. Use `part` for the space left by the caption buttons. `selected` indicates the active window. A measurement callback can increase the height. |
-| `W95_SKIN_WINDOW_BUTTON` | One existing control. `value` is 0 for close, 1 for maximize, 2 for minimize and 3 for restore. |
+| `W95_SKIN_WINDOW_BUTTON` | One control. `value` is 0 for close, 1 for maximize, 2 for minimize, 3 for restore, 4 for pop out and 5 for reattach. Return false to keep the built-in painter for unfamiliar controls. |
 | `W95_SKIN_MENU` | Menu bar background |
 | `W95_SKIN_MENU_ITEM` | Top-level entry or popup command. `value` carries the command number. |
 | `W95_SKIN_POPUP` | Framed menu or other built-in popup background |

@@ -4,9 +4,28 @@ A single-header, immediate-mode GUI library written in C99. Each frame, the appl
 
 > Five runtime themes, custom widget skins, a source editor, spreadsheets, node graphs, image processing and interactive scientific plots in one C99 header.
 
-[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Fonts and icons](#fonts-and-icons) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [Engineering](#engineering-and-scientific-visualization) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
+[**Try the live demo**](https://unix-based-system.github.io/W95/) · [Detachable windows](#detachable-mdi-windows) · [Fonts and icons](#fonts-and-icons) · [Themes](#runtime-themes) · [Focus](#focus-and-keyboard-navigation) · [Engineering](#engineering-and-scientific-visualization) · [3D plots](#inspect-a-3d-dataset) · [Node Editor](#node-editor) · [Images](#native-png-and-jpeg) · [Spreadsheet widget](#spreadsheet-widget) · [Widget showcase](#widget-showcase) · [Plot showcase](#plot-showcase) · [Build and run](#build-and-run-on-linux) · [Integration](#integrate-the-header) · [API reference](API.md)
 
 ![Desktop Explorer showing My Computer, a file table, and Display Properties](docs/desktop.png)
+
+## Detachable MDI windows
+
+Run `build/demo --surfaces`, open **Window → Presentation surfaces**, or [try the browser demo](https://unix-based-system.github.io/W95/?surfaces). Select **Live waveform** and click **Pop out**. Open **Signal inspector** and change a gain while watching the plot. Pop out the model, spreadsheet or source editor as well. Each view keeps its controls and data while you move, resize or maximize its window.
+
+![Desktop Explorer on a virtual X11 desktop with a separate model viewer and live waveform](docs/surfaces.png)
+
+Use the arrow beside Minimize, right-click the W95 title bar, or press **Ctrl+Shift+F8** in the demo. To return, use the arrow inside the detached window, the same shortcut, or **Window → Reattach all**. Closing an external window returns its view to the main workspace by default. **Save workspace** and **Restore saved** keep a layout for the current demo session.
+
+Applications using `w95_glfw_create` can enable this for an existing window during setup. Keep the original frame loop and window submission.
+
+```c
+w95_enable_detaching(ctx, true);
+w95_window_set_detachable(ctx, "Preferences", true);
+```
+
+Alternatively, keep the global switch and add `W95_WINDOW_DETACHABLE` to that window’s flags. The default stays off. Modal windows are ineligible. GLFW 3.3+ uses decorated desktop windows with shared OpenGL resources. Wayland leaves placement to the compositor. The WebAssembly demo opens a same-origin canvas with the original application state. Allow popups and open each view with its own gesture. If the browser declines, the view remains attached.
+
+[API and close policies](API.md#detachable-windows) · [Integration, saved layouts and limitations](docs/presentations.md) · [Tests and measurements](docs/presentations.md#validation-and-costs) · [Showcase source](demos/demo_surfaces.h)
 
 ## Runtime themes
 
@@ -253,7 +272,7 @@ A custom backend supplies input, a texture for the shared `W95_FONT_WIDTH` × `W
 
 ## Run the demo in a browser
 
-The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?fonts`, `?focus`, `?gallery`, `?engineering`, `?scene`, `?axes`, `?widgets`, `?images`, `?sheet` or `?nodes` to open an example directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
+The browser runs the same C demo as the desktop executable. Open **Widget Gallery** to edit the spreadsheet or source code, or **Plot Gallery** to explore the charts. A WebGL 2 browser with a mouse and keyboard works best. Demo files and settings last until the page reloads. Add `?surfaces`, `?fonts`, `?focus`, `?gallery`, `?engineering`, `?scene`, `?axes`, `?widgets`, `?images`, `?sheet` or `?nodes` to open an example directly. Combine with `dark` as in [the dark Widget Gallery](https://unix-based-system.github.io/W95/?widgets&dark). Browser exports use downloads. The standalone node and resampling programs are separate desktop examples. [Launch Desktop Explorer](https://unix-based-system.github.io/W95/)
 
 To build locally, activate the Emscripten SDK (the Pages build uses 4.0.22), then run the following commands. [Emscripten installation guide](https://emscripten.org/docs/getting_started/downloads.html)
 
@@ -1490,6 +1509,10 @@ The following names match the gallery's selectors.
 | `make test-image-config` | Build and run 33 combinations with a C99 compiler, C++11 linker and Python 3. |
 | `make test-image-interop` | Independent decoding and encoding checks using Python and Pillow. Use `IMAGE_FILES="photo.png photo.jpg"` to include local inputs. |
 | `make test-gl` | Surfaceless Mesa/EGL framebuffer readback, texture upload, heatmap cells and thin-line coverage at two scales, and restoration of host OpenGL state. Also requires EGL development headers, available as `libegl-dev` on Debian and Ubuntu. |
+| `make test-presentations` | Run portable frame, focus, docking, close and saved-layout tests. Included in `make test`. |
+| `make test-glfw-presentations` | Check native windows, focus, shared textures, framebuffer pixels and cleanup on a graphical desktop with a window manager. |
+| `make surfaces-smoke` | Detach ten example windows together, change theme, restore the layout and verify retained state. |
+| `make bench-presentations` | Measure UI work, GL submission and swaps with stationary and moving content. Opens native windows. |
 | `make test-glfw-focus` | Optional headless GLFW 3.4 check for lost focus, rapid regain, drag cancellation and host callback restoration. |
 | `make smoke` | Renders three frames each of Desktop Explorer and the integrated Node Editor in hidden GLFW windows and checks for errors. |
 | `make widgets-smoke` | Renders all widget families in a hidden GLFW window at two GUI scales, including the combined workspace. |

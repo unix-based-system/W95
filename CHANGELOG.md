@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Detachable MDI windows
+
+- Added opt-in [presentation surfaces](docs/presentations.md), caption and menu actions, focus routing, close policies and versioned window records. Applications keep their existing submission loop.
+- The combined GLFW/OpenGL adapter creates shared-context desktop windows. The Emscripten adapter presents the same application in same-origin browser popups.
+- Added **Window → Presentation surfaces**, `--surfaces`, `?surfaces`, native and browser tests and [performance measurements](docs/presentations.md#validation-and-costs).
+
 ### Rendering and diagnostics
 
 - Reuse projected mesh vertices, reject invisible faces earlier and keep extreme line and triangle crossings within the raster. The gallery now reuses stationary scene textures for fixed datasets.
