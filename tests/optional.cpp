@@ -8,6 +8,14 @@ int main(void){
     s_w95 *ctx = w95_create(nullptr);
     assert(ctx);
     assert(w95_theme_apply(ctx, W95_THEME_DARK));
+#ifndef W95_NO_APPLICATION
+    s_w95_history *history = w95_history_create(2, nullptr);
+    int target = 0;
+    const int value = 5;
+    assert(history && w95_history_set(history, "Edit", &target, &value, sizeof(value)));
+    assert(target == 5 && w95_history_undo(history) && !target);
+    w95_history_destroy(history);
+#endif
 
     s_w95_font symbols = w95_font_load_memory(ctx, demo_symbols, sizeof(demo_symbols), nullptr, 0, W95_FONT_BORROW);
 

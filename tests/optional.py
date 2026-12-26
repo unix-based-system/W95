@@ -17,6 +17,8 @@ if __name__ == "__main__":
     configs = [[k for k, off in zip(names, mask) if off] for mask in product([0, 1], repeat=len(names))]
     configs.extend([["GEOMETRY_IMPORT"], ["TRUETYPE"], ["EMBEDDED_FONTS"], ["EMBEDDED_FONTS", "IMAGES"],
                     ["TRUETYPE", "IMAGES", "NODES", "RESAMPLE", "SCENE3"]])
+    configs.extend([["APPLICATION"], ["STUDIO"], ["ANALYSIS"], ["SIMD"],
+                    ["TRUETYPE", "IMAGES", "NODES", "SCENE3", "RESAMPLE", "APPLICATION", "STUDIO", "ANALYSIS"]])
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(check_optional, configs))
     print(f"Passed {len(configs)} C99 / C++11 optional configurations.")
