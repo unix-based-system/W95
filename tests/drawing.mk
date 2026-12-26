@@ -35,3 +35,14 @@ test-vector: $(BUILD)/test-vector
 	$<
 
 test-drawing: test-vector
+
+$(BUILD)/test-report: tests/report.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+.PHONY: test-report
+test-report: $(BUILD)/test-report
+	@work=$$(mktemp -d) || exit 1; \
+	trap 'rm -f "$$work/test.pdf" "$$work/test.svg"; rmdir "$$work"' EXIT; \
+	$< "$$work/test.pdf" "$$work/test.svg"
+
+test-drawing: test-report

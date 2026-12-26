@@ -4988,6 +4988,49 @@ bool w95_sdl3_monitor(int index, s_w95_rect *bounds, float *scale);
 bool w95_sdl3_attention(s_w95_sdl3 *host);
 #endif
 
+#ifdef W95_REPORT
+typedef bool (*w95_report_fn)(s_w95 *page, int index, s_w95_rect body, void *user);
+
+typedef struct{
+    int width;
+    int height;
+    int margin;
+    int pages;
+    const char *title;
+    const char *footer;
+    w95_report_fn compose;
+    void *user;
+    uint64_t revision;
+} s_w95_report;
+
+typedef struct{
+    int page;
+    s_w95_image_transform transform;
+    s_w95_pair mouse;
+    s_w95_pair viewport;
+    int shown;
+    uint64_t revision;
+    uint64_t frame;
+    s_w95_id id;
+} s_w95_report_view;
+
+//<----- compose into a separate software context. page numbers in the api are zero based.
+bool w95_report_page(s_w95_software *paper, const s_w95_report *report, int index);
+bool w95_report_viewer(s_w95 *ctx, const char *label, s_w95_software *paper, const s_w95_report *report, s_w95_report_view *view);
+bool w95_report_text(s_w95 *page, s_w95_rect area, const char *text, float size, s_w95_color color);
+bool w95_report_table(s_w95 *page, s_w95_rect area, const char *const *cells, int rows, int columns);
+bool w95_report_region_begin(s_w95 *page, const char *label, s_w95_rect area);
+#endif
+
+#ifdef W95_PDF
+bool w95_report_pdf(s_w95_software *paper, const s_w95_report *report, const char *path, bool raster_fallback);
+bool w95_draw_pdf(s_w95_software *paper, s_w95_draw_data draw, const char *path, bool raster_fallback);
+#endif
+
+#ifdef W95_SVG
+bool w95_draw_svg(s_w95_software *paper, s_w95_draw_data draw, const char *path, bool raster_fallback);
+#endif
+
 //<----- optional platform and graphics adapters
 
 #if defined(W95_GLFW) || defined(W95_GLFW_OPENGL)
@@ -67438,6 +67481,765 @@ bool w95_draw_replay(s_w95 *ctx, s_w95_draw_data draw, s_w95_affine transform, c
     }
 
     return true;
+}
+
+#endif
+
+#ifdef W95_REPORT
+
+/*========================================================================*/
+
+bool w95_report_region_begin(s_w95 *page, const char *label, s_w95_rect area){
+    return page && page->in_frame && label && area.w > 0 && area.h > 0 && w95_region_begin(page, label, area, 0);
+}
+
+/*========================================================================*/
+
+bool w95_report_text(s_w95 *page, s_w95_rect area, const char *text, float size, s_w95_color color){
+    if(!page || !page->in_frame || !text || area.w <= 0 || area.h <= 0 || !(size >= 0 && size <= 256)){
+        return false;
+    }
+    if(!w95_push_clip(page, area)){
+        return false;
+    }
+
+    bool pushed = size > 0 && w95_font_push(page, W95_FONT_CURRENT, size);
+    size_t bytes = strlen(text);
+    size_t pos = 0;
+    int line = w95_font_line(page) + 1;
+
+    for(int y = 0; pos < bytes && y <= area.h - line; y += line){
+        size_t used = 0;
+        size_t count = w95_label_line(page, text + pos, bytes - pos, area.w, true, &used);
+        w95_text_n(page, area.x, w95_coord((int64_t)area.y + y), text + pos, count, color);
+        pos += used;
+    }
+
+    if(pushed){
+        w95_font_pop(page);
+    }
+
+    w95_pop_clip(page);
+
+    return pos == bytes && (size == 0 || pushed) && !page->error;
+}
+
+/*========================================================================*/
+
+bool w95_report_table(s_w95 *page, s_w95_rect area, const char *const *cells, int rows, int columns){
+    if(!page || !page->in_frame || !cells || rows <= 0 || columns <= 0 || area.w < columns || area.h < rows || (size_t)columns > SIZE_MAX / sizeof(*cells) / rows){
+        return false;
+    }
+
+    const s_w95_style *style = w95_style(page);
+    int line = w95_font_line(page);
+
+    for(int y = 0; y < rows; ++y){
+        int top = (int)((int64_t)y * area.h / rows);
+        int height = (int)((int64_t)(y + 1) * area.h / rows) - top;
+
+        for(int x = 0; x < columns; ++x){
+            int left = (int)((int64_t)x * area.w / columns);
+            int width = (int)((int64_t)(x + 1) * area.w / columns) - left;
+            s_w95_rect cell = {w95_coord((int64_t)area.x + left), w95_coord((int64_t)area.y + top), width, height};
+
+            if(!w95_push_clip(page, cell)){
+                return false;
+            }
+
+            if(!y){
+                w95_fill(page, cell, style->face);
+            }
+
+            w95_outline(page, cell, style->shadow);
+            w95_text(page, w95_coord((int64_t)cell.x + style->padding), w95_coord((int64_t)cell.y + (height - line) / 2), cells[(size_t)y * columns + x], style->text);
+            w95_pop_clip(page);
+        }
+    }
+
+    return !page->error;
+}
+
+/*========================================================================*/
+
+static bool w95_report_valid(const s_w95_report *r){
+    return r && r->compose && r->pages > 0 && r->pages <= 65535 && r->width > 0 && r->width <= 14400 &&
+        r->height > 0 && r->height <= 14400 && r->margin >= 0 && r->margin < w95_min(r->width, r->height) / 2;
+}
+
+/*========================================================================*/
+
+bool w95_report_page(s_w95_software *paper, const s_w95_report *r, int index){
+    if(!paper || paper->ctx->in_frame || !w95_report_valid(r) || index < 0 || index >= r->pages){
+        return false;
+    }
+
+    s_w95 *ctx = paper->ctx;
+    int line = w95_font_line(ctx) + ctx->style.padding;
+    s_w95_rect area = w95_inset((s_w95_rect){0, 0, r->width, r->height}, r->margin);
+    s_w95_rect body = {area.x, area.y + line, area.w, area.h - 2 * line};
+
+    if(body.h <= 0){
+        return false;
+    }
+
+    char number[40];
+    snprintf(number, sizeof(number), "%d / %d", index + 1, r->pages);
+
+    for(int pass = 0; pass < 3; ++pass){
+        w95_begin_frame(ctx, r->width, r->height, &(s_w95_input){.unfocused = true});
+        w95_fill(ctx, w95_clip_rect(ctx), ctx->style.field);
+        w95_text(ctx, area.x, area.y, r->title, ctx->style.text);
+        int y = area.y + area.h - w95_font_line(ctx);
+        int x = area.x + area.w - w95_text_width(ctx, number);
+        w95_text(ctx, area.x, y, r->footer, ctx->style.text);
+        w95_text(ctx, x, y, number, ctx->style.text);
+        bool ok = w95_report_region_begin(ctx, "##report body", body);
+
+        if(ok){
+            ok = r->compose(ctx, index, body, r->user);
+            w95_end_container(ctx);
+        }
+
+        w95_end_frame(ctx);
+
+        if(!ok || w95_error(ctx)){
+            return false;
+        }
+        if(!w95_layout_pending(ctx)){
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*========================================================================*/
+
+bool w95_report_viewer(s_w95 *ctx, const char *label, s_w95_software *paper, const s_w95_report *r, s_w95_report_view *view){
+    if(!ctx || !ctx->in_frame || !label || !paper || paper->ctx == ctx || paper->ctx->in_frame || !w95_report_valid(r) || !view){
+        return false;
+    }
+
+    s_w95_id id = w95_id(ctx, label);
+    s_w95_rect bounds = w95_layout_slot(ctx);
+    s_w95_viewport vp = w95_viewport_input(ctx, id, bounds, W95_MOUSE_LEFT, true);
+    const s_w95_input *in = w95_input(ctx);
+    s_w95_image_transform *t = &view->transform;
+
+    if(bounds.w <= 0 || bounds.h <= 0){
+        return true;
+    }
+
+    view->page = w95_clamp(view->page, 0, r->pages - 1);
+
+    if(vp.action.focused){
+        view->page = w95_clamp(view->page + in->key[W95_KEY_PAGE_DOWN] - in->key[W95_KEY_PAGE_UP], 0, r->pages - 1);
+
+        if(in->key[W95_KEY_HOME]){
+            t->scale = 0;
+        }
+    }
+
+    if(!(t->scale > 0) || bounds.w != view->viewport.x || bounds.h != view->viewport.y){
+        w95_image_fit(t, r->width, r->height, bounds.w, bounds.h, W95_FIT_IMAGE);
+        view->viewport = (s_w95_pair){bounds.w, bounds.h};
+    }
+
+    if(vp.wheel){
+        double zoom = fmax(.01, fmin(8, t->scale * pow(1.2, vp.wheel)));
+        w95_image_zoom(t, (double)in->mx - bounds.x, (double)in->my - bounds.y, zoom);
+    }
+
+    if(vp.action.held && !vp.action.pressed){
+        w95_image_pan(t, (double)in->mx - view->mouse.x, (double)in->my - view->mouse.y);
+    }
+
+    view->mouse = (s_w95_pair){in->mx, in->my};
+    t->scale = fmin(t->scale, 8192.0 / w95_max(r->width, r->height));
+    int width = w95_max(1, (int)round(t->scale * r->width));
+    int height = w95_max(1, (int)round(t->scale * r->height));
+    t->x = fmax(1 - width, fmin(t->x, bounds.w - 1));
+    t->y = fmax(1 - height, fmin(t->y, bounds.h - 1));
+    s_w95_rect rect = {w95_coord((int64_t)bounds.x + (int)t->x), w95_coord((int64_t)bounds.y + (int)t->y), width, height};
+    bool changed = !r->revision || view->revision != r->revision || view->shown != view->page || view->frame != paper->ctx->frame || view->id != id;
+
+    if(changed && !w95_report_page(paper, r, view->page)){
+        return false;
+    }
+
+    s_w95_draw_data draw = w95_draw_data(paper->ctx);
+    bool native = true;
+
+    for(size_t i = 0; i < draw.command_count; ++i){
+        native &= draw.commands[i].texture <= W95_FONT_TEXTURE;
+    }
+
+    w95_fill(ctx, bounds, ctx->style.shadow);
+
+    if(!w95_push_clip(ctx, bounds)){
+        return false;
+    }
+
+    bool ok = false;
+
+    if(native){
+        s_w95_affine transform = {.a = t->scale, .d = t->scale, .x = rect.x, .y = rect.y};
+        ok = w95_draw_replay(ctx, draw, transform, NULL, 0);
+    }else{
+        //<----- software-only textures and dynamic fonts use the shared surface upload path.
+        size_t bytes = (size_t)width * height * 4u;
+        paper->samples = w95_grow(paper->ctx, paper->samples, bytes, &paper->capacity, 1);
+
+        if(paper->capacity >= bytes){
+            s_w95_framebuffer f = {paper->samples, width, height, (size_t)width * 4u, W95_FRAME_RGBA};
+            memset(paper->samples, 0, bytes);
+            ok = w95_software_render(paper, draw, f, NULL, false) && w95_surface_present(ctx, id, rect, f.pixels, !changed);
+        }
+    }
+
+    w95_pop_clip(ctx);
+
+    if(ok){
+        view->shown = view->page;
+        view->revision = r->revision;
+        view->frame = paper->ctx->frame;
+        view->id = id;
+    }
+
+    if(vp.action.focused){
+        w95_focus_ring(ctx, bounds);
+    }
+
+    return ok;
+}
+
+#endif
+
+#if defined(W95_PDF) || defined(W95_SVG)
+
+/*========================================================================*/
+
+//<----- use fixed decimal notation regardless of the host locale. PDF disallows exponents.
+static void w95_print_number(FILE *file, double x){
+    long long value = llround(fmin(1e12, fmax(-1e12, x)) * 1000);
+
+    if(value < 0){
+        fputc('-', file);
+        value = -value;
+    }
+
+    fprintf(file, "%lld", value / 1000);
+
+    if(value % 1000){
+        fprintf(file, ".%03d", (int)(value % 1000));
+    }
+}
+
+/*========================================================================*/
+
+static void w95_print_ink(FILE *file, bool pdf, s_w95_color color){
+    if(pdf){
+        for(int i = 3; i > 0; --i){
+            w95_print_number(file, ((color >> (8 * i)) & 255u) / 255.0);
+            fputc(' ', file);
+        }
+
+        fprintf(file, "rg /A%u gs ", ((unsigned)color & 255u) / 17u);
+    }else{
+        fprintf(file, " fill=\"#%06x\" fill-opacity=\"", (unsigned)(color >> 8));
+        w95_print_number(file, (color & 255u) / 255.0);
+        fputc('"', file);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_print_char(FILE *file, bool pdf, int ch){
+    if(pdf && (ch == '(' || ch == ')' || ch == '\\')){
+        fputc('\\', file);
+    }
+
+    if(!pdf && ch == '&'){
+        fputs("&amp;", file);
+    }else if(!pdf && ch == '<'){
+        fputs("&lt;", file);
+    }else if(!pdf && ch == '>'){
+        fputs("&gt;", file);
+    }else{
+        fputc(ch >= 32 && ch < 127 ? ch : '?', file);
+    }
+}
+
+/*========================================================================*/
+
+static int w95_print_glyph(const s_w95_vertex *p){
+#ifndef W95_NO_EMBEDDED_FONTS
+    if(p[0].u >= 0 && p[0].v >= 0 && p[0].u < 1 && p[0].v < 1 &&
+       p[0].u == p[3].u && p[0].v == p[1].v && p[1].u == p[2].u && p[2].v == p[3].v &&
+       p[0].x == p[3].x && p[1].x == p[2].x && p[0].y == p[1].y && p[2].y == p[3].y &&
+       p[2].x > p[0].x && p[2].y > p[0].y){
+        int u = (int)(p[0].u * W95_FONT_WIDTH);
+        int v = (int)(p[0].v * W95_FONT_HEIGHT);
+        int index = u / 16 + (v / 16) * 16;
+
+        if(index > 0 && index < 95 && u % 16 == 0 && v % 16 == 0 &&
+           p[2].u * W95_FONT_WIDTH == u + w95_glyphs[index].width && p[2].v * W95_FONT_HEIGHT == v + w95_glyphs[index].height){
+            return index;
+        }
+    }
+#else
+    (void)p;
+#endif
+
+    return 0;
+}
+
+/*========================================================================*/
+
+static void w95_print_letter(FILE *file, bool pdf, const s_w95_vertex *p, int index){
+    const s_w95_glyph *glyph = &w95_glyphs[index];
+    double scale = ((double)p[2].y - p[0].y) / glyph->height;
+    double x = p[0].x - glyph->left * scale;
+    double y = p[0].y + (12 - glyph->top) * scale;
+
+    if(pdf){
+        w95_print_ink(file, pdf, w95_sw_color(p));
+        fputs("BT /F1 ", file);
+        w95_print_number(file, scale * 12);
+        fputs(" Tf 1 0 0 -1 ", file);
+        w95_print_number(file, x);
+        fputc(' ', file);
+        w95_print_number(file, y);
+        fputs(" Tm (", file);
+    }else{
+        fputs("<text font-family=\"sans-serif\" font-size=\"", file);
+        w95_print_number(file, scale * 12);
+        fputs("\" x=\"", file);
+        w95_print_number(file, x);
+        fputs("\" y=\"", file);
+        w95_print_number(file, y);
+        fputc('"', file);
+        w95_print_ink(file, pdf, w95_sw_color(p));
+        fputc('>', file);
+    }
+
+    w95_print_char(file, pdf, index + 32);
+    fputs(pdf ? ") Tj ET\n" : "</text>\n", file);
+}
+
+/*========================================================================*/
+
+static void w95_print_face(FILE *file, bool pdf, const s_w95_vertex *v, int n){
+    unsigned red = 0, green = 0, blue = 0, alpha = 0;
+
+    for(int i = 0; i < n; ++i){
+        red += v[i].r;
+        green += v[i].g;
+        blue += v[i].b;
+        alpha += v[i].a;
+    }
+
+    if(!alpha){
+        return;
+    }
+
+    s_w95_color color = W95_RGBA(red / n, green / n, blue / n, alpha / n);
+
+    if(pdf){
+        w95_print_ink(file, true, color);
+    }else{
+        fputs("<path d=\"", file);
+    }
+
+    for(int i = 0; i < n; ++i){
+        if(!pdf){
+            fputc(i ? 'L' : 'M', file);
+        }
+
+        w95_print_number(file, v[i].x);
+        fputc(' ', file);
+        w95_print_number(file, v[i].y);
+
+        if(pdf){
+            fputs(i ? " l " : " m ", file);
+        }
+    }
+
+    if(pdf){
+        fputs("h f\n", file);
+    }else{
+        fputs("Z\"", file);
+        w95_print_ink(file, false, color);
+        fputs("/>\n", file);
+    }
+}
+
+/*========================================================================*/
+
+static bool w95_print_pixels(FILE *file, bool pdf, s_w95_framebuffer f, int x, int y){
+    if(pdf){
+        fprintf(file, "q /A15 gs %d 0 0 -%d %d %d cm BI\n/W %d /H %d /BPC 8 /CS /RGB /F /AHx\nID\n", f.width, f.height, x, y + f.height, f.width, f.height);
+
+        for(int j = 0; j < f.height; ++j){
+            const uint8_t *row = w95_sw_at(f, 0, j);
+
+            for(int i = 0; i < f.width; ++i){
+                const uint8_t *p = row + (size_t)i * 4u;
+
+                for(int k = 0; k < 3; ++k){
+                    unsigned channel = 255u - ((255u - p[k]) * p[3] + 127u) / 255u;
+                    fprintf(file, "%02x", channel);
+                }
+            }
+
+            fputc('\n', file);
+        }
+
+        fputs(">\nEI Q\n", file);
+
+        return !ferror(file);
+    }
+
+#if defined(W95_SVG) && !defined(W95_NO_IMAGES) && !defined(W95_NO_PNG_ENCODE)
+    s_w95_bitmap image = {f.pixels, f.width, f.height, 4, 8, f.stride, f.stride * f.height, {0}};
+    s_w95_image_buffer buffer = {0};
+
+    if(!w95_image_encode(W95_IMAGE_PNG, &image, &buffer, NULL, NULL)){
+        return false;
+    }
+
+    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    fprintf(file, "<image x=\"%d\" y=\"%d\" width=\"%d\" height=\"%d\" xlink:href=\"data:image/png;base64,", x, y, f.width, f.height);
+
+    for(size_t i = 0; i < buffer.size; i += 3){
+        size_t left = buffer.size - i;
+        uint32_t bits = (uint32_t)buffer.data[i] << 16;
+
+        if(left > 1){
+            bits |= (uint32_t)buffer.data[i + 1] << 8;
+        }
+
+        if(left > 2){
+            bits |= buffer.data[i + 2];
+        }
+
+        fputc(digits[bits >> 18], file);
+        fputc(digits[(bits >> 12) & 63u], file);
+        fputc(left > 1 ? digits[(bits >> 6) & 63u] : '=', file);
+        fputc(left > 2 ? digits[bits & 63u] : '=', file);
+    }
+
+    fputs("\"/>\n", file);
+    w95_image_buffer_free(&buffer);
+
+    return !ferror(file);
+#else
+    return false;
+#endif
+}
+
+/*========================================================================*/
+
+//<----- isolate the textured primitive instead of flattening the rest of the page.
+static bool w95_print_image(FILE *file, bool pdf, s_w95_software *paper, s_w95_texels tex, s_w95_vertex *p, int n, s_w95_rect clip, bool linear){
+    double left = p[0].x, right = left, top = p[0].y, bottom = top;
+
+    for(int i = 1; i < n; ++i){
+        left = fmin(left, p[i].x);
+        right = fmax(right, p[i].x);
+        top = fmin(top, p[i].y);
+        bottom = fmax(bottom, p[i].y);
+    }
+
+    int x = (int)fmax(clip.x, fmin(clip.x + clip.w, floor(left)));
+    int y = (int)fmax(clip.y, fmin(clip.y + clip.h, floor(top)));
+    int w = (int)fmax(x, fmin(clip.x + clip.w, ceil(right))) - x;
+    int h = (int)fmax(y, fmin(clip.y + clip.h, ceil(bottom))) - y;
+
+    if(!w || !h){
+        return true;
+    }
+    if(w > 8192 || h > 8192){
+        return false;
+    }
+
+    size_t bytes = (size_t)w * h * 4u;
+    paper->samples = w95_grow(paper->ctx, paper->samples, bytes, &paper->capacity, 1);
+
+    if(paper->capacity < bytes){
+        return false;
+    }
+
+    s_w95_framebuffer f = {paper->samples, w, h, (size_t)w * 4u, W95_FRAME_RGBA};
+    memset(f.pixels, 0, bytes);
+    clip = (s_w95_rect){0, 0, w, h};
+
+    for(int i = 0; i < n; ++i){
+        p[i].x -= x;
+        p[i].y -= y;
+    }
+
+    if(n != 4 || !w95_sw_quad(f, clip, tex, linear, 1, 1, p, p + 1, p + 2, p + 3)){
+        for(int i = 1; i + 1 < n; ++i){
+            w95_sw_triangle(f, clip, tex, linear, 1, 1, p, p + i, p + i + 1);
+        }
+    }
+
+    return w95_print_pixels(file, pdf, f, x, y);
+}
+
+/*========================================================================*/
+
+static bool w95_print_draw(FILE *file, bool pdf, s_w95_software *paper, s_w95_draw_data draw, bool fallback){
+    if(!paper || !file || draw.width <= 0 || draw.height <= 0 || (draw.command_count && (!draw.commands || !draw.indices || !draw.vertices))){
+        return false;
+    }
+
+    for(size_t i = 0; i < draw.command_count; ++i){
+        const s_w95_command *cmd = &draw.commands[i];
+        s_w95_rect clip = w95_intersection(cmd->clip, (s_w95_rect){0, 0, draw.width, draw.height});
+        s_w95_texels tex;
+
+        if(cmd->first > draw.index_count || cmd->count > draw.index_count - cmd->first || cmd->count % 3u || !w95_sw_texels(paper, cmd->texture, &tex)){
+            return false;
+        }
+
+        if(!clip.w || !clip.h){
+            continue;
+        }
+
+        if(pdf){
+            fprintf(file, "q %d %d %d %d re W n\n", clip.x, clip.y, clip.w, clip.h);
+        }else{
+            fprintf(file, "<clipPath id=\"c%zu\"><rect x=\"%d\" y=\"%d\" width=\"%d\" height=\"%d\"/></clipPath><g clip-path=\"url(#c%zu)\">\n", i, clip.x, clip.y, clip.w, clip.h, i);
+        }
+
+        for(size_t j = 0; j < cmd->count; ){
+            const uint32_t *idx = draw.indices + cmd->first + j;
+            bool quad = cmd->count - j >= 6u && idx[0] == idx[3] && idx[2] == idx[4];
+            int n = quad ? 4 : 3;
+            s_w95_vertex p[4];
+            bool constant = true;
+            bool flat = true;
+
+            for(int k = 0; k < n; ++k){
+                uint32_t index = idx[k == 3 ? 5 : k];
+
+                if(index >= draw.vertex_count){
+                    return false;
+                }
+
+                p[k] = draw.vertices[index];
+
+                if(!isfinite(p[k].x) || !isfinite(p[k].y) || !isfinite(p[k].u) || !isfinite(p[k].v)){
+                    return false;
+                }
+
+                constant &= p[k].u == p[0].u && p[k].v == p[0].v;
+                flat &= w95_sw_color(p + k) == w95_sw_color(p);
+            }
+
+            int glyph = quad && cmd->texture == W95_FONT_TEXTURE && flat ? w95_print_glyph(p) : 0;
+
+            if(glyph){
+                w95_print_letter(file, pdf, p, glyph);
+            }else if(!tex.pixels || (constant && w95_sw_sample(tex, p->u, p->v, cmd->linear) == UINT32_MAX)){
+                if(quad && !flat){
+                    w95_print_face(file, pdf, p, 3);
+                    w95_print_face(file, pdf, (s_w95_vertex[]){p[0], p[2], p[3]}, 3);
+                }else{
+                    w95_print_face(file, pdf, p, n);
+                }
+            }else if(!fallback || !w95_print_image(file, pdf, paper, tex, p, n, clip, cmd->linear)){
+                return false;
+            }
+
+            j += quad ? 6u : 3u;
+        }
+
+        fputs(pdf ? "Q\n" : "</g>\n", file);
+    }
+
+    return !ferror(file);
+}
+
+#endif
+
+#ifdef W95_SVG
+
+/*========================================================================*/
+
+bool w95_draw_svg(s_w95_software *paper, s_w95_draw_data draw, const char *path, bool fallback){
+    if(!paper || !path || !*path || draw.width <= 0 || draw.height <= 0){
+        return false;
+    }
+
+    FILE *file = fopen(path, "wb");
+
+    if(!file){
+        return false;
+    }
+
+    fprintf(file, "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 %d %d\">\n", draw.width, draw.height);
+    bool ok = w95_print_draw(file, false, paper, draw, fallback);
+    ok &= fputs("</svg>\n", file) >= 0;
+
+    return fclose(file) == 0 && ok;
+}
+
+#endif
+
+#ifdef W95_PDF
+
+/*========================================================================*/
+
+static bool w95_pdf_object(FILE *file, long *offsets, int id){
+    offsets[id] = ftell(file);
+
+    return offsets[id] >= 0 && (uint64_t)offsets[id] <= 9999999999ULL && fprintf(file, "%d 0 obj\n", id) > 0;
+}
+
+/*========================================================================*/
+
+static bool w95_pdf_pages(FILE *file, s_w95_software *paper, const s_w95_report *report, s_w95_draw_data draw, bool fallback, long *offsets){
+    int pages = report ? report->pages : 1;
+    int objects = 4 + 3 * pages;
+    fputs("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", file);
+
+    if(!w95_pdf_object(file, offsets, 1)){
+        return false;
+    }
+
+    fputs("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n", file);
+
+    if(!w95_pdf_object(file, offsets, 2)){
+        return false;
+    }
+
+    fprintf(file, "<< /Type /Pages /Count %d /Kids [ ", pages);
+
+    for(int i = 0; i < pages; ++i){
+        fprintf(file, "%d 0 R ", 5 + i * 3);
+    }
+
+    fputs("] >>\nendobj\n", file);
+
+    if(!w95_pdf_object(file, offsets, 3)){
+        return false;
+    }
+
+    fputs("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n", file);
+
+    if(!w95_pdf_object(file, offsets, 4)){
+        return false;
+    }
+
+    fputs("<< /Producer (W95) /Title (", file);
+
+    if(report && report->title){
+        for(const char *p = report->title; *p; ++p){
+            w95_print_char(file, true, *p);
+        }
+    }
+
+    fputs(") >>\nendobj\n", file);
+
+    for(int i = 0; i < pages; ++i){
+        int id = 5 + 3 * i;
+
+        if(report){
+            if(!w95_report_page(paper, report, i)){
+                return false;
+            }
+
+            draw = w95_draw_data(paper->ctx);
+        }
+
+        if(!w95_pdf_object(file, offsets, id)){
+            return false;
+        }
+
+        fprintf(file, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> /ExtGState << ", draw.width, draw.height, id + 1);
+
+        for(int a = 0; a <= 15; ++a){
+            fprintf(file, "/A%d << /ca ", a);
+            w95_print_number(file, a / 15.0);
+            fputs(" >> ", file);
+        }
+
+        fputs(">> >> >>\nendobj\n", file);
+
+        if(!w95_pdf_object(file, offsets, id + 1)){
+            return false;
+        }
+
+        fprintf(file, "<< /Length %d 0 R >>\nstream\n", id + 2);
+        long start = ftell(file);
+        fprintf(file, "1 0 0 -1 0 %d cm\n", draw.height);
+
+        if(start < 0 || !w95_print_draw(file, true, paper, draw, fallback)){
+            return false;
+        }
+
+        long end = ftell(file);
+        fputs("endstream\nendobj\n", file);
+
+        if(end < start || !w95_pdf_object(file, offsets, id + 2)){
+            return false;
+        }
+
+        fprintf(file, "%ld\nendobj\n", end - start);
+    }
+
+    long xref = ftell(file);
+
+    if(xref < 0 || (uint64_t)xref > 9999999999ULL){
+        return false;
+    }
+
+    fprintf(file, "xref\n0 %d\n0000000000 65535 f \n", objects + 1);
+
+    for(int i = 1; i <= objects; ++i){
+        fprintf(file, "%010ld 00000 n \n", offsets[i]);
+    }
+
+    fprintf(file, "trailer\n<< /Size %d /Root 1 0 R /Info 4 0 R >>\nstartxref\n%ld\n%%%%EOF\n", objects + 1, xref);
+
+    return !ferror(file);
+}
+
+/*========================================================================*/
+
+static bool w95_pdf_file(s_w95_software *paper, const s_w95_report *report, s_w95_draw_data draw, const char *path, bool fallback){
+    if(!paper || !path || !*path || paper->ctx->in_frame){
+        return false;
+    }
+
+    size_t bytes = (5u + 3u * (report ? (unsigned)report->pages : 1u)) * sizeof(long);
+    long *offsets = w95_allocate(paper->ctx, bytes);
+
+    if(!offsets){
+        return false;
+    }
+
+    FILE *file = fopen(path, "wb");
+    bool ok = file && w95_pdf_pages(file, paper, report, draw, fallback, offsets);
+    w95_release(paper->ctx, offsets, bytes);
+
+    return file && fclose(file) == 0 && ok;
+}
+
+/*========================================================================*/
+
+bool w95_report_pdf(s_w95_software *paper, const s_w95_report *report, const char *path, bool fallback){
+    return w95_report_valid(report) && w95_pdf_file(paper, report, (s_w95_draw_data){0}, path, fallback);
+}
+
+/*========================================================================*/
+
+bool w95_draw_pdf(s_w95_software *paper, s_w95_draw_data draw, const char *path, bool fallback){
+    return draw.width > 0 && draw.height > 0 && draw.width <= 14400 && draw.height <= 14400 && w95_pdf_file(paper, NULL, draw, path, fallback);
 }
 
 #endif
