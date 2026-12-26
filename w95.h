@@ -61369,8 +61369,35 @@ static void w95_sw_triangle(s_w95_framebuffer f, s_w95_rect clip, s_w95_texels t
         inclusive[i] = dx[i] > 0 || (!dx[i] && dy[i] > 0);
     }
 
+    bool solid = !tex.pixels || (a->u == b->u && a->u == c->u && a->v == b->v && a->v == c->v);
+    bool flat = w95_sw_color(a) == w95_sw_color(b) && w95_sw_color(a) == w95_sw_color(c);
+    s_w95_color sample = solid && tex.pixels ? w95_sw_sample(tex, a->u, a->v, linear) : UINT32_MAX;
+    s_w95_color ink = w95_sw_tint(sample, w95_sw_color(a));
+
     for(int py = y0; py < y1; ++py){
-        for(int px = x0; px < x1; ++px){
+        int left = x0;
+        int right = x1;
+
+        //<----- bound wide spans conservatively, keeping exact edge tests at pixel centers.
+        if(x1 - x0 > 16){
+            for(int i = 0; i < 3; ++i){
+                int j = (i + 1) % 3;
+
+                if(!dx[i] || fabs(x[j]) > 1e9){
+                    continue;
+                }
+
+                double edge = x[j] - dy[i] * (py + .5 - y[j]) / dx[i];
+
+                if(dx[i] > 0){
+                    left = w95_sw_edge(edge - 1, left, right);
+                }else{
+                    right = w95_sw_edge(edge + 1, left, right);
+                }
+            }
+        }
+
+        for(int px = left; px < right; ++px){
             double w[3];
             int i = 0;
 
@@ -61382,20 +61409,28 @@ static void w95_sw_triangle(s_w95_framebuffer f, s_w95_rect clip, s_w95_texels t
                     break;
                 }
 
-                w[i] = fmin(1, e / area);
+                w[i] = e;
             }
 
             if(i < 3){
                 continue;
             }
 
+            if(solid && flat){
+                w95_sw_over(w95_sw_at(f, px, py), ink, red);
+
+                continue;
+            }
+
+            for(int k = 0; k < 3; ++k){
+                w[k] = fmin(1, w[k] / area);
+            }
+
 #define W95_SW_INTERPOLATE(field) (w[0] * v[0]->field + w[1] * v[1]->field + w[2] * v[2]->field)
 #define W95_SW_BYTE(field) ((unsigned)fmin(255, W95_SW_INTERPOLATE(field) + .5))
             s_w95_color color = W95_RGBA(W95_SW_BYTE(r), W95_SW_BYTE(g), W95_SW_BYTE(b), W95_SW_BYTE(a));
 
-            if(tex.pixels){
-                color = w95_sw_tint(w95_sw_sample(tex, W95_SW_INTERPOLATE(u), W95_SW_INTERPOLATE(v), linear), color);
-            }
+            color = w95_sw_tint(solid ? sample : w95_sw_sample(tex, W95_SW_INTERPOLATE(u), W95_SW_INTERPOLATE(v), linear), color);
 
             w95_sw_over(w95_sw_at(f, px, py), color, red);
 #undef W95_SW_BYTE

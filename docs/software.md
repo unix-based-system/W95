@@ -49,3 +49,14 @@ The save step uses the optional PNG encoder and file API. The bitmap borrows the
 - For partial repaint, supply a framebuffer-pixel rectangle instead of `NULL` for damage. Every command in that region is replayed in painter order. Restore the damaged background first. Include old and new window bounds, shadows and any changed overlays or occlusion. Repaint the full frame if the damage is uncertain. W95 does not infer dirty areas or retain the caller's framebuffer.
 
 `make test-drawing` compares full and split-region renders for all five themes at two DPI scales, including a virtual table, plot, node editor, engineering canvas, focus and disabled controls. It checks channel order, clipping, transparent shared edges, filtering, surface dirty updates, oversized geometry, invalid data and ownership. `make bench-drawing` times CPU submission of a completed draw list, excluding UI generation and presentation.
+
+## CPU benchmark
+
+The original header at `f02dbc3` had no general-purpose CPU renderer. As a local baseline, the first software implementation (`f1ebb88`) visited 3,992,659 triangle bounding-box pixels on the 1440 × 1040 fixture and shaded 529,607. The covered triangles all had constant UVs. Restricting wide scans to conservative row spans and sampling constant UVs once per triangle yielded the following measurements on an i7-7700K with GCC 15.2, C99, `-O2 -UNDEBUG`, 25 repetitions per size, no supersampling, same Modern Light fixture and benchmark source.
+
+| Target | Triangles | First software version | Bounded scanlines | Net additional warm bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 640 × 480 | 1,331 | 8.629 ms | 1.979 ms | 0 |
+| 1,440 × 1,040 | 1,287 | 39.500 ms | 8.369 ms | 0 |
+
+These are single-run process CPU times per frame, excluding presentation. The ten theme and DPI framebuffers matched byte for byte before and after the change. Timing depends on CPU, workload and options.
