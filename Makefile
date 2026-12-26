@@ -259,6 +259,7 @@ test: test-application test-studio test-drawing test-analysis
 clean: clean-application
 .PHONY: clean-application
 clean-application:
+	$(RM) $(BUILD)/test-vector $(BUILD)/test-report $(BUILD)/test-sdl3 $(BUILD)/test-minifb
 	$(RM) $(BUILD)/test-application $(BUILD)/test-studio $(BUILD)/test-drawing $(BUILD)/test-analysis
 
 .PHONY: lab-smoke

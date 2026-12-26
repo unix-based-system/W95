@@ -2,6 +2,7 @@
 
 enum{
     LAB_SETTINGS,
+    LAB_STUDIO,
     LAB_ANALYSIS,
     LAB_REPORT,
     LAB_INSPECT,
@@ -412,7 +413,7 @@ static void demo_lab(s_w95 *ctx, s_demo_lab *lab, s_w95_rect workspace, bool *di
     }
 
     const s_w95_tab tabs[] = {
-        {.label = "Application"}, {.label = "Scientific analysis"}, {.label = "Reports and drawing"}, {.label = "Developer tools"}
+        {.label = "Application"}, {.label = "Studio"}, {.label = "Scientific analysis"}, {.label = "Reports and drawing"}, {.label = "Developer tools"}
     };
     demo_lab_fill(ctx);
 
@@ -420,6 +421,9 @@ static void demo_lab(s_w95 *ctx, s_demo_lab *lab, s_w95_rect workspace, bool *di
         switch(lab->page){
             case LAB_SETTINGS:
                 demo_lab_settings(ctx, lab);
+                break;
+            case LAB_STUDIO:
+                demo_studio(ctx);
                 break;
             case LAB_ANALYSIS:
                 demo_analysis(ctx);

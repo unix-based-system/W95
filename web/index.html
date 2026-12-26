@@ -47,7 +47,7 @@
 
         var Module = {
             canvas: demoCanvas,
-            arguments: ["styles", "images", "fonts", "dark", "scene", "axes", "engineering", "gallery", "widgets", "focus", "sheet", "nodes", "surfaces", "lab", "analysis", "volume", "report", "inspect"].filter(key => new URLSearchParams(location.search).has(key)).map(key => "--" + key)
+            arguments: ["styles", "images", "fonts", "dark", "scene", "axes", "engineering", "gallery", "widgets", "focus", "sheet", "nodes", "surfaces", "lab", "studio", "wizard", "timeline", "curves", "assets", "console", "merge", "analysis", "volume", "report", "inspect"].filter(key => new URLSearchParams(location.search).has(key)).map(key => "--" + key)
                 .concat(/^[0-4]$/.test(new URLSearchParams(location.search).get("theme")) ? ["--theme", new URLSearchParams(location.search).get("theme")] : []),
             onDemoState(state) {
                 if (state === "ready") {

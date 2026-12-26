@@ -137,12 +137,12 @@ def check_demo(browser, url):
     # Switch from antialiased W95 Symbols to the bitmap W95 face, then load
     # a local copy of the demo font. No host-installed fonts are needed.
     wait.until(lambda _: glyph_colors(icon=True) > 6, "Missing Upload icon")
-    click(cx - 194, cy - 166)
+    click(cx - 194, cy - 155)
     wait.until(lambda _: glyph_colors() > 32, "Missing antialiased font preview")
-    click(cx - 60, cy - 136)
-    click(cx - 60, cy - 115)
+    click(cx - 60, cy - 125)
+    click(cx - 60, cy - 103)
     wait.until(lambda _: 1 < glyph_colors() <= 32, "Missing bitmap font preview")
-    picker = open_picker("font-file", cx + 164, cy - 136)
+    picker = open_picker("font-file", cx + 164, cy - 125)
     with tempfile.TemporaryDirectory() as work:
         header = Path(__file__).resolve().parents[1] / "demos" / "demo_symbols.h"
         path = Path(work) / "Local symbols.ttf"
@@ -150,6 +150,12 @@ def check_demo(browser, url):
         path.write_bytes(bytes.fromhex("".join(data)))
         picker.send_keys(str(path))
         wait.until(lambda _: glyph_colors() > 32, "Local TrueType font did not render")
+
+    for page, minimum in [("lab", 6), ("timeline", 6), ("volume", 80), ("report", 15)]:
+        browser.get(url + "?" + page)
+        wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
+        wait.until(lambda _: surface(80, 505, 690, 350)[0] > minimum, f"Missing {page} example")
+        assert not surface(80, 505, 690, 350)[1], f"WebGL error in {page}"
 
     browser.get(url + "?scene")
     wait.until(lambda driver: not driver.find_element(By.ID, "panel").is_displayed())
@@ -447,7 +453,7 @@ def main(directory):
                 check_popouts(browser, url)
         finally:
             server.shutdown()
-    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, bitmap and TrueType fonts, theme switching, style editor, axis labels, camera controls, plot exports, engineering tabs, node editor tabs and popup windows passed.")
+    print("WebGL rendering, resize, pointer, keyboard, restart, PNG/JPEG previews, bitmap and TrueType fonts, theme switching, style editor, Framework Lab, axis labels, camera controls, plot exports, engineering tabs, node editor tabs and popup windows passed.")
 
 
 if __name__ == "__main__":

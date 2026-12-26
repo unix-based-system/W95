@@ -121,6 +121,7 @@ static bool demo_row_begin(s_w95 *ctx, const char *label){
 #define DEMO_LAB
 #include "demo_analysis.h"
 #include "demo_drawing.h"
+#include "demo_studio.h"
 #include "demo_framework.h"
 #endif
 #include "demo_style.h"
@@ -1532,7 +1533,8 @@ static bool demo_step(s_demo_loop *loop){
 #ifdef DEMO_LAB
     if(loop->lab_smoke){
         int frame = loop->frames / 4;
-        int n = LAB_COUNT + 5;
+        int n = LAB_COUNT + 5 + 6;
+        int view = frame % n;
 
         if(frame == n * W95_THEME_CUSTOM * 2){
             puts("Rendered Framework Lab across themes and scales.");
@@ -1542,8 +1544,9 @@ static bool demo_step(s_demo_loop *loop){
 
         app->applied.theme = (frame / n) % W95_THEME_CUSTOM;
         scale = frame >= n * W95_THEME_CUSTOM ? 1.5f : 1.0f;
-        app->lab.page = frame % n < LAB_COUNT ? frame % n : LAB_ANALYSIS;
-        GLOB_ANALYSIS.page = frame % n < LAB_COUNT ? 0 : frame % n - LAB_COUNT + 1;
+        app->lab.page = view < LAB_COUNT ? view : view < LAB_COUNT + 5 ? LAB_ANALYSIS : LAB_STUDIO;
+        GLOB_ANALYSIS.page = view >= LAB_COUNT && view < LAB_COUNT + 5 ? view - LAB_COUNT + 1 : 0;
+        demo_studio_state.page = view >= LAB_COUNT + 5 ? view - LAB_COUNT - 4 : 0;
     }
 #endif
 
@@ -1800,6 +1803,7 @@ static void demo_cleanup(s_demo_loop *loop){
         w95_file_drop_callback(loop->ctx, NULL, NULL);
         w95_history_destroy(app->lab.history);
         demo_analysis_free();
+        demo_studio_destroy();
         demo_drawing_close();
 #endif
 #ifndef W95_NO_IMAGES
@@ -2022,6 +2026,27 @@ static int demo_run(int argc, char **argv){
         }else if(!strcmp(argv[i], "--lab-smoke")){
             lab_page = LAB_SETTINGS;
             loop.lab_smoke = loop.smoke = true;
+        }else if(!strcmp(argv[i], "--studio")){
+            lab_page = LAB_STUDIO;
+            demo_studio_state.page = 0;
+        }else if(!strcmp(argv[i], "--wizard")){
+            lab_page = LAB_STUDIO;
+            demo_studio_state.page = 1;
+        }else if(!strcmp(argv[i], "--timeline")){
+            lab_page = LAB_STUDIO;
+            demo_studio_state.page = 2;
+        }else if(!strcmp(argv[i], "--curves")){
+            lab_page = LAB_STUDIO;
+            demo_studio_state.page = 3;
+        }else if(!strcmp(argv[i], "--assets")){
+            lab_page = LAB_STUDIO;
+            demo_studio_state.page = 4;
+        }else if(!strcmp(argv[i], "--console")){
+            lab_page = LAB_STUDIO;
+            demo_studio_state.page = 5;
+        }else if(!strcmp(argv[i], "--merge")){
+            lab_page = LAB_STUDIO;
+            demo_studio_state.page = 6;
         }else if(!strcmp(argv[i], "--report")){
             lab_page = LAB_REPORT;
         }else if(!strcmp(argv[i], "--inspect")){
@@ -2094,7 +2119,7 @@ static int demo_run(int argc, char **argv){
                 return EXIT_FAILURE;
             }
         }else{
-            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..%d] [--lab|--analysis|--volume|--report|--inspect|--lab-smoke] [--capture PNG] [--styles] [--surfaces] [--surfaces-smoke] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0], W95_THEME_CUSTOM - 1);
+            fprintf(stderr, "Usage: %s [--scale 0.75..8] [--dark] [--theme 0..%d] [--lab|--studio|--wizard|--timeline|--curves|--assets|--console|--merge|--analysis|--volume|--report|--inspect|--lab-smoke] [--capture PNG] [--styles] [--surfaces] [--surfaces-smoke] [--themes-smoke] [--smoke] [--gallery] [--stress] [--scene] [--axes] [--gallery-smoke] [--engineering] [--engineering-smoke] [--widgets] [--focus] [--nodes] [--sheet] [--workspace] [--layouts] [--images] [--image PATH] [--fonts] [--font PATH] [--widgets-smoke]\n", argv[0], W95_THEME_CUSTOM - 1);
             return EXIT_FAILURE;
         }
     }
@@ -2282,7 +2307,9 @@ static int demo_run(int argc, char **argv){
     if(lab_page >= 0){
         app->lab.open = true;
         app->lab.page = lab_page;
+#ifndef __EMSCRIPTEN__
         glfwSetWindowSize(window, 1120, 812);
+#endif
     }
 #endif
     demo_surfaces_init(app, surfaces_open);
