@@ -60811,6 +60811,637 @@ static void w95_glfw_presentations(s_w95_glfw *b){
 
 #ifdef W95_GLFW_OPENGL
 
+#ifdef __EMSCRIPTEN__
+EM_JS_DEPS(w95_windows, "$UTF8ToString,$stringToUTF8")
+
+/*========================================================================*/
+
+//<----- keep the popup inert. only the original document runs wasm or holds application data.
+EM_JS(int, w95_web_open, (void *handle, const char *title, int width, int height, int keys), {
+    if(GLctx.isContextLost() || (navigator.userActivation && !navigator.userActivation.isActive)){
+        return 0;
+    }
+
+    let win;
+
+    try{
+        win = window.open("", '_blank', 'popup,width=' + width + ',height=' + height);
+
+        if(!win || win.closed || win === window){
+            return 0;
+        }
+
+        win.opener = null;
+        const page = win.document;
+        const canvas = page.createElement('canvas');
+        const context = canvas.getContext('2d', {alpha: false});
+
+        if(!context){
+            win.close();
+            return 0;
+        }
+
+        page.title = UTF8ToString(title);
+        page.body.style.cssText = 'margin:0;overflow:hidden';
+        canvas.style.cssText = 'display:block;width:100vw;height:100vh;outline:none;touch-action:none';
+        canvas.tabIndex = 0;
+        canvas.setAttribute('aria-label', page.title);
+        page.body.appendChild(canvas);
+        canvas.focus();
+
+        const listeners = new AbortController();
+        const options = {signal: listeners.signal};
+        const state = {win, page, canvas, context, listeners, keys: new Uint8Array(keys), dirty: true};
+        state.close = () => {
+            try{
+                if(!win.closed && win.document === page){
+                    win.close();
+                }
+            }catch(error){}
+        };
+
+        window.addEventListener('pagehide', state.close, options);
+        Module['canvas'].addEventListener('webglcontextlost', () => {
+            state.failed = true;
+            state.close();
+        }, options);
+        canvas.addEventListener('contextlost', event => event.preventDefault(), options);
+        canvas.addEventListener('contextrestored', () => state.dirty = true, options);
+        const windows = Module['w95Windows'] || (Module['w95Windows'] = new Map());
+
+        if(!windows.size){
+            windows.listeners = new AbortController();
+
+            for(const type of ['focus', 'pointerdown', 'keydown', 'wheel']){
+                window.addEventListener(type, () => windows.active = null, {capture: true, signal: windows.listeners.signal});
+            }
+        }
+
+        windows.set(handle, state);
+
+        return 1;
+    }catch(error){
+        if(win && win !== window){
+            win.close();
+        }
+
+        return 0;
+    }
+})
+
+/*========================================================================*/
+
+EM_JS(void, w95_web_listen, (void *handle), {
+    const windows = Module['w95Windows'];
+    const s = windows.get(handle);
+    const {win, canvas} = s;
+    const signal = s.listeners.signal;
+    const activate = () => windows.active = handle;
+
+    for(const type of ['focus', 'pointerdown', 'keydown', 'wheel']){
+        win.addEventListener(type, activate, {capture: true, signal});
+    }
+
+    if(s.page.hasFocus()){
+        activate();
+    }
+
+    const reset = event => {
+        s.x = s.y = -1;
+        s.wheelX = s.wheelY = s.down = s.pressed = s.released = s.mods = s.edges = 0;
+        s.keys.fill(0);
+        s.text = "";
+        s.cancelled = !!event;
+    };
+
+    reset();
+    win.addEventListener('blur', reset, {signal});
+    canvas.addEventListener('pointercancel', reset, {signal});
+    canvas.addEventListener('contextmenu', event => event.preventDefault(), {signal});
+    const position = event => {
+        s.x = event.clientX;
+        s.y = event.clientY;
+        s.mods = +event.shiftKey + 2 * (event.ctrlKey || event.metaKey) + 4 * event.altKey;
+    };
+
+    for(const type of ['pointermove', 'pointerdown', 'pointerup']){
+        canvas.addEventListener(type, event => {
+            if(!event.isPrimary){
+                return;
+            }
+
+            position(event);
+            s.pressed |= event.buttons & ~s.down;
+            s.released |= s.down & ~event.buttons;
+            s.down = event.buttons;
+
+            if(type === 'pointerdown'){
+                s.edges |= s.mods;
+                canvas.focus();
+                canvas.setPointerCapture(event.pointerId);
+            }
+        }, {signal});
+    }
+
+    canvas.addEventListener('pointerleave', () => {
+        if(!s.down){
+            s.x = s.y = -1;
+        }
+    }, {signal});
+    canvas.addEventListener('wheel', event => {
+        position(event);
+        const unit = event.deltaMode ? 1 : 0.01;
+        s.wheelX += event.deltaX * unit;
+        s.wheelY -= event.deltaY * unit;
+        event.preventDefault();
+    }, {signal, passive: false});
+
+    const clipboard = {copy: 67, cut: 88, paste: 86};
+    for(const type of Object.keys(clipboard)){
+        canvas.addEventListener(type, event => {
+            if(Module['w95ClipboardEvent'] && event.clipboardData){
+                s.keys[clipboard[type]] |= 1;
+                s.edges |= 2;
+                Module['w95ClipboardEvent'](event);
+            }
+        }, {signal});
+    }
+
+    for(const type of ['keydown', 'keyup']){
+        canvas.addEventListener(type, event => {
+            if(event.isComposing){
+                return;
+            }
+
+            const key = GLFW.DOMToGLFWKeyCode(event.keyCode);
+            s.mods = +event.shiftKey + 2 * (event.ctrlKey || event.metaKey) + 4 * event.altKey;
+
+            if(type === 'keyup'){
+                s.keys[key] &= 1;
+                return;
+            }
+            if(Module['w95ClipboardEvent'] && (s.mods & 2) && Object.values(clipboard).includes(key)){
+                return;
+            }
+
+            s.keys[key] = 3;
+            s.edges |= s.mods;
+
+            if(Array.from(event.key).length === 1 && (!(s.mods & 6) || event.getModifierState('AltGraph')) && s.text.length < 256){
+                s.text += event.key;
+            }
+
+            if(!(s.mods & 2) || !['+', '=', '-', '0', 'w', 'r', 't'].includes(event.key.toLowerCase())){
+                event.preventDefault();
+            }
+        }, {signal});
+    }
+
+    canvas.addEventListener('compositionend', event => s.text = (s.text + event.data).slice(0, 256), {signal});
+})
+
+/*========================================================================*/
+
+//<----- only consume edges after taking a complete sample. a navigation revokes the canvas.
+EM_JS(int, w95_web_sample, (void *handle, double *sample, uint8_t *keys, char *text, int capacity, int raise, int width, int height), {
+    const s = Module['w95Windows'].get(handle);
+
+    try{
+        if(!s || s.failed || GLctx.isContextLost()){
+            return -1;
+        }
+
+        const {win, page, canvas} = s;
+
+        if(win.closed){
+            s.failed = true;
+            return 0;
+        }
+        if(win.document !== page || !canvas.isConnected){
+            return -1;
+        }
+
+        if(width > 0 && height > 0){
+            win.resizeBy(width - win.innerWidth, height - win.innerHeight);
+        }
+
+        if(raise){
+            win.focus();
+            canvas.focus();
+        }
+
+        const dpr = win.devicePixelRatio || 1;
+        const w = Math.max(1, win.innerWidth);
+        const h = Math.max(1, win.innerHeight);
+        const fw = Math.max(1, Math.round(w * dpr));
+        const fh = Math.max(1, Math.round(h * dpr));
+
+        if(canvas.width !== fw || canvas.height !== fh){
+            canvas.width = fw;
+            canvas.height = fh;
+            s.dirty = true;
+        }
+
+        const dx = Math.trunc(s.wheelX);
+        const dy = Math.trunc(s.wheelY);
+        const focused = !s.cancelled && Module['w95Windows'].active === handle && page.hasFocus() && page.activeElement === canvas;
+        HEAPF64.set([w, h, fw, fh, dpr, +focused, +page.hidden, +s.dirty, s.x, s.y, dx, dy, s.down, s.pressed, s.released, s.mods | s.edges], sample >> 3);
+        HEAPU8.set(s.keys, keys);
+        stringToUTF8(s.text, text, capacity);
+        s.keys.forEach((v, i) => s.keys[i] = v & 2);
+        s.text = "";
+        s.edges = s.pressed = s.released = 0;
+        s.wheelX -= dx;
+        s.wheelY -= dy;
+        s.dirty = s.cancelled = false;
+
+        return 1;
+    }catch(error){
+        return -1;
+    }
+})
+
+/*========================================================================*/
+
+//<----- separate application zoom from the parent's framebuffer density.
+static float w95_web_zoom(s_w95_glfw *b){
+    int width;
+    int framebuffer;
+    glfwGetWindowSize(b->window, &width, NULL);
+    glfwGetFramebufferSize(b->window, &framebuffer, NULL);
+
+    return width > 0 && framebuffer > 0 ? b->scale * width / framebuffer : 1.0f;
+}
+
+/*========================================================================*/
+
+static bool w95_web_create(void *user, s_w95_presentation *surface){
+    s_w95_glfw *b = user;
+    float zoom = surface->placement.scale == 0 ? w95_web_zoom(b) : 1.0f;
+    int w = w95_coord((int64_t)round(surface->placement.bounds.w * (double)zoom));
+    int h = w95_coord((int64_t)round(surface->placement.bounds.h * (double)zoom));
+
+    if(!w95_web_open(surface, surface->title, w, h, GLFW_KEY_LAST + 1)){
+        return false;
+    }
+
+    surface->handle = surface;
+    w95_web_listen(surface->handle);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_web_poll(void *user, s_w95_presentation *surface, s_w95_input *input, unsigned requests){
+    s_w95_glfw *b = user;
+    double sample[16];
+    uint8_t keys[GLFW_KEY_LAST + 1];
+    bool raise = (requests & (W95_PRESENT_RAISE | W95_PRESENT_RECOVER)) != 0;
+    s_w95_rect size = (requests & W95_PRESENT_PLACE) ? surface->placement.bounds : (s_w95_rect){0};
+    int status = w95_web_sample(surface->handle, sample, keys, input->text, sizeof(input->text), raise, size.w, size.h);
+
+    if(status <= 0){
+        surface->close_requested = status == 0;
+
+        return surface->close_requested;
+    }
+
+    float zoom = w95_web_zoom(b);
+    surface->placement = (s_w95_external_placement){.bounds = {0, 0, (int)sample[0], (int)sample[1]}, .scale = zoom};
+    surface->framebuffer_width = (int)sample[2];
+    surface->framebuffer_height = (int)sample[3];
+    surface->scale = (float)fmax(0.25, fmin(8.0, zoom * sample[4]));
+    surface->width = (int)ceil(sample[2] / surface->scale);
+    surface->height = (int)ceil(sample[3] / surface->scale);
+    surface->focused = sample[5] != 0;
+    surface->hidden = sample[6] != 0;
+    surface->redraw |= sample[7] != 0;
+
+    input->time = glfwGetTime();
+    input->unfocused = !surface->focused;
+    input->mx = (int)floor(sample[8] * surface->width / sample[0]);
+    input->my = (int)floor(sample[9] * surface->height / sample[1]);
+    input->wheel_x = (int)sample[10];
+    input->wheel_y = (int)sample[11];
+
+    for(int i = 0; i < W95_MOUSE_COUNT; ++i){
+        input->down[i] = ((int)sample[12] & (1 << i)) != 0;
+        input->pressed[i] = ((int)sample[13] & (1 << i)) != 0;
+        input->released[i] = ((int)sample[14] & (1 << i)) != 0;
+    }
+
+    unsigned mods = (unsigned)sample[15];
+    input->shift = (mods & GLFW_MOD_SHIFT) != 0;
+    input->ctrl = (mods & GLFW_MOD_CONTROL) != 0;
+    input->alt = (mods & GLFW_MOD_ALT) != 0;
+
+    for(int key = 0; key <= GLFW_KEY_LAST; ++key){
+        if(!keys[key]){
+            continue;
+        }
+
+        int code = w95_glfw_key_code(key);
+
+        if(code >= 0){
+            input->key[code] |= (keys[key] & 1u) != 0;
+            input->key_down[code] |= (keys[key] & 2u) != 0;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+//<----- all popups share a pair of scratch targets in the host WebGL 2 context.
+//<----- preserve the host back buffer even when it contains application drawing.
+EM_JS(int, w95_web_prepare, (void *handle, int cursor, int redraw), {
+    const windows = Module['w95Windows'];
+    const s = windows.get(handle);
+    const gl = GLctx;
+
+    if(!s || s.failed || gl.isContextLost()){
+        return 0;
+    }
+
+    if(s.cursor !== cursor){
+        s.cursor = cursor;
+        s.canvas.style.cursor = ['default', 'text', 'pointer', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize'][cursor];
+    }
+    if(!redraw){
+        return 0;
+    }
+
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    const render = gl.getParameter(gl.RENDERBUFFER_BINDING);
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    const mask = gl.getParameter(gl.COLOR_WRITEMASK);
+    const w = s.canvas.width;
+    const h = s.canvas.height;
+    const tw = Math.min(w, gl.drawingBufferWidth);
+    const th = Math.min(h, gl.drawingBufferHeight);
+    const target = (name, width, height) => {
+        let t = windows[name];
+
+        if(!t){
+            t = windows[name] = {buffer: gl.createFramebuffer(), color: gl.createRenderbuffer(), w: 0, h: 0};
+        }
+        if(!t.buffer || !t.color){
+            return false;
+        }
+
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.buffer);
+
+        if(t.w < width || t.h < height){
+            gl.bindRenderbuffer(gl.RENDERBUFFER, t.color);
+            gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, Math.max(width, t.w), Math.max(height, t.h));
+            gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, t.color);
+
+            if(gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE){
+                return false;
+            }
+
+            t.w = gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_WIDTH);
+            t.h = gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_HEIGHT);
+        }
+
+        return t.w >= width && t.h >= height;
+    };
+
+    s.restore = () => {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+
+        if(scissor){
+            gl.enable(gl.SCISSOR_TEST);
+        }
+
+        s.restore = null;
+    };
+
+    try{
+        gl.disable(gl.SCISSOR_TEST);
+        s.copy = tw && th && !gl.getContextAttributes().antialias;
+
+        if((s.copy && !target('backup', tw, th)) || !target('frame', w, h)){
+            s.failed = true;
+            s.restore();
+            return 0;
+        }
+
+        gl.colorMask(true, true, true, true);
+        gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 1]);
+
+        return 1;
+    }catch(error){
+        s.failed = true;
+        s.restore();
+        return 0;
+    }finally{
+        gl.bindRenderbuffer(gl.RENDERBUFFER, render);
+        gl.colorMask(...mask);
+    }
+})
+
+/*========================================================================*/
+
+//<----- drawImage needs a canvas. stage tiles in the parent framebuffer
+//<----- so a child can exceed the parent's pixel dimensions. a multisampled
+//<----- default framebuffer cannot be a blit target and needs readback.
+EM_JS(void, w95_web_blit, (void *handle), {
+    const windows = Module['w95Windows'];
+    const s = windows.get(handle);
+    const gl = GLctx;
+    const {width: w, height: h} = s.canvas;
+    const tw = Math.min(w, gl.drawingBufferWidth);
+    const th = Math.min(h, gl.drawingBufferHeight);
+
+    try{
+        if(!s.copy){
+            const pack = [gl.PACK_ALIGNMENT, gl.PACK_ROW_LENGTH, gl.PACK_SKIP_PIXELS, gl.PACK_SKIP_ROWS];
+            const saved = pack.map(p => gl.getParameter(p));
+            const buffer = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+
+            if(!s.image || s.image.width !== w || s.image.height !== h){
+                s.image = s.context.createImageData(w, h);
+                s.data = new Uint8Array(s.image.data.buffer);
+                s.row = new Uint8Array(4 * w);
+            }
+
+            const {image, data, row} = s;
+
+            try{
+                gl.bindFramebuffer(gl.READ_FRAMEBUFFER, windows.frame.buffer);
+                gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+                pack.forEach((p, i) => gl.pixelStorei(p, i ? 0 : 1));
+                gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+
+                for(let y = 0; y < Math.floor(h / 2); ++y){
+                    const top = y * row.length;
+                    const bottom = (h - 1 - y) * row.length;
+                    row.set(data.subarray(top, top + row.length));
+                    data.copyWithin(top, bottom, bottom + row.length);
+                    data.set(row, bottom);
+                }
+
+                s.context.putImageData(image, 0, 0);
+            }finally{
+                pack.forEach((p, i) => gl.pixelStorei(p, saved[i]));
+                gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+            }
+
+            return;
+        }
+
+        const copy = (source, destination, x, y, width, height) => {
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, destination);
+            gl.blitFramebuffer(x, y, x + width, y + height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        };
+
+        copy(null, windows.backup.buffer, 0, 0, tw, th);
+
+        try{
+            for(let y = 0; y < h; y += th){
+                const height = Math.min(th, h - y);
+
+                for(let x = 0; x < w; x += tw){
+                    const width = Math.min(tw, w - x);
+                    copy(windows.frame.buffer, null, x, h - y - height, width, height);
+                    s.context.drawImage(gl.canvas, 0, gl.drawingBufferHeight - height, width, height, x, y, width, height);
+                }
+            }
+        }finally{
+            copy(windows.backup.buffer, null, 0, 0, tw, th);
+        }
+    }catch(error){
+        s.failed = true;
+    }finally{
+        s.restore();
+    }
+})
+
+/*========================================================================*/
+
+static void w95_web_present(void *user, const s_w95_presentation *surface, s_w95_draw_data draw){
+    s_w95_glfw *b = user;
+
+    if(w95_web_prepare(surface->handle, surface->cursor, surface->redraw)){
+        w95_gl_render(b->renderer, draw, surface->framebuffer_width, surface->framebuffer_height);
+        w95_web_blit(surface->handle);
+    }
+}
+
+/*========================================================================*/
+
+EM_JS(void, w95_web_close, (void *handle), {
+    const windows = Module['w95Windows'];
+    const s = windows.get(handle);
+    s.listeners.abort();
+    s.close();
+    windows.delete(handle);
+
+    if(!windows.size){
+        windows.listeners.abort();
+
+        for(const target of [windows.frame, windows.backup]){
+            if(target){
+                GLctx.deleteFramebuffer(target.buffer);
+                GLctx.deleteRenderbuffer(target.color);
+            }
+        }
+
+        delete Module['w95Windows'];
+    }
+})
+
+/*========================================================================*/
+
+EM_JS(void, w95_web_focus_main, (void *user), {
+    if(!GLctx.isContextLost()){
+        window.focus();
+        Module['canvas'].focus();
+    }
+})
+
+/*========================================================================*/
+
+static void w95_web_destroy(void *user, s_w95_presentation *surface, bool focus_main){
+    w95_web_close(surface->handle);
+    surface->handle = NULL;
+
+    if(focus_main){
+        w95_web_focus_main(user);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_web_presentations(s_w95_glfw *b){
+    s_w95_presentation_backend backend = {
+        .user = b,
+        .capabilities = W95_BACKEND_EXTERNAL_WINDOWS | W95_BACKEND_BROWSER | W95_BACKEND_DPI | W95_BACKEND_DECORATIONS,
+        .create = w95_web_create,
+        .poll = w95_web_poll,
+        .present = w95_web_present,
+        .destroy = w95_web_destroy,
+        .focus_main = w95_web_focus_main
+    };
+    w95_set_presentation_backend(b->ctx, &backend);
+}
+
+#ifndef W95_NO_IMAGES
+
+/*========================================================================*/
+
+EM_JS(int, w95_web_pixels, (void *handle, int width, int height, uint8_t *pixels), {
+    try{
+        const s = Module['w95Windows'].get(handle);
+        HEAPU8.set(s.context.getImageData(0, 0, width, height).data, pixels);
+
+        return 1;
+    }catch(error){
+        return 0;
+    }
+})
+
+/*========================================================================*/
+
+static bool w95_web_capture_window(s_w95_glfw *b, const char *title, s_w95_bitmap *out, const s_w95_image_options *options, const char **error){
+    const s_w95_presentation *surface = w95_window_presentation(b->ctx, title);
+    s_w95_codec c = {0};
+    s_w95_image_info info = {0};
+
+    if(out){
+        *out = (s_w95_bitmap){0};
+    }
+
+    if(!surface || !out || !w95_codec_start(&c, options) || !w95_codec_header(&c, &info, surface->framebuffer_width, surface->framebuffer_height, 4, 8)){
+        return w95_codec_finish(&c, false, error);
+    }
+
+    c.opts.channels = 4;
+    s_w95_bitmap bitmap = {0};
+
+    if(!w95_codec_pixels(&c, &bitmap, &info)){
+        return w95_codec_finish(&c, false, error);
+    }
+    if(!w95_web_pixels(surface->handle, bitmap.width, bitmap.height, bitmap.pixels)){
+        w95_codec_fail(&c, "browser canvas capture failed");
+
+        return w95_codec_finish(&c, false, error);
+    }
+
+    w95_codec_detach(&c, bitmap.pixels);
+    *out = bitmap;
+
+    return w95_codec_finish(&c, true, error);
+}
+#endif
+#endif
+
 /*========================================================================*/
 
 s_w95_glfw *w95_glfw_create(GLFWwindow *window, s_w95 *ctx){
@@ -60836,7 +61467,9 @@ s_w95_glfw *w95_glfw_create(GLFWwindow *window, s_w95 *ctx){
             return NULL;
         }
 
-#ifdef W95_GLFW_PRESENTATIONS
+#ifdef __EMSCRIPTEN__
+        w95_web_presentations(b);
+#elif defined(W95_GLFW_PRESENTATIONS)
         w95_glfw_presentations(b);
 #endif
     }
@@ -60871,7 +61504,9 @@ bool w95_glfw_capture_window(s_w95_glfw *b, const char *title, s_w95_bitmap *out
         return w95_glfw_capture(b, out, options, error);
     }
 
-#ifdef W95_GLFW_PRESENTATIONS
+#ifdef __EMSCRIPTEN__
+    return w95_web_capture_window(b, title, out, options, error);
+#elif defined(W95_GLFW_PRESENTATIONS)
     const s_w95_presentation *surface = w95_window_presentation(b->ctx, title);
 
     if(w95_glfw_window(b, title) && !surface->hidden && !surface->minimized && w95_glfw_child_draw(b, surface, w95_window_draw_data(b->ctx, title))){
