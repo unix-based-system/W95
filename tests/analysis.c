@@ -340,6 +340,99 @@ static void test_measurement(void){
 
 /*========================================================================*/
 
+static bool test_velocity(void *user, s_w95_point3 p, double time, s_w95_point3 *v){
+    *v = (s_w95_point3){-p.y, p.x, user ? 0 : time};
+
+    return p.z < 1;
+}
+
+/*========================================================================*/
+
+static bool test_contour_output(void *user, s_w95_range band, const s_w95_point *points, size_t count){
+    int *visits = user;
+
+    if(!visits){
+        return false;
+    }
+
+    ++*visits;
+
+    if(count == 2){
+        assert(band.min == .5 && band.max == .5);
+        assert(points[0].x == .5 && points[1].x == .5);
+    }else{
+        assert(count >= 3 && count <= 6 && band.min == 0 && band.max == 1);
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void test_contour_label(double value, char *text, size_t size, void *user){
+    int *visits = user;
+    ++*visits;
+    snprintf(text, size, "%.1f", value);
+}
+
+/*========================================================================*/
+
+static void test_flow_and_contours(void){
+    s_w95_point3 points[200];
+    double speed[200];
+    s_w95_flow flow = {.velocity = test_velocity, .step = .01};
+    s_w95_point3 seed = {1, 0, 0};
+    size_t n = w95_flow_trace(flow, seed, points, speed, 200);
+
+    assert(n > 101 && n < 200);
+    assert(fabs(points[100].x - cos(1)) < 1e-8 && fabs(points[100].y - sin(1)) < 1e-8);
+    assert(fabs(points[100].z - .5) < 1e-12 && fabs(speed[100] - sqrt(2)) < 1e-8);
+    flow.streamline = true;
+    flow.step = -.02;
+    flow.user = &flow;
+    assert(w95_flow_trace(flow, (s_w95_point3){2, 0, 0}, points, speed, 200) == 200);
+    assert(fabs(points[100].x - 2 * cos(1)) < 1e-8 && fabs(points[100].y + 2 * sin(1)) < 1e-8);
+    assert(fabs(speed[100] - 2) < 1e-8);
+    assert(!w95_flow_trace(flow, (s_w95_point3){0}, points, speed, 200));
+
+    double nodes[] = {0, 1, 0, 1};
+    double levels[] = {.5, 0, 1};
+    double y[] = {0, 0, 1, 1};
+    uint32_t triangle[] = {0, 1, 2};
+    s_w95_contours c = {.grid = {.rows = 2, .cols = 2}, .nodes = w95_values(nodes, 4), .levels = w95_values(levels, 1)};
+    int visits = 0;
+
+    assert(w95_contour_geometry(c, test_contour_output, &visits) && visits == 2);
+    assert(!w95_contour_geometry(c, test_contour_output, NULL));
+    c.grid = (s_w95_field_grid){0};
+    c.mesh = (s_w95_tri_mesh){w95_xy(nodes, y, 4), triangle, 1};
+    assert(w95_contour_geometry(c, test_contour_output, &visits) && visits == 3);
+    c.filled = true;
+    c.levels = w95_values(levels + 1, 2);
+    assert(w95_contour_geometry(c, test_contour_output, &visits) && visits == 4);
+    nodes[0] = NAN;
+    assert(w95_contour_geometry(c, test_contour_output, &visits) && visits == 4);
+    nodes[0] = 0;
+    c.filled = false;
+    c.levels = w95_values(levels, 1);
+    visits = 0;
+
+    s_w95 *ctx = w95_create(NULL);
+    s_w95_color_scale scale = {.range = {0, 1}, .map = w95_colormap(W95_MAP_INFERNO)};
+
+    assert(ctx);
+    w95_begin_frame(ctx, 600, 400, NULL);
+    assert(w95_plot_begin(ctx, "Contours", W95_PLOT_NO_LEGEND));
+    assert(w95_plot_contour_ex(ctx, (s_w95_series){.label = "Contour"}, c, (s_w95_value_labels){.format = test_contour_label, .user = &visits}));
+    assert(w95_plot_quiver_ex(ctx, (s_w95_series){.label = "Flow", .scale = &scale}, c.mesh.vertices, c.nodes, w95_values(y, 4), .05, 2, true));
+    w95_plot_end(ctx);
+    w95_end_frame(ctx);
+    assert(visits == 1 && !w95_error(ctx));
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 int main(int argc, char **argv){
     test_control_limits();
     test_statistics();
@@ -347,6 +440,7 @@ int main(int argc, char **argv){
     test_volume();
     test_registration();
     test_measurement();
+    test_flow_and_contours();
 
     if(argc == 2 && !strcmp(argv[1], "--bench")){
         bench_history();

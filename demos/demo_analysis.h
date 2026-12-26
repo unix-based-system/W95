@@ -21,6 +21,9 @@ typedef struct{
     double last;
     float frequency;
     bool trace;
+    bool sparse;
+    bool normalize;
+    float radius;
 #ifndef W95_NO_SCENE3
     int mode;
     float position;
@@ -84,6 +87,7 @@ static void demo_analysis_stream(s_demo_analysis *state){
 
 static void demo_analysis_init(s_demo_analysis *state){
     state->frequency = 22;
+    state->radius = .57f;
     state->shift = .45f;
     state->noise = .35f;
     state->history = (s_w95_history_buffer){.data = state->buffer, .rows = 96, .channels = 64};
@@ -464,6 +468,85 @@ static void demo_analysis_alignment(s_w95 *ctx, s_demo_analysis *state){
 
 /*========================================================================*/
 
+static bool demo_analysis_velocity(void *user, s_w95_point3 p, double time, s_w95_point3 *v){
+    (void)user;
+    *v = (s_w95_point3){-p.y, p.x, .1 * cos(time)};
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void demo_analysis_level(double value, char *text, size_t size, void *user){
+    (void)user;
+    snprintf(text, size, "%.2f", value);
+}
+
+/*========================================================================*/
+
+static bool demo_analysis_segment(void *user, s_w95_range band, const s_w95_point *points, size_t count){
+    double *length = user;
+    (void)band;
+    *length += w95_path_measure(points, count, false);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void demo_analysis_flow(s_w95 *ctx, s_demo_analysis *state){
+    if(demo_row_begin(ctx, "Field controls")){
+        w95_checkbox(ctx, "Normalize", &state->normalize);
+        w95_checkbox(ctx, "Sparse", &state->sparse);
+        w95_label(ctx, "Seed radius");
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
+        w95_slider(ctx, "##Radius", &state->radius, .25f, .85f);
+        w95_end_container(ctx);
+    }
+
+    double x[289], y[289], u[289], v[289], speed[289];
+    double tx[161], ty[161];
+    double levels[] = {.15, state->radius, .95};
+    s_w95_point3 path[161];
+    s_w95_flow flow = {.velocity = demo_analysis_velocity, .step = .04};
+    size_t count = w95_flow_trace(flow, (s_w95_point3){state->radius, 0, 0}, path, NULL, 161);
+
+    for(size_t i = 0; i < count; ++i){
+        tx[i] = path[i].x;
+        ty[i] = path[i].y;
+    }
+
+    for(int i = 0; i < 289; ++i){
+        x[i] = (i % 17 - 8) * .125;
+        y[i] = (i / 17 - 8) * .125;
+        u[i] = -y[i];
+        v[i] = x[i];
+        speed[i] = hypot(u[i], v[i]);
+    }
+
+    s_w95_color_scale scale = {.range = {0, 1.4}, .map = w95_colormap(W95_MAP_TURBO)};
+    s_w95_contours field = {.grid = {.rows = 17, .cols = 17, .x = w95_values(x, 289), .y = w95_values(y, 289), .curvilinear = true},
+        .nodes = w95_values(speed, 289), .levels = w95_values(levels, 3)};
+    double length = 0;
+    w95_contour_geometry(field, demo_analysis_segment, &length);
+    demo_analysis_fill(ctx);
+
+    if(w95_plot_begin(ctx, "Rotational field", W95_PLOT_CROSSHAIR | W95_PLOT_COORDS | W95_PLOT_EQUAL)){
+        w95_plot_quiver_ex(ctx, (s_w95_series){.label = "Velocity", .scale = &scale}, w95_xy(x, y, 289),
+                           w95_values(u, 289), w95_values(v, 289), .1, state->sparse ? 2 : 1, state->normalize);
+        w95_plot_series(ctx, W95_LINE, (s_w95_series){.label = "Particle", .thickness = 2}, w95_xy(tx, ty, count), (s_w95_plot_options){0});
+        w95_plot_contour_ex(ctx, (s_w95_series){.label = "Speed", .pattern = W95_PATTERN_DASH},
+                            field, (s_w95_value_labels){.format = demo_analysis_level});
+        w95_plot_end(ctx);
+    }
+
+    char status[160];
+    snprintf(status, sizeof(status), "Projected particle trajectory    160 steps of 0.04 s    Total isoline length %.3f", length);
+    w95_status(ctx, status);
+}
+
+/*========================================================================*/
+
 static void demo_analysis(s_w95 *ctx){
     static const char *const pages[] = {"Process control", "Regression and Q-Q", "Streaming waterfall",
 #ifndef W95_NO_SCENE3
@@ -472,6 +555,7 @@ static void demo_analysis(s_w95 *ctx){
 #ifndef W95_NO_RESAMPLE
         "Image registration",
 #endif
+        "Flow and isolines"
     };
     s_demo_analysis *state = &GLOB_ANALYSIS;
 
@@ -501,6 +585,8 @@ static void demo_analysis(s_w95 *ctx){
     }else if(page-- == 0){
         demo_analysis_alignment(ctx, state);
 #endif
+    }else{
+        demo_analysis_flow(ctx, state);
     }
 }
 #endif
