@@ -2445,6 +2445,28 @@ typedef bool (*w95_property_fn)(s_w95 *ctx, int index, bool reset, void *user);
 //<----- a row with expanded is a category. the editor receives the original property index and a reset request.
 bool w95_property_inspector(s_w95 *ctx, const char *label, const s_w95_property *rows, int count, int *name_width, w95_property_fn edit, void *user);
 
+#ifndef W95_NO_APPLICATION
+typedef struct s_w95_history s_w95_history;
+
+typedef void (*w95_history_apply_fn)(void *user, bool redo);
+
+typedef void (*w95_history_free_fn)(void *user);
+
+//<----- push executes the operation. only a successful push transfers ownership to history.
+s_w95_history *w95_history_create(size_t limit, const s_w95_allocator *allocator);
+void w95_history_destroy(s_w95_history *history);
+void w95_history_clear(s_w95_history *history);
+bool w95_history_begin(s_w95_history *history, const char *description);
+bool w95_history_end(s_w95_history *history, bool commit);
+bool w95_history_push(s_w95_history *history, const char *description, w95_history_apply_fn apply, w95_history_free_fn release, void *user);
+bool w95_history_set(s_w95_history *history, const char *description, void *target, const void *value, size_t bytes);
+bool w95_history_undo(s_w95_history *history);
+bool w95_history_redo(s_w95_history *history);
+size_t w95_history_count(const s_w95_history *history);
+size_t w95_history_position(const s_w95_history *history);
+const char *w95_history_description(const s_w95_history *history, size_t index);
+#endif
+
 /*========================================================================*/
 
 //<----- plot axes, series submission and interaction
@@ -32562,6 +32584,290 @@ bool w95_property_inspector(s_w95 *ctx, const char *label, const s_w95_property 
 
     return changed;
 }
+
+#ifndef W95_NO_APPLICATION
+typedef struct s_w95_operation{
+    struct s_w95_operation *next;
+    struct s_w95_operation *previous;
+    w95_history_apply_fn apply;
+    w95_history_free_fn release;
+    void *user;
+    size_t bytes;
+    unsigned char data[];
+} s_w95_operation;
+
+typedef struct{
+    s_w95_operation *first;
+    s_w95_operation *last;
+    char description[96];
+} s_w95_transaction;
+
+struct s_w95_history{
+    s_w95_allocator allocator;
+    size_t limit;
+    size_t count;
+    size_t position;
+    bool grouping;
+    bool busy;
+    s_w95_transaction pending;
+    s_w95_transaction entries[];
+};
+
+/*========================================================================*/
+
+s_w95_history *w95_history_create(size_t limit, const s_w95_allocator *allocator){
+    s_w95_allocator a = allocator ? *allocator : (s_w95_allocator){NULL, w95_default_alloc, w95_default_free};
+
+    if(!a.alloc || !a.free || !limit || limit > (SIZE_MAX - sizeof(s_w95_history)) / sizeof(s_w95_transaction)){
+        return NULL;
+    }
+
+    s_w95_history *h = a.alloc(a.user, sizeof(*h) + limit * sizeof(*h->entries));
+
+    if(h){
+        *h = (s_w95_history){.allocator = a, .limit = limit};
+    }
+
+    return h;
+}
+
+/*========================================================================*/
+
+static void w95_transaction_release(s_w95_history *h, s_w95_transaction *t){
+    s_w95_operation *op = t->first;
+
+    while(op){
+        s_w95_operation *next = op->next;
+
+        if(op->release){
+            op->release(op->user);
+        }
+
+        h->allocator.free(h->allocator.user, op);
+        op = next;
+    }
+
+    *t = (s_w95_transaction){0};
+}
+
+/*========================================================================*/
+
+static void w95_operation_apply(s_w95_operation *op, bool redo){
+    if(op->apply){
+        op->apply(op->user, redo);
+    }else{
+        memcpy(op->user, op->data + (redo ? op->bytes : 0), op->bytes);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_transaction_apply(s_w95_transaction *t, bool redo){
+    for(s_w95_operation *op = redo ? t->first : t->last; op; op = redo ? op->next : op->previous){
+        w95_operation_apply(op, redo);
+    }
+}
+
+/*========================================================================*/
+
+bool w95_history_begin(s_w95_history *h, const char *description){
+    if(!h || h->grouping || h->busy){
+        return false;
+    }
+
+    h->grouping = true;
+    snprintf(h->pending.description, sizeof(h->pending.description), "%s", description ? description : "");
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_history_end(s_w95_history *h, bool commit){
+    if(!h || !h->grouping || h->busy){
+        return false;
+    }
+
+    h->busy = true;
+    h->grouping = false;
+
+    if(!commit){
+        w95_transaction_apply(&h->pending, false);
+        w95_transaction_release(h, &h->pending);
+    }else if(h->pending.first){
+        while(h->count > h->position){
+            w95_transaction_release(h, &h->entries[--h->count]);
+        }
+
+        if(h->count == h->limit){
+            w95_transaction_release(h, h->entries);
+            --h->count;
+            memmove(h->entries, h->entries + 1, h->count * sizeof(*h->entries));
+        }
+
+        h->entries[h->count++] = h->pending;
+        h->position = h->count;
+    }
+
+    h->pending = (s_w95_transaction){0};
+    h->busy = false;
+
+    return true;
+}
+
+/*========================================================================*/
+
+void w95_history_clear(s_w95_history *h){
+    if(!h || h->busy){
+        return;
+    }
+
+    w95_history_end(h, false);
+    h->busy = true;
+
+    while(h->count){
+        w95_transaction_release(h, &h->entries[--h->count]);
+    }
+
+    h->position = 0;
+    h->busy = false;
+}
+
+/*========================================================================*/
+
+void w95_history_destroy(s_w95_history *h){
+    if(h && !h->busy){
+        w95_history_clear(h);
+        h->allocator.free(h->allocator.user, h);
+    }
+}
+
+/*========================================================================*/
+
+static void w95_history_add(s_w95_history *h, const char *description, s_w95_operation *op){
+    bool single = !h->grouping;
+
+    if(single){
+        w95_history_begin(h, description);
+    }
+
+    op->previous = h->pending.last;
+
+    if(op->previous){
+        op->previous->next = op;
+    }else{
+        h->pending.first = op;
+    }
+
+    h->pending.last = op;
+    h->busy = true;
+    w95_operation_apply(op, true);
+    h->busy = false;
+
+    if(single){
+        w95_history_end(h, true);
+    }
+}
+
+/*========================================================================*/
+
+bool w95_history_push(s_w95_history *h, const char *description, w95_history_apply_fn apply, w95_history_free_fn release, void *user){
+    if(!h || h->busy || !apply){
+        return false;
+    }
+
+    s_w95_operation *op = h->allocator.alloc(h->allocator.user, sizeof(*op));
+
+    if(!op){
+        return false;
+    }
+
+    *op = (s_w95_operation){.apply = apply, .release = release, .user = user};
+    w95_history_add(h, description, op);
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_history_set(s_w95_history *h, const char *description, void *target, const void *value, size_t bytes){
+    if(!h || h->busy || !target || !value || !bytes || bytes > (SIZE_MAX - sizeof(s_w95_operation)) / 2){
+        return false;
+    }
+    if(!memcmp(target, value, bytes)){
+        return true;
+    }
+
+    s_w95_operation *op = h->pending.last;
+
+    //<----- adjacent writes in one gesture share the initial snapshot and latest value.
+    if(op && !op->apply && op->user == target && op->bytes == bytes){
+        memcpy(op->data + bytes, value, bytes);
+        w95_operation_apply(op, true);
+
+        return true;
+    }
+
+    op = h->allocator.alloc(h->allocator.user, sizeof(*op) + 2 * bytes);
+
+    if(!op){
+        return false;
+    }
+
+    *op = (s_w95_operation){.user = target, .bytes = bytes};
+    memcpy(op->data, target, bytes);
+    memcpy(op->data + bytes, value, bytes);
+    w95_history_add(h, description, op);
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_history_undo(s_w95_history *h){
+    if(!h || h->busy || h->grouping || !h->position){
+        return false;
+    }
+
+    h->busy = true;
+    w95_transaction_apply(&h->entries[--h->position], false);
+    h->busy = false;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_history_redo(s_w95_history *h){
+    if(!h || h->busy || h->grouping || h->position == h->count){
+        return false;
+    }
+
+    h->busy = true;
+    w95_transaction_apply(&h->entries[h->position++], true);
+    h->busy = false;
+
+    return true;
+}
+
+/*========================================================================*/
+
+size_t w95_history_count(const s_w95_history *history){
+    return history ? history->count : 0;
+}
+
+/*========================================================================*/
+
+size_t w95_history_position(const s_w95_history *history){
+    return history ? history->position : 0;
+}
+
+/*========================================================================*/
+
+const char *w95_history_description(const s_w95_history *h, size_t index){
+    return h && index < h->count ? h->entries[index].description : NULL;
+}
+#endif
 
 /*========================================================================*/
 

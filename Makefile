@@ -245,3 +245,16 @@ ifeq ($(BUILD),build)
 else
 	$(error distclean only removes the default build directory)
 endif
+
+.PHONY: test-application
+$(BUILD)/test-application: tests/application.c w95.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(C99) $(CFLAGS) -UNDEBUG $< $(LDFLAGS) -lm $(LDLIBS) -o $@
+
+test-application: $(BUILD)/test-application
+	$<
+
+test: test-application
+clean: clean-application
+.PHONY: clean-application
+clean-application:
+	$(RM) $(BUILD)/test-application
