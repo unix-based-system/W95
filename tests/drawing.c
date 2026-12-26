@@ -113,6 +113,44 @@ static void gallery(s_w95 *ctx, s_w95_nodes *nodes, int width, int height, bool 
 
 /*========================================================================*/
 
+//<----- compact framebuffer references for each theme, at one and two pixels per logical pixel.
+//<----- compare mean luminance in 16 tiles to tolerate small rasterization differences.
+static void reference_pixels(s_w95_framebuffer frame, int theme, int scale){
+    static const uint8_t expected[][16] = {
+        {217, 230, 212, 220, 249, 253, 232, 248, 238, 245, 223, 235, 201, 233, 219, 211},
+        {221, 234, 216, 223, 249, 253, 234, 249, 229, 244, 226, 236, 216, 233, 225, 219},
+        {49, 42, 53, 49, 32, 33, 46, 35, 37, 35, 51, 44, 43, 33, 55, 60},
+        {46, 40, 51, 47, 32, 32, 44, 35, 38, 34, 49, 43, 39, 33, 50, 54},
+        {226, 236, 221, 227, 249, 253, 236, 249, 239, 246, 229, 238, 204, 233, 221, 214},
+        {229, 239, 223, 229, 250, 253, 238, 249, 231, 245, 232, 240, 218, 233, 227, 221},
+        {48, 36, 41, 40, 33, 30, 39, 35, 36, 32, 40, 38, 40, 32, 52, 58},
+        {44, 35, 40, 39, 33, 30, 38, 35, 37, 32, 39, 37, 37, 32, 48, 53},
+        {241, 249, 245, 245, 252, 254, 246, 249, 249, 253, 244, 248, 246, 253, 232, 225},
+        {244, 250, 245, 246, 252, 254, 247, 250, 248, 253, 246, 248, 249, 253, 236, 230}
+    };
+    int index = 2 * theme + scale - 1;
+    int width = frame.width / 4;
+    int height = frame.height / 4;
+    assert(index >= 0 && (size_t)index < sizeof(expected) / sizeof(expected[0]));
+
+    for(int i = 0; i < 16; ++i){
+        uint64_t sum = 0;
+
+        for(int y = 0; y < height; ++y){
+            const uint8_t *row = frame.pixels + frame.stride * (y + height * (i / 4)) + 4 * width * (i % 4);
+
+            for(int x = 0; x < width; ++x){
+                sum += row[4 * x] + 2u * row[4 * x + 1] + row[4 * x + 2];
+            }
+        }
+
+        int mean = (int)(sum / (4 * width * height));
+        assert(abs(mean - expected[index][i]) <= 2);
+    }
+}
+
+/*========================================================================*/
+
 static void visual(s_w95 *ctx, s_w95_software *sw, bool bench){
     s_w95_nodes *nodes = w95_nodes_create(NULL);
     assert(nodes && w95_nodes_set_node(nodes, (s_w95_node){.id = 1, .title = "Probe", .body = "Channel A", .x = 35, .y = 12}));
@@ -139,6 +177,7 @@ static void visual(s_w95 *ctx, s_w95_software *sw, bool bench){
             s_w95_draw_data draw = w95_draw_data(ctx);
             memset(pixels, 0, size * 2u);
             assert(draw.command_count > 8 && w95_software_render(sw, draw, frame, NULL, false));
+            reference_pixels(frame, theme, scale);
             size_t memory = w95_memory_used(ctx);
             int cut = frame.width / 2 + 19;
             assert(w95_software_render(sw, draw, split, &(s_w95_rect){cut, 0, frame.width - cut, frame.height}, false));
