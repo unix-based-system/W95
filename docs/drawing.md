@@ -30,3 +30,14 @@ Use a separate GUI context and software renderer for the paper. Each logical pag
 - The final boolean allows raster fallback for textured primitives including non-ASCII glyphs and dynamic fonts. False rejects such content. Each fallback uses a bounded tile of at most 8,192 × 8,192 samples in logical page units. SVG embeds PNG with alpha, requiring the PNG encoder for these tiles. PDF embeds RGB with transparency flattened against white, so use opaque images and light paper for faithful results. Exports are intended for compatible engineering drawings and reports, not exact screen reproductions. Scientific data exports should still use the original series and geometry APIs.
 
 `make test-report` checks multipage generation, text and image output, document navigation and revision invalidation. The tests use temporary files.
+
+## SVG icon reader
+
+With `W95_SVG`, call `w95_svg_draw(ctx, area, xml, w95_style(ctx)->accent)` in a frame. The final parameter supplies `currentColor`. The reader processes a null-terminated string directly. For many uses of the same icon, draw once in a separate context and replay the resulting list.
+
+The supported input subset is deliberately smaller than the exported SVG format.
+
+- The root `svg` uses centered, aspect-preserving `viewBox` scaling or numeric width and height. Groups inherit presentation attributes. Coordinates are numbers or pixel values. Transform lists accept translate, scale, rotate in degrees with optional center, and six-value matrix.
+- Geometry includes square-corner rectangles, circles, ellipses, lines, polylines, simple polygons and paths with absolute and relative M, L, H, V, Q, C and Z commands. Each contour starts with a move. Contours fill independently. Presentation attributes include fill, stroke, stroke-width, stroke-linecap, stroke-linejoin and opacity. Recognized colors are #RGB, #RRGGBB, #RRGGBBAA, black, white, currentColor and none. Opacity is applied to colors before drawing, without isolated group compositing.
+- Define a linearGradient before referencing it by local id. Use exactly two stop-color children at offsets zero and one. The default gradient box uses the local control hull with unit fractions or percentages. Use numeric coordinates for userSpaceOnUse. The path fill restrictions above apply. A clipPath may contain one integer rectangle in user space with a positive axis-aligned transform on the referencing group or shape.
+- Limits are 32 nesting levels, 32 attributes per element, 16 local definitions, 8,191 bytes per tag, and 511 input path elements. The reader accepts quoted attributes and XML comments. It has no CSS, text, image, external reference, entity, script, animation, arc or filter processing. Unknown attributes may be ignored. Unsupported elements and malformed inputs can return false after earlier shapes were drawn. Use trusted icon assets and validate the visual result. This is not a general XML validator.

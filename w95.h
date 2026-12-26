@@ -5080,6 +5080,8 @@ bool w95_draw_pdf(s_w95_software *paper, s_w95_draw_data draw, const char *path,
 
 #ifdef W95_SVG
 bool w95_draw_svg(s_w95_software *paper, s_w95_draw_data draw, const char *path, bool raster_fallback);
+//<----- bounded icon subset. xml is a nul-terminated string with no external resources.
+bool w95_svg_draw(s_w95 *ctx, s_w95_rect area, const char *xml, s_w95_color current_color);
 #endif
 
 //<----- optional platform and graphics adapters
@@ -69035,6 +69037,787 @@ bool w95_report_pdf(s_w95_software *paper, const s_w95_report *report, const cha
 
 bool w95_draw_pdf(s_w95_software *paper, s_w95_draw_data draw, const char *path, bool fallback){
     return draw.width > 0 && draw.height > 0 && draw.width <= 14400 && draw.height <= 14400 && w95_pdf_file(paper, NULL, draw, path, fallback);
+}
+
+#endif
+
+#ifdef W95_SVG
+
+typedef struct{
+    char *name;
+    char *keys[32];
+    char *values[32];
+    int count;
+    bool end;
+    bool empty;
+} s_w95_svg_tag;
+
+typedef struct{
+    char id[64];
+    bool gradient;
+    bool relative;
+    s_w95_rect rect;
+    s_w95_point start;
+    s_w95_point finish;
+    s_w95_color colors[2];
+    int stops;
+} s_w95_svg_def;
+
+typedef struct{
+    char name[24];
+    s_w95_affine matrix;
+    s_w95_brush brush;
+    s_w95_rect clip;
+    s_w95_svg_def *definition;
+    bool relative;
+} s_w95_svg_group;
+
+/*========================================================================*/
+
+static const char *w95_svg_attr(const s_w95_svg_tag *tag, const char *name){
+    for(int i = 0; i < tag->count; ++i){
+        if(!strcmp(tag->keys[i], name)){
+            return tag->values[i];
+        }
+    }
+
+    return NULL;
+}
+
+/*========================================================================*/
+
+static bool w95_svg_tag(char *text, s_w95_svg_tag *tag){
+    const char *spaces = " \r\n\t";
+    char *p = text + strspn(text, spaces);
+
+    if(*p == '/'){
+        tag->end = true;
+        ++p;
+    }
+
+    tag->name = p;
+    p += strcspn(p, " \r\n\t/");
+
+    if(p == tag->name){
+        return false;
+    }
+
+    if(*p == '/'){
+        tag->empty = true;
+        *p = 0;
+
+        return !tag->end && !p[1];
+    }
+
+    if(*p){
+        *p++ = 0;
+    }
+
+    while(*p){
+        p += strspn(p, spaces);
+
+        if(!*p){
+            break;
+        }
+        if(*p == '/'){
+            tag->empty = true;
+
+            return !tag->end && !p[1];
+        }
+        if(tag->end || tag->count >= 32){
+            return false;
+        }
+
+        tag->keys[tag->count] = p;
+        p += strcspn(p, "= \r\n\t");
+        char *end = p;
+        p += strspn(p, spaces);
+
+        if(*p != '='){
+            return false;
+        }
+
+        *end = 0;
+        ++p;
+        p += strspn(p, spaces);
+
+        if(*p != '\'' && *p != '"'){
+            return false;
+        }
+
+        char quote = *p++;
+        tag->values[tag->count++] = p;
+        p = strchr(p, quote);
+
+        if(!p){
+            return false;
+        }
+
+        *p++ = 0;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_svg_number(const char **cursor, double *out){
+    const char *p = *cursor;
+    p += strspn(p, " ,\r\n\t");
+    bool negative = *p == '-';
+
+    if(negative || *p == '+'){
+        ++p;
+    }
+
+    bool digits = false;
+    double value = 0;
+
+    while(*p >= '0' && *p <= '9'){
+        digits = true;
+        value = value * 10 + (*p++ - '0');
+    }
+
+    if(*p == '.'){
+        ++p;
+        double scale = .1;
+
+        while(*p >= '0' && *p <= '9'){
+            digits = true;
+            value += scale * (*p++ - '0');
+            scale *= .1;
+        }
+    }
+
+    if(*p == 'e' || *p == 'E'){
+        ++p;
+        bool minus = *p == '-';
+
+        if(minus || *p == '+'){
+            ++p;
+        }
+
+        if(*p < '0' || *p > '9'){
+            return false;
+        }
+
+        int exponent = 0;
+
+        while(*p >= '0' && *p <= '9'){
+            if(exponent > 30){
+                return false;
+            }
+
+            exponent = exponent * 10 + (*p++ - '0');
+        }
+
+        value *= pow(10, minus ? -exponent : exponent);
+    }
+
+    if(!digits || !(value <= 1e9)){
+        return false;
+    }
+
+    *out = negative ? -value : value;
+    *cursor = p;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static double w95_svg_value(const s_w95_svg_tag *tag, const char *name, double fallback){
+    const char *s = w95_svg_attr(tag, name);
+    double x;
+
+    if(!s){
+        return fallback;
+    }
+    if(!w95_svg_number(&s, &x)){
+        return NAN;
+    }
+
+    return !*s || !strcmp(s, "px") ? x : NAN;
+}
+
+/*========================================================================*/
+
+static double w95_svg_stop(const s_w95_svg_tag *tag, const char *name, double fallback){
+    const char *s = w95_svg_attr(tag, name);
+    double x;
+
+    if(!s){
+        return fallback;
+    }
+    if(!w95_svg_number(&s, &x)){
+        return NAN;
+    }
+
+    return !*s ? x : !strcmp(s, "%") ? x / 100 : NAN;
+}
+
+/*========================================================================*/
+
+static bool w95_svg_color(const char *s, s_w95_color current, s_w95_color *out){
+    if(!s){
+        return true;
+    }
+
+    if(!strcmp(s, "none")){
+        *out = 0;
+    }else if(!strcmp(s, "currentColor")){
+        *out = current;
+    }else if(!strcmp(s, "white")){
+        *out = UINT32_MAX;
+    }else if(!strcmp(s, "black")){
+        *out = 0x000000ffu;
+    }else if(*s == '#'){
+        size_t length = strlen(++s);
+
+        if(length != 3 && length != 6 && length != 8){
+            return false;
+        }
+
+        s_w95_color value = 0;
+
+        for(size_t i = 0; i < length; ++i){
+            char c = s[i];
+            unsigned digit;
+
+            if(c >= '0' && c <= '9'){
+                digit = (unsigned)(c - '0');
+            }else if(c >= 'A' && c <= 'F'){
+                digit = (unsigned)(c - 'A') + 10u;
+            }else if(c >= 'a' && c <= 'f'){
+                digit = (unsigned)(c - 'a') + 10u;
+            }else{
+                return false;
+            }
+
+            value = length == 3 ? (value << 8) | digit * 17u : (value << 4) | digit;
+        }
+
+        *out = length == 8 ? value : (value << 8) | 255u;
+    }else{
+        return false;
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_svg_transform(s_w95_affine *matrix, const char *s){
+    while(s && *s){
+        s += strspn(s, " ,\t\r\n");
+
+        if(!*s){
+            break;
+        }
+
+        const char *end = strchr(s, '(');
+
+        if(!end || end - s > 9){
+            return false;
+        }
+
+        char name[10] = {0};
+        memcpy(name, s, (size_t)(end - s));
+        s = end + 1;
+        double values[6] = {0};
+        int n = 0;
+
+        while(*s){
+            s += strspn(s, " ,\t\r\n");
+
+            if(*s == ')'){
+                break;
+            }
+            if(n >= 6 || !w95_svg_number(&s, &values[n++])){
+                return false;
+            }
+        }
+
+        if(*s != ')'){
+            return false;
+        }
+
+        ++s;
+        s_w95_affine local;
+
+        if(!strcmp(name, "translate") && (n == 1 || n == 2)){
+            local = w95_affine_translate(values[0], values[1]);
+        }else if(!strcmp(name, "scale") && (n == 1 || n == 2)){
+            local = w95_affine_scale(values[0], n == 1 ? values[0] : values[1]);
+        }else if(!strcmp(name, "rotate") && (n == 1 || n == 3)){
+            local = w95_affine_rotate(values[0] * .017453292519943295);
+
+            if(n == 3){
+                local = w95_affine_multiply(w95_affine_translate(values[1], values[2]), local);
+                local = w95_affine_multiply(local, w95_affine_translate(-values[1], -values[2]));
+            }
+        }else if(!strcmp(name, "matrix") && n == 6){
+            local = (s_w95_affine){values[0], values[1], values[2], values[3], values[4], values[5]};
+        }else{
+            return false;
+        }
+
+        *matrix = w95_affine_multiply(*matrix, local);
+
+        if(!w95_affine_finite(*matrix)){
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*========================================================================*/
+
+static bool w95_svg_pair(const char **cursor, s_w95_point origin, s_w95_point *point){
+    if(!w95_svg_number(cursor, &point->x) || !w95_svg_number(cursor, &point->y)){
+        return false;
+    }
+
+    point->x += origin.x;
+    point->y += origin.y;
+
+    return true;
+}
+
+/*========================================================================*/
+
+static int w95_svg_path(const char *s, s_w95_path_part *parts, bool pairs, bool polygon){
+    int n = 0;
+    char op = pairs ? 'M' : 0;
+    s_w95_point here = {0}, start = {0};
+
+    while(s && *s){
+        s += strspn(s, " \t\r\n,");
+
+        if(!*s){
+            break;
+        }
+        if(n >= 511){
+            return 0;
+        }
+
+        if(!pairs && strchr("MmLlHhVvQqCcZz", *s)){
+            op = *s++;
+        }
+
+        bool relative = op >= 'a' && op <= 'z';
+        s_w95_point origin = relative ? here : (s_w95_point){0};
+        s_w95_path_part part = {0};
+
+        switch(relative ? op - 'a' + 'A' : op){
+            case 'Z':
+                part.verb = W95_PATH_CLOSE;
+                here = start;
+                op = 0;
+                break;
+            case 'H':
+            case 'V':{
+                bool horizontal = op == 'H' || op == 'h';
+                double x;
+
+                if(!w95_svg_number(&s, &x)){
+                    return 0;
+                }
+
+                part.verb = W95_PATH_LINE;
+                part.end = horizontal ? (s_w95_point){origin.x + x, here.y} : (s_w95_point){here.x, origin.y + x};
+                here = part.end;
+                break;
+            }
+            case 'M':
+            case 'L':
+            case 'C':
+            case 'Q':{
+                bool curve = op == 'C' || op == 'c';
+                bool quadratic = op == 'Q' || op == 'q';
+                bool move = op == 'M' || op == 'm';
+
+                if((curve || quadratic) && !w95_svg_pair(&s, origin, &part.first)){
+                    return 0;
+                }
+                if(curve && !w95_svg_pair(&s, origin, &part.second)){
+                    return 0;
+                }
+                if(!w95_svg_pair(&s, origin, &part.end)){
+                    return 0;
+                }
+
+                here = part.end;
+                part.verb = move ? W95_PATH_MOVE : curve ? W95_PATH_CUBIC : quadratic ? W95_PATH_QUADRATIC : W95_PATH_LINE;
+
+                if(move){
+                    start = here;
+                    op = relative ? 'l' : 'L';
+                }
+
+                break;
+            }
+            default: return 0;
+        }
+
+        parts[n++] = part;
+    }
+
+    if(n && polygon){
+        parts[n++] = (s_w95_path_part){.verb = W95_PATH_CLOSE};
+    }
+
+    return n;
+}
+
+/*========================================================================*/
+
+static bool w95_svg_shape(s_w95 *ctx, const s_w95_svg_tag *tag, const s_w95_svg_group *group){
+    s_w95_path_part parts[512];
+    const char *name = tag->name;
+    s_w95_brush brush = group->brush;
+    int count = 0;
+
+    if(!strcmp(name, "path")){
+        count = w95_svg_path(w95_svg_attr(tag, "d"), parts, false, false);
+    }else if(!strcmp(name, "polyline") || !strcmp(name, "polygon")){
+        count = w95_svg_path(w95_svg_attr(tag, "points"), parts, true, !strcmp(name, "polygon"));
+    }else if(!strcmp(name, "line")){
+        parts[0] = (s_w95_path_part){.verb = W95_PATH_MOVE, .end = {w95_svg_value(tag, "x1", 0), w95_svg_value(tag, "y1", 0)}};
+        parts[1] = (s_w95_path_part){.verb = W95_PATH_LINE, .end = {w95_svg_value(tag, "x2", 0), w95_svg_value(tag, "y2", 0)}};
+        count = 2;
+    }else if(!strcmp(name, "rect")){
+        double x = w95_svg_value(tag, "x", 0);
+        double y = w95_svg_value(tag, "y", 0);
+        double w = w95_svg_value(tag, "width", 0);
+        double h = w95_svg_value(tag, "height", 0);
+
+        if(!(w > 0 && h > 0)){
+            return false;
+        }
+
+        parts[0] = (s_w95_path_part){.verb = W95_PATH_MOVE, .end = {x, y}};
+        parts[1] = (s_w95_path_part){.verb = W95_PATH_LINE, .end = {x + w, y}};
+        parts[2] = (s_w95_path_part){.verb = W95_PATH_LINE, .end = {x + w, y + h}};
+        parts[3] = (s_w95_path_part){.verb = W95_PATH_LINE, .end = {x, y + h}};
+        parts[4] = (s_w95_path_part){.verb = W95_PATH_CLOSE};
+        count = 5;
+    }else if(!strcmp(name, "circle") || !strcmp(name, "ellipse")){
+        double x = w95_svg_value(tag, "cx", 0);
+        double y = w95_svg_value(tag, "cy", 0);
+        double r = w95_svg_value(tag, "r", 0);
+        double u = w95_svg_value(tag, "rx", r);
+        double v = w95_svg_value(tag, "ry", r);
+
+        if(!(u > 0 && v > 0)){
+            return false;
+        }
+
+        double a = .5522847498307936 * u;
+        double b = .5522847498307936 * v;
+        parts[0] = (s_w95_path_part){.verb = W95_PATH_MOVE, .end = {x + u, y}};
+        parts[1] = (s_w95_path_part){W95_PATH_CUBIC, {x, y + v}, {x + u, y + b}, {x + a, y + v}};
+        parts[2] = (s_w95_path_part){W95_PATH_CUBIC, {x - u, y}, {x - a, y + v}, {x - u, y + b}};
+        parts[3] = (s_w95_path_part){W95_PATH_CUBIC, {x, y - v}, {x - u, y - b}, {x - a, y - v}};
+        parts[4] = (s_w95_path_part){W95_PATH_CUBIC, {x + u, y}, {x + a, y - v}, {x + u, y - b}};
+        parts[5] = (s_w95_path_part){.verb = W95_PATH_CLOSE};
+        count = 6;
+    }
+
+    if(!count){
+        return false;
+    }
+
+    if(group->relative){
+        //<----- use the control hull for a conservative local gradient box.
+        s_w95_point low = parts[0].end;
+        s_w95_point high = low;
+
+        for(int i = 0; i < count; ++i){
+            const s_w95_path_part *p = &parts[i];
+            s_w95_point points[] = {p->end, p->first, p->second};
+            int n = p->verb == W95_PATH_CLOSE ? 0 : p->verb == W95_PATH_CUBIC ? 3 : p->verb == W95_PATH_QUADRATIC ? 2 : 1;
+
+            for(int j = 0; j < n; ++j){
+                low.x = fmin(low.x, points[j].x);
+                low.y = fmin(low.y, points[j].y);
+                high.x = fmax(high.x, points[j].x);
+                high.y = fmax(high.y, points[j].y);
+            }
+        }
+
+        s_w95_affine box = {.a = high.x - low.x, .d = high.y - low.y, .x = low.x, .y = low.y};
+        brush.start = w95_affine_point(box, brush.start);
+        brush.finish = w95_affine_point(box, brush.finish);
+    }
+
+    if(!w95_push_clip(ctx, group->clip)){
+        return false;
+    }
+
+    bool ok = w95_path_draw(ctx, parts, (size_t)count, group->matrix, brush);
+    w95_pop_clip(ctx);
+
+    return ok;
+}
+
+/*========================================================================*/
+
+static const s_w95_svg_def *w95_svg_lookup(const s_w95_svg_def *defs, int count, const char *name, bool gradient){
+    if(!name || strncmp(name, "url(#", 5)){
+        return NULL;
+    }
+
+    name += 5;
+    size_t n = strlen(name);
+
+    if(!n || name[n - 1] != ')'){
+        return NULL;
+    }
+
+    for(int i = 0; i < count; ++i){
+        if(defs[i].gradient == gradient && strlen(defs[i].id) == n - 1 && !memcmp(name, defs[i].id, n - 1)){
+            return &defs[i];
+        }
+    }
+
+    return NULL;
+}
+
+/*========================================================================*/
+
+static bool w95_svg_style(s_w95_svg_group *group, const s_w95_svg_tag *tag, const s_w95_svg_def *defs, int count, s_w95_color current){
+    s_w95_brush *brush = &group->brush;
+    const char *fill = w95_svg_attr(tag, "fill");
+    const char *clip = w95_svg_attr(tag, "clip-path");
+    const char *cap = w95_svg_attr(tag, "stroke-linecap");
+    const char *join = w95_svg_attr(tag, "stroke-linejoin");
+    const s_w95_svg_def *gradient = w95_svg_lookup(defs, count, fill, true);
+
+    if(!w95_svg_transform(&group->matrix, w95_svg_attr(tag, "transform")) || !w95_svg_color(w95_svg_attr(tag, "stroke"), current, &brush->stroke)){
+        return false;
+    }
+
+    if(gradient){
+        if(gradient->stops != 2){
+            return false;
+        }
+
+        group->relative = gradient->relative;
+        brush->fill = gradient->colors[0];
+        brush->end = gradient->colors[1];
+        brush->start = gradient->start;
+        brush->finish = gradient->finish;
+    }else if(fill){
+        if(!w95_svg_color(fill, current, &brush->fill)){
+            return false;
+        }
+
+        group->relative = false;
+        brush->finish = brush->start;
+    }
+
+    if(clip){
+        const s_w95_svg_def *def = w95_svg_lookup(defs, count, clip, false);
+        s_w95_affine t = group->matrix;
+
+        if(!def || t.b || t.c || !(t.a > 0 && t.d > 0)){
+            return false;
+        }
+
+        s_w95_rect r = def->rect;
+        s_w95_point a = w95_affine_point(t, (s_w95_point){r.x, r.y});
+        s_w95_point b = w95_affine_point(t, (s_w95_point){(double)r.x + r.w, (double)r.y + r.h});
+
+        if(!w95_finite2(a) || !w95_finite2(b) || fabs(a.x) > 1e9 || fabs(a.y) > 1e9 || fabs(b.x) > 1e9 || fabs(b.y) > 1e9){
+            return false;
+        }
+
+        s_w95_rect rect = {(int)floor(a.x), (int)floor(a.y), (int)ceil(b.x) - (int)floor(a.x), (int)ceil(b.y) - (int)floor(a.y)};
+        group->clip = w95_intersection(group->clip, rect);
+    }
+
+    if(cap){
+        brush->cap = !strcmp(cap, "round") ? W95_CAP_ROUND : !strcmp(cap, "square") ? W95_CAP_SQUARE : W95_CAP_BUTT;
+    }
+
+    if(join){
+        brush->join = !strcmp(join, "round") ? W95_JOIN_ROUND : !strcmp(join, "bevel") ? W95_JOIN_BEVEL : W95_JOIN_MITER;
+    }
+
+    double width = w95_svg_value(tag, "stroke-width", brush->width);
+    double opacity = w95_svg_value(tag, "opacity", 1);
+
+    if(!(width >= 0) || !(opacity >= 0 && opacity <= 1)){
+        return false;
+    }
+
+    if(!width){
+        brush->stroke = 0;
+    }
+
+    brush->width = (float)width;
+    brush->fill = (brush->fill & ~255u) | (unsigned)((brush->fill & 255u) * opacity);
+    brush->end = (brush->end & ~255u) | (unsigned)((brush->end & 255u) * opacity);
+    brush->stroke = (brush->stroke & ~255u) | (unsigned)((brush->stroke & 255u) * opacity);
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_svg_draw(s_w95 *ctx, s_w95_rect area, const char *xml, s_w95_color current){
+    if(!ctx || !ctx->in_frame || !xml || area.w <= 0 || area.h <= 0){
+        return false;
+    }
+
+    s_w95_svg_group stack[33] = {0};
+    s_w95_svg_def defs[16] = {0};
+    int depth = 0, count = 0;
+    bool root = false;
+    stack[0].matrix = w95_affine_identity();
+    stack[0].brush = (s_w95_brush){.fill = 0x000000ffu, .width = 1, .join = W95_JOIN_MITER};
+    stack[0].clip = area;
+
+    while(*xml){
+        xml += strspn(xml, " \r\n\t");
+
+        if(!*xml){
+            break;
+        }
+        if(*xml++ != '<'){
+            return false;
+        }
+
+        if(!strncmp(xml, "!--", 3)){
+            const char *end = strstr(xml + 3, "-->");
+
+            if(!end){
+                return false;
+            }
+
+            xml = end + 3;
+
+            continue;
+        }
+
+        const char *end = strchr(xml, '>');
+        char text[8192];
+
+        if(!end || end - xml >= (ptrdiff_t)sizeof(text)){
+            return false;
+        }
+
+        size_t length = (size_t)(end - xml);
+        memcpy(text, xml, length);
+        text[length] = 0;
+        xml = end + 1;
+
+        if(!strncmp(text, "?xml", 4) && !root){
+            continue;
+        }
+
+        s_w95_svg_tag tag = {0};
+
+        if(!w95_svg_tag(text, &tag)){
+            return false;
+        }
+
+        if(tag.end){
+            if(!depth || strcmp(stack[depth].name, tag.name)){
+                return false;
+            }
+
+            --depth;
+
+            continue;
+        }
+
+        s_w95_svg_group item = stack[depth];
+
+        if(depth >= 32 || strlen(tag.name) >= sizeof(item.name)){
+            return false;
+        }
+
+        strcpy(item.name, tag.name);
+
+        if(!depth){
+            if(root || strcmp(tag.name, "svg")){
+                return false;
+            }
+
+            root = true;
+            const char *box = w95_svg_attr(&tag, "viewBox");
+            double x = 0, y = 0;
+            double width = w95_svg_value(&tag, "width", area.w);
+            double height = w95_svg_value(&tag, "height", area.h);
+
+            if(box && (!w95_svg_number(&box, &x) || !w95_svg_number(&box, &y) || !w95_svg_number(&box, &width) || !w95_svg_number(&box, &height))){
+                return false;
+            }
+            if(!(width > 0 && height > 0)){
+                return false;
+            }
+
+            double k = fmin(area.w / width, area.h / height);
+            item.matrix = (s_w95_affine){.a = k, .d = k, .x = area.x + (area.w - k * width) / 2 - k * x, .y = area.y + (area.h - k * height) / 2 - k * y};
+        }
+
+        if(!strcmp(tag.name, "linearGradient") || !strcmp(tag.name, "clipPath")){
+            const char *id = w95_svg_attr(&tag, "id");
+
+            if(!id || !*id || strlen(id) >= sizeof(defs[0].id) || count >= 16){
+                return false;
+            }
+
+            item.definition = &defs[count++];
+            strcpy(item.definition->id, id);
+            item.definition->gradient = !strcmp(tag.name, "linearGradient");
+            const char *units = w95_svg_attr(&tag, "gradientUnits");
+            item.definition->relative = !units || !strcmp(units, "objectBoundingBox");
+            item.definition->start = (s_w95_point){w95_svg_stop(&tag, "x1", 0), w95_svg_stop(&tag, "y1", 0)};
+            item.definition->finish = (s_w95_point){w95_svg_stop(&tag, "x2", 1), w95_svg_stop(&tag, "y2", 0)};
+
+            if(!w95_finite2(item.definition->start) || !w95_finite2(item.definition->finish)){
+                return false;
+            }
+        }else if(item.definition && item.definition->gradient){
+            s_w95_svg_def *def = item.definition;
+            const char *color = w95_svg_attr(&tag, "stop-color");
+
+            double offset = w95_svg_stop(&tag, "offset", def->stops);
+
+            if(strcmp(tag.name, "stop") || def->stops >= 2 || !color || offset != def->stops || !w95_svg_color(color, current, &def->colors[def->stops])){
+                return false;
+            }
+
+            ++def->stops;
+        }else if(item.definition){
+            double x = w95_svg_value(&tag, "x", 0), y = w95_svg_value(&tag, "y", 0);
+            double w = w95_svg_value(&tag, "width", 0), h = w95_svg_value(&tag, "height", 0);
+
+            if(strcmp(tag.name, "rect") || !isfinite(x) || !isfinite(y) || !(w > 0 && h > 0)){
+                return false;
+            }
+
+            item.definition->rect = (s_w95_rect){(int)x, (int)y, (int)w, (int)h};
+        }else{
+            if(!w95_svg_style(&item, &tag, defs, count, current)){
+                return false;
+            }
+
+            if(depth && strcmp(tag.name, "g") && strcmp(tag.name, "defs") && !w95_svg_shape(ctx, &tag, &item)){
+                return false;
+            }
+        }
+
+        if(!tag.empty){
+            stack[++depth] = item;
+        }
+    }
+
+    return root && !depth && !ctx->error;
 }
 
 #endif

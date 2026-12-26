@@ -46,6 +46,15 @@ static bool demo_drawing_compose(s_w95 *page, int index, s_w95_rect body, void *
     }
 
     if(index){
+        static const char icon[] =
+            "<svg viewBox='0 0 64 48'><g fill='none' stroke='currentColor' stroke-width='3' stroke-linejoin='round'>"
+            "<rect x='9' y='6' width='46' height='36'/><path d='M9 17H55 M24 6V42 M34 30l5 5 9-11'/>"
+            "</g></svg>";
+
+        if(!w95_svg_draw(page, (s_w95_rect){x + body.w - 76, y + 6, 60, 44}, icon, style->accent)){
+            return false;
+        }
+
         char measurements[6][32];
         const char *cells[14] = {"Time (ms)", "Response (V)"};
 
