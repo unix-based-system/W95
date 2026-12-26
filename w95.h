@@ -525,6 +525,7 @@ typedef enum{
     W95_STYLE_ICON_FONT_SIZE,
     W95_STYLE_ICON_LINE_HEIGHT,
     W95_STYLE_ICON_SPACING,
+    W95_STYLE_REDUCE_MOTION,
     W95_STYLE_COUNT
 } e_w95_style_key;
 
@@ -712,6 +713,7 @@ typedef struct{
     s_w95_color series[8];
     s_w95_typeface type[W95_TYPE_COUNT];
     s_w95_skin skin[W95_SKIN_COUNT];
+    bool reduce_motion;
 } s_w95_style;
 
 typedef struct{
@@ -2257,6 +2259,70 @@ typedef struct{
 //<----- an optional boundary callback supplies cumulative pixel offsets for variable heights.
 bool w95_virtual_list(s_w95 *ctx, const char *label, int count, int row_height, int *selected, uint8_t *selection, w95_icon_fn item, w95_row_offset_fn offset, void *user);
 bool w95_checklist(s_w95 *ctx, const char *label, s_w95_check_item *items, int count, int *selected, uint8_t *selection);
+
+#ifndef W95_NO_STUDIO
+
+typedef enum{
+    W95_EASE_LINEAR,
+    W95_EASE_IN,
+    W95_EASE_OUT,
+    W95_EASE_IN_OUT
+} e_w95_ease;
+
+typedef struct{
+    double from;
+    double target;
+    double start;
+    double duration;
+    e_w95_ease ease;
+    bool initialized;
+    bool running;
+} s_w95_transition;
+
+//<----- zero-initialize each channel. the first submission sets the value immediately.
+double w95_transition(const s_w95 *ctx, s_w95_transition *channel, double target, double seconds, e_w95_ease ease);
+s_w95_color w95_transition_color(s_w95_color from, s_w95_color to, double fraction);
+bool w95_segments(s_w95 *ctx, const char *label, const char *const *items, int count, int *selected, bool vertical);
+bool w95_multi_combo(s_w95 *ctx, const char *label, s_w95_check_item *items, int count, int *current);
+bool w95_responsive_grid(s_w95 *ctx, int minimum_width, int max_columns);
+void w95_metric_card(s_w95 *ctx, const char *heading, const char *value, const char *caption);
+void w95_skeleton(s_w95 *ctx, float fraction);
+
+typedef struct{
+    const char *text;
+    double until;
+    bool read;
+} s_w95_notice;
+
+//<----- the host owns the messages. a zero deadline keeps a toast visible until read.
+bool w95_toasts(s_w95 *ctx, const s_w95_notice *notices, int count, int limit);
+bool w95_notification_center(s_w95 *ctx, const char *label, s_w95_notice *notices, int count, int *selected);
+
+typedef bool (*w95_wizard_validate_fn)(int step, void *user);
+
+typedef struct{
+    const char *title;
+    bool hidden;
+    bool optional;
+    w95_section_fn content;
+    w95_wizard_validate_fn validate;
+} s_w95_wizard_step;
+
+typedef enum{
+    W95_WIZARD_IDLE,
+    W95_WIZARD_BACK,
+    W95_WIZARD_NEXT,
+    W95_WIZARD_SKIP,
+    W95_WIZARD_FINISH,
+    W95_WIZARD_CANCEL,
+    W95_WIZARD_INVALID
+} e_w95_wizard_result;
+
+//<----- save the active source index with the application's draft values to resume.
+e_w95_wizard_result w95_wizard_move(const s_w95_wizard_step *steps, int count, int *current, e_w95_wizard_result request, void *user);
+e_w95_wizard_result w95_wizard(s_w95 *ctx, const char *label, const s_w95_wizard_step *steps, int count, int *current, void *user);
+
+#endif
 
 typedef struct s_w95_sheet s_w95_sheet;
 
@@ -10784,6 +10850,7 @@ static const s_w95_property_entry w95_properties[W95_STYLE_COUNT] = {
     [W95_STYLE_SCROLLBAR_MODE] = {{"scrollbar_mode", "Appearance", W95_STYLE_INT, 0, W95_SCROLL_SLIM}, offsetof(s_w95_style, scrollbar_mode)},
     [W95_STYLE_TITLE_MODE] = {{"title_mode", "Appearance", W95_STYLE_INT, 0, W95_TITLE_CENTER}, offsetof(s_w95_style, title_mode)},
     [W95_STYLE_TAB_MODE] = {{"tab_mode", "Appearance", W95_STYLE_INT, 0, 1}, offsetof(s_w95_style, tab_mode)},
+    [W95_STYLE_REDUCE_MOTION] = {{"reduce_motion", "Appearance", W95_STYLE_BOOL, 0, 1}, offsetof(s_w95_style, reduce_motion)},
     [W95_STYLE_GRADIENTS] = {{"gradients", "Appearance", W95_STYLE_BOOL, 0, 1}, offsetof(s_w95_style, gradients)},
     [W95_STYLE_DARK_PALETTE] = {{"dark_palette", "Appearance", W95_STYLE_BOOL, 0, 1}, offsetof(s_w95_style, dark_palette)},
     [W95_STYLE_WINDOW_OVERFLOW] = {{"window_overflow", "Appearance", W95_STYLE_BOOL, 0, 1}, offsetof(s_w95_style, window_overflow)},
@@ -21629,6 +21696,19 @@ static void w95_combo_paint(s_w95 *ctx, s_w95_skin_item item){
 
 /*========================================================================*/
 
+static void w95_combo_frame(s_w95 *ctx, s_w95_skin_item item){
+    item.secondary = w95_inset(item.bounds, 2);
+    int arrow_w = w95_min(item.secondary.w, ctx->style.scrollbar);
+    item.secondary.w -= arrow_w;
+    item.part = (s_w95_rect){item.secondary.x + item.secondary.w, item.secondary.y, arrow_w, item.secondary.h};
+
+    if(!ctx->style.skin[item.kind].draw || !w95_skin_draw(ctx, item)){
+        w95_combo_paint(ctx, item);
+    }
+}
+
+/*========================================================================*/
+
 bool w95_bitmap_combo(s_w95 *ctx, const char *label, const char *const *items, const s_w95_image *images, int count, int *selected){
     if(!ctx || count < 0 || (count && !items) || !selected || !w95_push_id(ctx, label)){
         return false;
@@ -21673,14 +21753,7 @@ bool w95_bitmap_combo(s_w95 *ctx, const char *label, const char *const *items, c
     item.bounds = r;
     item.action = a;
     item.selected = open;
-    item.secondary = w95_inset(r, 2);
-    int arrow_w = w95_min(item.secondary.w, ctx->style.scrollbar);
-    item.secondary.w -= arrow_w;
-    item.part = (s_w95_rect){item.secondary.x + item.secondary.w, item.secondary.y, arrow_w, item.secondary.h};
-
-    if(!ctx->style.skin[item.kind].draw || !w95_skin_draw(ctx, item)){
-        w95_combo_paint(ctx, item);
-    }
+    w95_combo_frame(ctx, item);
 
     s_w95_rect popup;
 
@@ -34485,7 +34558,7 @@ void w95_activity(s_w95 *ctx, double steps_per_second){
     r = w95_inset(r, 3);
     int chunk = w95_max(3, r.h * 2 / 3), stride = chunk + 2;
     int count = r.w / stride + 1;
-    double phase = steps_per_second * ctx->input.time;
+    double phase = ctx->style.reduce_motion ? 0.0 : steps_per_second * ctx->input.time;
     int first = isfinite(phase) && phase > 0 ? (int)fmod(phase, count + 3.0) - 2 : 0;
 
     for(int i = 0; i < 3; ++i){
@@ -34497,6 +34570,401 @@ void w95_activity(s_w95 *ctx, double steps_per_second){
         }
     }
 }
+
+#ifndef W95_NO_STUDIO
+
+/*========================================================================*/
+
+double w95_transition(const s_w95 *ctx, s_w95_transition *channel, double target, double seconds, e_w95_ease ease){
+    if(!ctx || !channel || !isfinite(target)){
+        return target;
+    }
+
+    double time = ctx->input.time;
+
+    if(!channel->initialized || ctx->style.reduce_motion || seconds <= 0 || !isfinite(seconds) || !isfinite(time) || time < channel->start){
+        *channel = (s_w95_transition){.from = target, .target = target, .initialized = true};
+
+        return target;
+    }
+
+    double value = channel->target;
+
+    if(channel->running){
+        double t = (time - channel->start) / channel->duration;
+        channel->running = t < 1;
+
+        if(channel->running){
+            if(channel->ease == W95_EASE_IN){
+                t *= t;
+            }else if(channel->ease == W95_EASE_OUT){
+                t *= 2 - t;
+            }else if(channel->ease == W95_EASE_IN_OUT){
+                t *= t * (3 - 2 * t);
+            }
+
+            value = (1 - t) * channel->from + t * channel->target;
+        }
+    }
+
+    if(target != channel->target){
+        *channel = (s_w95_transition){value, target, time, seconds, ease, true, value != target};
+    }
+
+    return value;
+}
+
+/*========================================================================*/
+
+s_w95_color w95_transition_color(s_w95_color from, s_w95_color to, double fraction){
+    return w95_tint_mix(from, to, (float)fmax(0, fmin(1, fraction)));
+}
+
+/*========================================================================*/
+
+static bool w95_studio_row(s_w95 *ctx, const char *label){
+    w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING, .y = {.preferred = w95_control_height(ctx), .policy = W95_SIZE_FIXED}});
+
+    if(!w95_panel_begin(ctx, label, 0)){
+        return false;
+    }
+
+    w95_layout_box(ctx, W95_LAYOUT_HBOX);
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_segments(s_w95 *ctx, const char *label, const char *const *items, int count, int *selected, bool vertical){
+    if(!ctx || !label || !items || count < 1 || !selected){
+        return false;
+    }
+    if(!(vertical ? w95_panel_begin(ctx, label, 0) : w95_studio_row(ctx, label))){
+        return false;
+    }
+
+    int old = *selected;
+    w95_layout_spacing(w95_layout_tree_current(ctx), 0, 0);
+
+    for(int i = 0; i < count; ++i){
+        bool on = i == *selected;
+        w95_layout_next_hint(ctx, (s_w95_layout_hint){.x.policy = W95_SIZE_EXPANDING});
+        bool pressed = w95_toggle(ctx, items[i] ? items[i] : "", &on);
+        s_w95_id id = w95_last_widget_id(ctx);
+
+        if(w95_focus_registered(ctx, id)){
+            ctx->focus_list[ctx->focus_count - 1u].group = (s_w95_id)(uintptr_t)selected;
+        }
+
+        if(pressed || (ctx->radio_target == id && w95_widget_is_focused(ctx, id))){
+            *selected = i;
+        }
+    }
+
+    w95_end_container(ctx);
+
+    return *selected != old;
+}
+
+/*========================================================================*/
+
+bool w95_multi_combo(s_w95 *ctx, const char *label, s_w95_check_item *items, int count, int *current){
+    if(!ctx || !items || count <= 0 || !current || !label || !w95_push_id(ctx, label)){
+        return false;
+    }
+
+    int checked = 0;
+
+    for(int i = 0; i < count; ++i){
+        checked += items[i].check != 0;
+    }
+
+    char caption[64];
+    snprintf(caption, sizeof(caption), "%d / %d", checked, count);
+    s_w95_skin_item item = {.kind = W95_SKIN_COMBO, .id = w95_id(ctx, "filter"), .text = caption, .text_bytes = strlen(caption), .action.disabled = ctx->disabled};
+    s_w95_pair size = w95_skin_measure(ctx, item, 0, w95_control_height(ctx));
+    item.bounds = w95_place(ctx, size.x, size.y);
+    item.action = w95_interact(ctx, item.id, item.bounds, true);
+    item.selected = w95_popup_is_open(ctx, item.id);
+
+    if(item.selected && item.action.disabled){
+        w95_popup_close(ctx);
+        item.selected = false;
+    }else if(!item.selected && item.action.clicked){
+        w95_popup_open(ctx, item.id);
+        item.selected = w95_popup_is_open(ctx, item.id);
+        ctx->input.key[W95_KEY_ENTER] = ctx->input.key[W95_KEY_SPACE] = false;
+    }
+
+    w95_combo_frame(ctx, item);
+
+    s_w95_rect popup;
+    bool changed = false;
+
+    if(item.selected && w95_popup_begin(ctx, item.id, item.bounds, item.bounds.w, w95_list_popup_height(ctx, w95_min(count, 8)), &popup)){
+        s_w95_list_navigation nav = {.focus = ctx->focus_owner != item.id || !ctx->focus};
+        changed = w95_virtual_rows(ctx, "choices", popup, count, current, NULL, items, NULL, (s_w95_row_geometry){0}, &nav);
+        w95_popup_end(ctx);
+
+        if(ctx->input.key[W95_KEY_ENTER]){
+            ctx->input.key[W95_KEY_ENTER] = false;
+            w95_popup_close(ctx);
+        }
+    }
+
+    w95_pop_id(ctx);
+
+    return changed;
+}
+
+/*========================================================================*/
+
+bool w95_responsive_grid(s_w95 *ctx, int minimum_width, int max_columns){
+    if(!ctx || minimum_width <= 0 || max_columns <= 0){
+        return false;
+    }
+
+    int64_t gap = ctx->style.spacing;
+    int cols = (int)((w95_client_rect(ctx).w + gap) / (minimum_width + gap));
+
+    return w95_layout_grid(ctx, w95_clamp(cols, 1, max_columns));
+}
+
+/*========================================================================*/
+
+void w95_metric_card(s_w95 *ctx, const char *heading, const char *value, const char *caption){
+    if(!ctx || !heading || !value){
+        return;
+    }
+
+    int pad = ctx->style.padding;
+    int row = w95_row_height(ctx);
+    int height = row * (caption ? 2 : 1) + w95_type_line(ctx, W95_TYPE_HEADING) + 2 * pad;
+    s_w95_rect r = w95_place(ctx, 0, height);
+
+    if(!w95_push_clip(ctx, r)){
+        return;
+    }
+
+    w95_frame(ctx, r, w95_ink(ctx->style.group, ctx->style.face), ctx->style.widget_radius, false);
+    r = w95_inset(r, pad);
+    s_w95_rect top = {r.x, r.y, r.w, row};
+    w95_widget_run(ctx, top, heading, strlen(heading), W95_LEFT, ctx->style.text, ctx->disabled);
+    r.y += row;
+    r.h = w95_max(0, r.h - row * (caption ? 2 : 1));
+    e_w95_type_role saved = w95_type_set(ctx, W95_TYPE_HEADING);
+    w95_widget_run(ctx, r, value, strlen(value), W95_LEFT, w95_ink(ctx->style.link, ctx->style.text), ctx->disabled);
+    w95_type_set(ctx, saved);
+
+    if(caption){
+        top.y = r.y + r.h;
+        w95_widget_run(ctx, top, caption, strlen(caption), W95_LEFT, ctx->style.text, ctx->disabled);
+    }
+
+    w95_pop_clip(ctx);
+}
+
+/*========================================================================*/
+
+void w95_skeleton(s_w95 *ctx, float fraction){
+    if(!ctx){
+        return;
+    }
+
+    s_w95_rect r = w95_place(ctx, 0, w95_font_line(ctx));
+    r.w = (int)(r.w * fmax(0.0, fmin(1.0, fraction)));
+    w95_box(ctx, r, w95_tint_mix(ctx->style.face, ctx->style.disabled, .35f), 0, 0, 0, ctx->style.widget_radius, W95_CORNER_ALL);
+}
+
+/*========================================================================*/
+
+bool w95_toasts(s_w95 *ctx, const s_w95_notice *notices, int count, int limit){
+    if(!ctx || !ctx->in_frame || !notices){
+        return false;
+    }
+
+    int height = w95_control_height(ctx);
+    int padding = ctx->style.padding;
+    s_w95_rect area = w95_inset(ctx->wm.desktop, padding);
+    int y = area.y + area.h;
+    bool visible = false;
+
+    for(int i = count; i > 0 && limit > 0 && y - area.y >= height; --i){
+        const s_w95_notice *n = &notices[i - 1];
+
+        if(n->read || !n->text || (n->until && n->until <= ctx->input.time)){
+            continue;
+        }
+
+        int width = w95_min(area.w, w95_coord((int64_t)w95_text_width(ctx, n->text) + padding * 2));
+        s_w95_rect rect = {area.x + area.w - width, y - height, width, height};
+        w95_overlay_begin(ctx, rect);
+        w95_frame(ctx, rect, ctx->style.tip, ctx->style.tooltip_radius, false);
+        w95_widget_run(ctx, w95_inset_xy(rect, padding, 0), n->text, strlen(n->text), W95_LEFT, w95_ink(ctx->style.tooltip_text, ctx->style.text), false);
+        w95_overlay_end(ctx);
+        y -= height + ctx->style.spacing;
+        --limit;
+        visible = true;
+    }
+
+    return visible;
+}
+
+/*========================================================================*/
+
+static s_w95_icon w95_notice_item(int index, void *user){
+    const s_w95_notice *notices = user;
+
+    return (s_w95_icon){.label = notices[index].text};
+}
+
+/*========================================================================*/
+
+bool w95_notification_center(s_w95 *ctx, const char *label, s_w95_notice *notices, int count, int *selected){
+    if(!ctx || !label || !notices || !selected || count < 0 || !w95_push_id(ctx, label)){
+        return false;
+    }
+
+    int unread = 0;
+
+    for(int i = 0; i < count; ++i){
+        unread += !notices[i].read;
+    }
+
+    char badge[64];
+    snprintf(badge, sizeof(badge), "%d unread", unread);
+    w95_label_ex(ctx, badge, W95_CENTER, ctx->style.selection_text, ctx->style.selection, false);
+    bool changed = w95_virtual_list(ctx, "messages", count, w95_row_height(ctx), selected, NULL, w95_notice_item, NULL, notices);
+
+    if(changed && *selected >= 0 && *selected < count){
+        notices[*selected].read = true;
+    }
+
+    w95_pop_id(ctx);
+
+    return changed;
+}
+
+/*========================================================================*/
+
+static int w95_wizard_find(const s_w95_wizard_step *steps, int count, int from, int direction){
+    for(int i = from; i >= 0 && i < count; i += direction){
+        if(!steps[i].hidden){
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+/*========================================================================*/
+
+e_w95_wizard_result w95_wizard_move(const s_w95_wizard_step *steps, int count, int *current, e_w95_wizard_result request, void *user){
+    if(!steps || !current || count <= 0){
+        return W95_WIZARD_INVALID;
+    }
+
+    int at = *current;
+
+    if(at < 0 || at >= count || steps[at].hidden){
+        at = w95_wizard_find(steps, count, 0, 1);
+
+        if(at < 0){
+            return W95_WIZARD_INVALID;
+        }
+
+        *current = at;
+    }
+
+    if(request == W95_WIZARD_CANCEL || request == W95_WIZARD_IDLE){
+        return request;
+    }
+    if(request != W95_WIZARD_BACK && request != W95_WIZARD_NEXT && !(request == W95_WIZARD_SKIP && steps[at].optional)){
+        return W95_WIZARD_INVALID;
+    }
+
+    if(request == W95_WIZARD_NEXT && steps[at].validate && !steps[at].validate(at, user)){
+        return W95_WIZARD_INVALID;
+    }
+
+    int dir = request == W95_WIZARD_BACK ? -1 : 1;
+    int dest = w95_wizard_find(steps, count, at + dir, dir);
+
+    if(dest < 0){
+        return dir < 0 ? W95_WIZARD_IDLE : W95_WIZARD_FINISH;
+    }
+
+    *current = dest;
+
+    return request;
+}
+
+/*========================================================================*/
+
+e_w95_wizard_result w95_wizard(s_w95 *ctx, const char *label, const s_w95_wizard_step *steps, int count, int *current, void *user){
+    if(!ctx || !label || w95_wizard_move(steps, count, current, W95_WIZARD_IDLE, user) == W95_WIZARD_INVALID){
+        return W95_WIZARD_INVALID;
+    }
+    if(!w95_panel_begin(ctx, label, 0)){
+        return W95_WIZARD_IDLE;
+    }
+
+    int at = *current;
+    int position = 0;
+    int total = 0;
+
+    for(int i = 0; i < count; ++i){
+        if(!steps[i].hidden){
+            ++total;
+            position += i <= at;
+        }
+    }
+
+    const s_w95_wizard_step *step = &steps[at];
+    w95_progress(ctx, (float)position / total);
+
+    if(w95_group_begin(ctx, step->title ? step->title : "")){
+        if(step->content){
+            step->content(ctx, at, user);
+        }
+
+        w95_group_end(ctx);
+    }
+
+    e_w95_wizard_result result = W95_WIZARD_IDLE;
+
+    if(w95_studio_row(ctx, "commands")){
+        bool disabled = ctx->disabled;
+        w95_set_disabled(ctx, disabled || position == 1);
+
+        if(w95_button(ctx, "Back")){
+            result = W95_WIZARD_BACK;
+        }
+
+        w95_set_disabled(ctx, disabled);
+
+        if(step->optional && w95_button(ctx, "Skip")){
+            result = W95_WIZARD_SKIP;
+        }
+
+        if(w95_button_ex(ctx, position < total ? "Next" : "Finish", W95_BUTTON_DEFAULT)){
+            result = W95_WIZARD_NEXT;
+        }
+
+        if(w95_button_ex(ctx, "Cancel", W95_BUTTON_CANCEL)){
+            result = W95_WIZARD_CANCEL;
+        }
+
+        w95_end_container(ctx);
+    }
+
+    w95_end_container(ctx);
+
+    return w95_wizard_move(steps, count, current, result, user);
+}
+
+#endif
 
 /*========================================================================*/
 
