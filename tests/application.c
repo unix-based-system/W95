@@ -297,6 +297,73 @@ static void test_presets(void){
 
 /*========================================================================*/
 
+static bool service(void *user, unsigned kind, const char *title, const char *text, w95_path_fn done, void *target){
+    (void)user;
+    (void)title;
+    assert(kind == W95_SERVICE_FILE_DIALOG);
+    done(target, text);
+
+    return true;
+}
+
+/*========================================================================*/
+
+static void receive_path(void *user, const char *path){
+    *(bool *)user = !strcmp(path, "export.csv");
+}
+
+/*========================================================================*/
+
+static void test_host(void){
+    s_w95 *ctx = w95_create(NULL);
+    char out[48];
+    s_w95_translation dictionary[] = {{"Reset", "Herstel"}, {"PM", "p.m."}};
+    s_w95_locale nl = {dictionary, 2, W95_DATE_DMY, '/', ',', '.', true};
+    assert(w95_set_locale(ctx, &nl));
+    assert(!strcmp(w95_translate(ctx, "Reset"), "Herstel") && !strcmp(w95_translate(ctx, "Open"), "Open"));
+    assert(w95_format_number(ctx, -11201.25, 2, out, sizeof(out)) && !strcmp(out, "-11.201,25"));
+    assert(!w95_format_number(ctx, 20, 2, out, 2));
+    assert(w95_format_date(ctx, (s_w95_date){2024, 2, 29}, out, sizeof(out)) && !strcmp(out, "29/02/2024"));
+    assert(!w95_format_date(ctx, (s_w95_date){2023, 2, 29}, out, sizeof(out)));
+    assert(w95_format_time(ctx, 43200, out, sizeof(out)) && !strcmp(out, "12:00:00 p.m."));
+    assert(w95_contrast(0xffffffffu, 0x000000ffu) == 21);
+    assert(w95_set_locale(ctx, NULL));
+    assert(!w95_service_request(ctx, W95_SERVICE_ATTENTION, NULL, NULL, NULL, NULL));
+    bool completed = false;
+    w95_set_services(ctx, &(s_w95_services){.capabilities = W95_SERVICE_FILE_DIALOG, .request = service});
+    assert(w95_service_request(ctx, W95_SERVICE_FILE_DIALOG, NULL, "export.csv", receive_path, &completed) && completed);
+    size_t bytes = w95_memory_used(ctx);
+    assert(!w95_memory_limit(ctx, bytes - 1));
+    assert(w95_memory_limit(ctx, bytes));
+    assert(!w95_state(ctx, 123, 80) && w95_memory_used(ctx) == bytes);
+    assert(w95_memory_limit(ctx, 0) && w95_state(ctx, 123, 80));
+    s_w95_recorded_frame frames[3];
+    s_w95_recording r = {.frames = frames, .capacity = 3};
+    assert(w95_record_frame(&r, 320, 220, &(s_w95_input){.mx = 10, .my = 10, .down = {true}, .pressed = {true}, .time = 1}));
+    assert(w95_record_frame(&r, 400, 220, &(s_w95_input){.mx = 10, .my = 10, .released = {true}, .time = 2, .wheel_y = 2}));
+    assert(w95_record_frame(&r, 400, 220, &(s_w95_input){.unfocused = true, .time = 3}));
+    assert(!w95_record_frame(&r, 400, 220, &(s_w95_input){0}));
+    w95_request_frame(ctx, 2.5);
+    w95_request_frame(ctx, 4);
+
+    while(w95_replay_frame(ctx, &r)){
+        s_w95_action a = w95_interact(ctx, w95_id(ctx, "Target"), (s_w95_rect){0, 0, 100, 100}, true);
+        assert(a.clicked == (r.position == 2));
+        assert(w95_input(ctx)->time == (double)r.position && w95_input(ctx)->unfocused == (r.position == 3));
+        w95_end_frame(ctx);
+        assert(w95_draw_data(ctx).width == (r.position == 1 ? 320 : 400));
+
+        if(r.position == 2){
+            assert(w95_frame_delay(ctx, 2) == .5);
+        }
+    }
+
+    assert(r.position == 3 && w95_frame_delay(ctx, 3) < 0);
+    w95_destroy(ctx);
+}
+
+/*========================================================================*/
+
 int main(void){
     test_history();
 
@@ -306,6 +373,8 @@ int main(void){
     test_payload();
 
     test_presets();
+
+    test_host();
 
     return 0;
 }

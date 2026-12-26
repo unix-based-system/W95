@@ -2672,6 +2672,87 @@ bool w95_workspace_dock(s_w95_workspace *preset, const char *key, const s_w95_do
 bool w95_workspace_integers(s_w95_workspace *preset, const char *key, int *values, size_t count, int minimum, int maximum);
 #endif
 
+#ifndef W95_NO_APPLICATION
+typedef struct{
+    const char *key;
+    const char *value;
+} s_w95_translation;
+
+typedef enum{
+    W95_DATE_YMD,
+    W95_DATE_DMY,
+    W95_DATE_MDY
+} e_w95_date_order;
+
+typedef struct{
+    const s_w95_translation *entries;
+    size_t count;
+    e_w95_date_order order;
+    char date_separator;
+    char decimal;
+    char thousands;
+    bool twelve_hour;
+} s_w95_locale;
+
+bool w95_set_locale(s_w95 *ctx, const s_w95_locale *locale);
+const char *w95_translate(const s_w95 *ctx, const char *key);
+bool w95_format_number(const s_w95 *ctx, double number, int decimals, char *out, size_t capacity);
+bool w95_format_date(const s_w95 *ctx, s_w95_date date, char *out, size_t capacity);
+bool w95_format_time(const s_w95 *ctx, int seconds, char *out, size_t capacity);
+double w95_contrast(s_w95_color first, s_w95_color second);
+
+//<----- times are in the same monotonic seconds as input.time. a negative delay means wait for input.
+void w95_request_frame(s_w95 *ctx, double deadline);
+double w95_frame_delay(const s_w95 *ctx, double now);
+bool w95_memory_limit(s_w95 *ctx, size_t bytes);
+
+typedef struct{
+    s_w95_input input;
+    int width;
+    int height;
+} s_w95_recorded_frame;
+
+typedef struct{
+    s_w95_recorded_frame *frames;
+    size_t capacity;
+    size_t count;
+    size_t position;
+} s_w95_recording;
+
+bool w95_record_frame(s_w95_recording *recording, int width, int height, const s_w95_input *input);
+bool w95_replay_frame(s_w95 *ctx, s_w95_recording *recording);
+
+enum{
+    W95_SERVICE_OPEN_FILE = 1u << 0,
+    W95_SERVICE_OPEN_URL = 1u << 1,
+    W95_SERVICE_NOTIFICATION = 1u << 2,
+    W95_SERVICE_TRAY = 1u << 3,
+    W95_SERVICE_ATTENTION = 1u << 4,
+    W95_SERVICE_FILE_DIALOG = 1u << 5,
+    W95_SERVICE_DIRECTORY_DIALOG = 1u << 6,
+    W95_SERVICE_MONITORS = 1u << 7,
+    W95_SERVICE_FILE_DROP = 1u << 8,
+    W95_SERVICE_CLIPBOARD = 1u << 9
+};
+
+typedef void (*w95_path_fn)(void *user, const char *path);
+
+typedef struct{
+    void *user;
+    unsigned capabilities;
+    bool (*request)(void *user, unsigned service, const char *title, const char *text, w95_path_fn done, void *target);
+    bool (*monitor)(void *user, int index, s_w95_rect *bounds, float *scale);
+} s_w95_services;
+
+//<----- asynchronous dialog requests use done(target, path) and a null path for cancellation.
+void w95_set_services(s_w95 *ctx, const s_w95_services *services);
+unsigned w95_services(const s_w95 *ctx);
+bool w95_service_request(s_w95 *ctx, unsigned service, const char *title, const char *text, w95_path_fn done, void *target);
+bool w95_monitor(s_w95 *ctx, int index, s_w95_rect *bounds, float *scale);
+void w95_file_drop_callback(s_w95 *ctx, w95_path_fn callback, void *user);
+bool w95_file_dropped(s_w95 *ctx, const char *path);
+#endif
+
 /*========================================================================*/
 
 //<----- plot axes, series submission and interaction
@@ -6073,6 +6154,13 @@ struct s_w95{
     s_w95_tree_gap *tree_gaps;
     size_t tree_gap_cap;
 #ifndef W95_NO_APPLICATION
+    s_w95_locale locale;
+    s_w95_services services;
+    w95_path_fn drop_file;
+    void *drop_user;
+    size_t memory_limit;
+    double deadline;
+    bool frame_requested;
     s_w95_payload payload;
     s_w95_id drag_surface;
     const char **action_names;
@@ -6197,6 +6285,20 @@ static void w95_default_free(void *user, void *ptr){
 /*========================================================================*/
 
 static void *w95_allocate(s_w95 *ctx, size_t bytes){
+    size_t limit = SIZE_MAX;
+
+#ifndef W95_NO_APPLICATION
+    if(ctx->memory_limit){
+        limit = ctx->memory_limit;
+    }
+#endif
+
+    if(ctx->memory > limit || bytes > limit - ctx->memory){
+        ctx->error = "context memory limit exceeded";
+
+        return NULL;
+    }
+
     void *ptr = ctx->allocator.alloc(ctx->allocator.user, bytes);
 
     if(ptr){
@@ -10039,6 +10141,21 @@ s_w95_font w95_font_load_memory(s_w95 *ctx, const void *data, size_t bytes, cons
     }
 
     if(ownership == W95_FONT_TAKE){
+        size_t limit = SIZE_MAX;
+
+#ifndef W95_NO_APPLICATION
+        if(ctx->memory_limit){
+            limit = ctx->memory_limit;
+        }
+#endif
+
+        if(ctx->memory > limit || bytes > limit - ctx->memory){
+            w95_release(ctx, entry, sizeof(*entry));
+            ctx->error = "context memory limit exceeded";
+
+            return W95_FONT_INVALID;
+        }
+
         ctx->memory += bytes;
     }
 
@@ -11238,13 +11355,19 @@ static double w95_linear_channel(unsigned byte){
 
 /*========================================================================*/
 
+static double w95_luminance(s_w95_color color){
+    return .2126 * w95_linear_channel(color >> 24) + .7152 * w95_linear_channel(color >> 16) + .0722 * w95_linear_channel(color >> 8);
+}
+
+/*========================================================================*/
+
 bool w95_theme_accent(s_w95_style *s, s_w95_color color){
     if(!s || !(color & 255u)){
         return false;
     }
 
     color |= 255u;
-    double light = .2126 * w95_linear_channel(color >> 24) + .7152 * w95_linear_channel(color >> 16) + .0722 * w95_linear_channel(color >> 8);
+    double light = w95_luminance(color);
     s->accent = s->selection = s->progress = s->tab_indicator = color;
     s->slider_thumb = s->focus = s->toggle = s->node_link = color;
     s->canvas_selection = s->scene_selection = s->image_highlight = color;
@@ -11705,6 +11828,9 @@ bool w95_style_apply(s_w95 *ctx, const s_w95_style *style){
     }
 
     w95_style_use(ctx, style);
+#ifndef W95_NO_APPLICATION
+    w95_request_frame(ctx, 0);
+#endif
 
     return true;
 }
@@ -14982,6 +15108,12 @@ void w95_begin_frame(s_w95 *ctx, int width, int height, const s_w95_input *input
     if(ctx->fonts && ctx->fonts->discard){
         w95_font_reset(ctx);
     }
+
+#ifndef W95_NO_APPLICATION
+    if(ctx->frame_requested && (!input || input->time >= ctx->deadline)){
+        ctx->frame_requested = false;
+    }
+#endif
 
     ctx->in_frame = true;
     ctx->frame_styles = ctx->style_count;
@@ -34516,6 +34648,251 @@ bool w95_workspace_dock(s_w95_workspace *p, const char *key, const s_w95_dock_pa
     }
 
     return p->output ? w95_workspace_record(p, key, 4, record, bytes) : w95_dock_restore(layout, &next, count);
+}
+#endif
+
+#ifndef W95_NO_APPLICATION
+/*========================================================================*/
+
+bool w95_set_locale(s_w95 *ctx, const s_w95_locale *locale){
+    if(!ctx || (locale && ((locale->count && !locale->entries) || (unsigned)locale->order > W95_DATE_MDY))){
+        return false;
+    }
+
+    ctx->locale = locale ? *locale : (s_w95_locale){0};
+    ctx->layout_pending = true;
+
+    return true;
+}
+
+/*========================================================================*/
+
+const char *w95_translate(const s_w95 *ctx, const char *key){
+    for(size_t i = 0; ctx && key && i < ctx->locale.count; ++i){
+        const s_w95_translation *entry = ctx->locale.entries + i;
+
+        if(entry->key && entry->value && !strcmp(entry->key, key)){
+            return entry->value;
+        }
+    }
+
+    return key;
+}
+
+/*========================================================================*/
+
+bool w95_format_number(const s_w95 *ctx, double number, int decimals, char *out, size_t capacity){
+    if(!ctx || !out || !capacity || decimals < 0 || decimals > 17 || !isfinite(number)){
+        return false;
+    }
+
+    char digits[DBL_MAX_10_EXP + 64];
+    int n = snprintf(digits, sizeof(digits), "%.*f", decimals, number);
+
+    if(n < 1 || (size_t)n >= sizeof(digits)){
+        return false;
+    }
+
+    const char *separator = localeconv()->decimal_point;
+    size_t length = decimals ? strlen(separator) : 0;
+    size_t integer = (size_t)n - length - (size_t)decimals;
+    size_t first = digits[0] == '-';
+    size_t groups = ctx->locale.thousands ? (integer - first - 1) / 3 : 0;
+
+    if(integer + groups + (decimals ? 1u + (size_t)decimals : 0u) >= capacity){
+        return false;
+    }
+
+    size_t written = 0;
+
+    for(size_t i = 0; i < integer; ++i){
+        if(ctx->locale.thousands && i > first && (integer - i) % 3 == 0){
+            out[written++] = ctx->locale.thousands;
+        }
+
+        out[written++] = digits[i];
+    }
+
+    if(decimals){
+        out[written++] = ctx->locale.decimal ? ctx->locale.decimal : '.';
+        memcpy(out + written, digits + integer + length, (size_t)decimals);
+        written += (size_t)decimals;
+    }
+
+    out[written] = 0;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_format_date(const s_w95 *ctx, s_w95_date date, char *out, size_t capacity){
+    if(!ctx || !out || !capacity || w95_date_compare(w95_date_normalize(date), date)){
+        return false;
+    }
+
+    char sep = ctx->locale.date_separator ? ctx->locale.date_separator : '-';
+    int n;
+
+    if(ctx->locale.order == W95_DATE_YMD){
+        n = snprintf(out, capacity, "%04d%c%02d%c%02d", date.year, sep, date.month, sep, date.day);
+    }else{
+        bool day = ctx->locale.order == W95_DATE_DMY;
+        n = snprintf(out, capacity, "%02d%c%02d%c%04d", day ? date.day : date.month, sep, day ? date.month : date.day, sep, date.year);
+    }
+
+    return n >= 0 && (size_t)n < capacity;
+}
+
+/*========================================================================*/
+
+bool w95_format_time(const s_w95 *ctx, int seconds, char *out, size_t capacity){
+    if(!ctx || !out || !capacity || seconds < 0 || seconds >= 86400){
+        return false;
+    }
+
+    int h = seconds / 3600;
+    bool half = ctx->locale.twelve_hour;
+    int n = snprintf(out, capacity, "%02d:%02d:%02d%s%s", half ? (h + 11) % 12 + 1 : h, seconds / 60 % 60, seconds % 60,
+                     half ? " " : "", half ? w95_translate(ctx, h < 12 ? "AM" : "PM") : "");
+
+    return n >= 0 && (size_t)n < capacity;
+}
+
+/*========================================================================*/
+
+double w95_contrast(s_w95_color first, s_w95_color second){
+    double a = w95_luminance(first);
+    double b = w95_luminance(second);
+
+    return (fmax(a, b) + .05) / (fmin(a, b) + .05);
+}
+
+/*========================================================================*/
+
+void w95_request_frame(s_w95 *ctx, double deadline){
+    if(ctx && isfinite(deadline) && (!ctx->frame_requested || deadline < ctx->deadline)){
+        ctx->frame_requested = true;
+        ctx->deadline = deadline;
+    }
+}
+
+/*========================================================================*/
+
+double w95_frame_delay(const s_w95 *ctx, double now){
+    if(!ctx || ctx->layout_pending || !isfinite(now)){
+        return 0;
+    }
+
+    return ctx->frame_requested ? fmax(0, ctx->deadline - now) : -1;
+}
+
+/*========================================================================*/
+
+bool w95_memory_limit(s_w95 *ctx, size_t bytes){
+    if(!ctx || (bytes && bytes < ctx->memory)){
+        return false;
+    }
+
+    ctx->memory_limit = bytes;
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_record_frame(s_w95_recording *r, int width, int height, const s_w95_input *input){
+    if(!r || !r->frames || r->count >= r->capacity || width < 0 || height < 0 || !input || !isfinite(input->time)){
+        return false;
+    }
+
+    r->frames[r->count++] = (s_w95_recorded_frame){*input, width, height};
+
+    return true;
+}
+
+/*========================================================================*/
+
+bool w95_replay_frame(s_w95 *ctx, s_w95_recording *r){
+    if(!ctx || ctx->in_frame || !r || !r->frames || r->position >= r->count || r->count > r->capacity){
+        return false;
+    }
+
+    const s_w95_recorded_frame *f = &r->frames[r->position++];
+    w95_begin_frame(ctx, f->width, f->height, &f->input);
+
+    return true;
+}
+
+/*========================================================================*/
+
+void w95_set_services(s_w95 *ctx, const s_w95_services *services){
+    if(ctx){
+        ctx->services = services ? *services : (s_w95_services){0};
+    }
+}
+
+/*========================================================================*/
+
+unsigned w95_services(const s_w95 *ctx){
+    if(!ctx){
+        return 0;
+    }
+
+    unsigned caps = ctx->services.capabilities;
+    unsigned direct = W95_SERVICE_FILE_DROP | W95_SERVICE_MONITORS;
+    unsigned mask = direct | (ctx->services.request ? W95_SERVICE_MONITORS - 1u : 0u);
+
+    if(!ctx->services.monitor){
+        mask &= ~W95_SERVICE_MONITORS;
+    }
+
+    return (caps & mask) | (ctx->platform.get_clipboard && ctx->platform.set_clipboard ? W95_SERVICE_CLIPBOARD : 0u);
+}
+
+/*========================================================================*/
+
+bool w95_service_request(s_w95 *ctx, unsigned service, const char *title, const char *text, w95_path_fn done, void *target){
+    if(!service || (service & (service - 1u)) || service >= W95_SERVICE_MONITORS || !(w95_services(ctx) & service)){
+        return false;
+    }
+    if((service == W95_SERVICE_FILE_DIALOG || service == W95_SERVICE_DIRECTORY_DIALOG) && !done){
+        return false;
+    }
+
+    return ctx->services.request(ctx->services.user, service, title, text, done, target);
+}
+
+/*========================================================================*/
+
+bool w95_monitor(s_w95 *ctx, int index, s_w95_rect *bounds, float *scale){
+    if(index < 0 || !bounds || !scale || !(w95_services(ctx) & W95_SERVICE_MONITORS)){
+        return false;
+    }
+
+    return ctx->services.monitor(ctx->services.user, index, bounds, scale);
+}
+
+/*========================================================================*/
+
+void w95_file_drop_callback(s_w95 *ctx, w95_path_fn callback, void *user){
+    if(ctx){
+        ctx->drop_file = callback;
+        ctx->drop_user = user;
+    }
+}
+
+/*========================================================================*/
+
+bool w95_file_dropped(s_w95 *ctx, const char *path){
+    if(!ctx || !ctx->drop_file || !path || !*path){
+        return false;
+    }
+
+    ctx->drop_file(ctx->drop_user, path);
+    w95_request_frame(ctx, 0);
+
+    return true;
 }
 #endif
 
@@ -63695,6 +64072,10 @@ struct s_w95_glfw{
     GLFWmousebuttonfun old_button;
     GLFWscrollfun old_scroll;
 #ifndef __EMSCRIPTEN__
+#ifndef W95_NO_APPLICATION
+    GLFWdropfun old_drop;
+    s_w95_services previous_services;
+#endif
     GLFWwindowfocusfun old_focus;
     bool lost_focus;
 #endif
@@ -63935,6 +64316,64 @@ static GLFWcursor *w95_glfw_diagonal(bool mirror){
     return glfwCreateCursor(&image, 6, 6);
 }
 
+#if !defined(W95_NO_APPLICATION) && !defined(__EMSCRIPTEN__)
+
+/*========================================================================*/
+
+static void w95_glfw_drop_event(GLFWwindow *window, int count, const char **paths){
+    s_w95_glfw *b = w95_glfw_find(window);
+
+    if(!b){
+        return;
+    }
+
+    for(int i = 0; i < count; ++i){
+        w95_file_dropped(b->ctx, paths[i]);
+    }
+
+    if(b->old_drop){
+        b->old_drop(window, count, paths);
+    }
+}
+
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 3)
+
+/*========================================================================*/
+
+static bool w95_glfw_monitor(void *user, int index, s_w95_rect *bounds, float *scale){
+    (void)user;
+    int count = 0;
+    GLFWmonitor **list = glfwGetMonitors(&count);
+
+    if(!list || index < 0 || index >= count){
+        return false;
+    }
+
+    glfwGetMonitorWorkarea(list[index], &bounds->x, &bounds->y, &bounds->w, &bounds->h);
+    glfwGetMonitorContentScale(list[index], scale, NULL);
+
+    return bounds->w > 0 && bounds->h > 0 && *scale > 0;
+}
+
+/*========================================================================*/
+
+static bool w95_glfw_service(void *user, unsigned service, const char *title, const char *text, w95_path_fn done, void *target){
+    (void)title;
+    (void)text;
+    (void)done;
+    (void)target;
+
+    if(service != W95_SERVICE_ATTENTION){
+        return false;
+    }
+
+    glfwRequestWindowAttention(((s_w95_glfw *)user)->window);
+
+    return true;
+}
+#endif
+#endif
+
 /*========================================================================*/
 
 static void w95_glfw_connect(s_w95_glfw *b){
@@ -63947,6 +64386,9 @@ static void w95_glfw_connect(s_w95_glfw *b){
     b->old_scroll = glfwSetScrollCallback(window, w95_glfw_scroll_event);
 #ifndef __EMSCRIPTEN__
     b->old_focus = glfwSetWindowFocusCallback(window, w95_glfw_focus_event);
+#ifndef W95_NO_APPLICATION
+    b->old_drop = glfwSetDropCallback(window, w95_glfw_drop_event);
+#endif
 #endif
 }
 
@@ -63998,6 +64440,15 @@ s_w95_glfw *w95_glfw_attach(GLFWwindow *window, s_w95 *ctx){
     b->cursors[W95_CURSOR_SIZE_NWSE] = w95_glfw_diagonal(false);
     b->cursors[W95_CURSOR_SIZE_NESW] = w95_glfw_diagonal(true);
     w95_glfw_connect(b);
+#if !defined(W95_NO_APPLICATION) && !defined(__EMSCRIPTEN__)
+    b->previous_services = ctx->services;
+    ctx->services = (s_w95_services){.user = b, .capabilities = W95_SERVICE_FILE_DROP};
+#if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 3)
+    ctx->services.capabilities |= W95_SERVICE_MONITORS | W95_SERVICE_ATTENTION;
+    ctx->services.monitor = w95_glfw_monitor;
+    ctx->services.request = w95_glfw_service;
+#endif
+#endif
     w95_set_platform(ctx, (s_w95_platform){window, w95_glfw_clipboard_get, w95_glfw_clipboard_set});
 
     return b;
@@ -64039,6 +64490,17 @@ void w95_glfw_detach(s_w95_glfw *b){
     }
 
 #ifndef __EMSCRIPTEN__
+#ifndef W95_NO_APPLICATION
+    GLFWdropfun drop = glfwSetDropCallback(b->window, b->old_drop);
+
+    if(drop != w95_glfw_drop_event){
+        glfwSetDropCallback(b->window, drop);
+    }
+
+    if(b->ctx->services.user == b){
+        b->ctx->services = b->previous_services;
+    }
+#endif
     GLFWwindowfocusfun focus = glfwSetWindowFocusCallback(b->window, b->old_focus);
 
     if(focus != w95_glfw_focus_event){

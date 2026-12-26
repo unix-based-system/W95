@@ -6,6 +6,13 @@
 
 /*========================================================================*/
 
+static void receive_file(void *user, const char *file){
+    assert(!strcmp(file, "guide.txt"));
+    ++*(int *)user;
+}
+
+/*========================================================================*/
+
 static void focus_event(GLFWwindow *window, int focused){
     int *events = glfwGetWindowUserPointer(window);
     ++events[focused != 0];
@@ -40,6 +47,18 @@ int main(void){
     s_w95 *ctx = w95_create(NULL);
     s_w95_glfw *backend = w95_glfw_attach(window, ctx);
     assert(ctx && backend);
+    int received = 0;
+    w95_file_drop_callback(ctx, receive_file, &received);
+    assert(w95_services(ctx) & W95_SERVICE_FILE_DROP);
+    s_w95_rect work;
+    float scale;
+    assert(w95_monitor(ctx, 0, &work, &scale) && scale > 0);
+    assert(!w95_monitor(ctx, -1, &work, &scale));
+    GLFWdropfun drop = glfwSetDropCallback(window, NULL);
+    assert(drop);
+    glfwSetDropCallback(window, drop);
+    drop(window, 1, (const char *[]){"guide.txt"});
+    assert(received == 1);
 
     //<----- feed the adapter's installed callback just as the platform would.
     GLFWmousebuttonfun button = glfwSetMouseButtonCallback(window, NULL);
@@ -68,6 +87,7 @@ int main(void){
     assert(events[0] == 2 && events[1] == 2);
 
     w95_glfw_detach(backend);
+    assert(!w95_services(ctx) && !glfwSetDropCallback(window, NULL));
     assert(glfwSetWindowFocusCallback(window, NULL) == focus_event);
     w95_destroy(ctx);
     glfwDestroyWindow(window);
