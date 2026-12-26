@@ -112,6 +112,9 @@ static void test_bindings(void){
     assert(models[0].value == 4 && models[1].value == 4 && models[1].live == 1);
     assert(w95_history_undo(h) && models[0].value == 1 && models[1].value == 2);
     assert(w95_history_redo(h) && models[0].live == 3);
+    b.stride = 1;
+    assert(!w95_property_write(&b, &(u_w95_property){.integer = 8}, h));
+    b.stride = sizeof(s_model);
     b.read_only = true;
     assert(!w95_property_write(&b, &(u_w95_property){.integer = 8}, h));
     char text[4] = "ok";
@@ -122,6 +125,13 @@ static void test_bindings(void){
     assert(!w95_property_write(&b, &(u_w95_property){.elements = {1, NAN}}, h));
     assert(w95_property_write(&b, &(u_w95_property){.elements = {1, 2, 3, 4}}, h));
     assert(matrix[3] == 4 && w95_history_undo(h) && !matrix[0]);
+    unsigned flags[] = {5, 2};
+    b = (s_w95_binding){.type = W95_PROP_FLAGS, .data = flags, .objects = 2};
+    assert(w95_property_flags(&b, 1, 0, h) && flags[0] == 4 && flags[1] == 2);
+    assert(w95_history_undo(h) && flags[0] == 5 && flags[1] == 2);
+    assert(w95_history_redo(h) && flags[0] == 4 && flags[1] == 2);
+    assert(!w95_property_flags(&b, 1, 0, h));
+    assert(w95_property_flags(&b, 1, 1, NULL) && flags[0] == 5 && flags[1] == 3);
     s_w95 *ctx = w95_create(NULL);
     bool expanded = false;
     bool enabled = false;
@@ -142,6 +152,79 @@ static void test_bindings(void){
     assert(enabled && !expanded && w95_history_undo(h) && !enabled);
     w95_destroy(ctx);
     w95_history_destroy(h);
+}
+
+/*========================================================================*/
+
+static void get_counted(void *user, size_t index, u_w95_property *out){
+    (void)index;
+    ++*(int *)user;
+    out->integer = 42;
+}
+
+/*========================================================================*/
+
+static void test_drafts(void){
+    s_w95 *ctx = w95_create(NULL);
+    int reads = 0;
+    int width = 110;
+    s_w95_binding fields[200];
+    s_w95_widget_info items[32];
+    s_w95_widget_capture capture = {.items = items, .capacity = 32};
+
+    for(size_t i = 0; i < 200; ++i){
+        fields[i] = (s_w95_binding){.label = "Gauge", .type = W95_PROP_INT, .get = get_counted, .user = &reads};
+    }
+
+    w95_observe(ctx, w95_capture_widget, &capture);
+    w95_begin_frame(ctx, 420, 286, NULL);
+    w95_inspector(ctx, "count", fields, 200, &width, NULL, NULL);
+    w95_end_frame(ctx);
+    assert(!w95_error(ctx) && reads > 0 && reads <= 12);
+    int observed = 0;
+
+    for(size_t i = 0; i < capture.count; ++i){
+        if(!strcmp(items[i].name, "Gauge")){
+            assert(items[i].action.disabled && !strcmp(items[i].value, "42"));
+            ++observed;
+        }
+    }
+
+    assert(observed == reads);
+    w95_observe(ctx, NULL, NULL);
+    int value = 12;
+    s_w95_binding b = {.label = "Rate", .type = W95_PROP_INT, .data = &value};
+
+    for(int i = 0; i < 4; ++i){
+        s_w95_input in = {.mx = 205, .my = 34, .down = {i == 1}, .pressed = {i == 1}, .released = {i == 2}};
+
+        if(i == 3){
+            value = 34;
+            in.text[0] = '5';
+        }
+
+        w95_begin_frame(ctx, 420, 286, &in);
+        w95_inspector(ctx, "edit", &b, 1, &width, NULL, NULL);
+        w95_end_frame(ctx);
+        assert(!w95_error(ctx));
+    }
+
+    assert(value == 345);
+    s_model m = {0};
+    s_w95_allocator a = {&m, model_alloc, model_free};
+    s_w95_history *h = w95_history_create(2, &a);
+    assert(w95_history_begin(h, "Adjust"));
+
+    for(int i = 0; i < 100; ++i){
+        assert(w95_property_write(&b, &(u_w95_property){.integer = i}, h));
+    }
+
+    assert(m.live == 3 && w95_history_end(h, true));
+    assert(w95_history_undo(h) && value == 345);
+    assert(w95_history_redo(h) && value == 99);
+    w95_history_destroy(h);
+    assert(!m.live);
+    w95_destroy(ctx);
 }
 
 /*========================================================================*/
@@ -419,6 +502,7 @@ int main(void){
     test_history();
 
     test_bindings();
+    test_drafts();
 
     test_commands();
     test_payload();
